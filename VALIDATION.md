@@ -2,6 +2,8 @@
 
 Checked on 22 October 2026. These checks cover the completed source and the APK in `dist/`. The APK was built and tested in [GitHub Actions run 39758150059](https://github.com/tnewman-afk/cairn/actions/runs/39758150059), then signed locally with the retained development key. All 19 non-signature ZIP entries were compared by SHA-256 and remained identical to the verified CI APK. Earlier artifact hashes/signatures are superseded. This is not an independent security audit.
 
+The final read-only workflow also [passed in run 39758676052](https://github.com/tnewman-afk/cairn/actions/runs/39758676052), including creation of an external CI keystore and building through the new `CAIRN_SIGNING_KEYSTORE` configuration. Artifact upload warnings in that run reflect the account storage quota, not test/build failures.
+
 | Check | Result |
 | --- | --- |
 | Clean Gradle build | Passed |
