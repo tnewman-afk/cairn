@@ -303,8 +303,7 @@ final class PasswordSuite {
         new LinearLayout.LayoutParams(0, h.dp(48), 1));
     h.root.addView(actions);
     h.gap(h.root, 12);
-    HorizontalScrollView scroll = new HorizontalScrollView(h);
-    scroll.setHorizontalScrollBarEnabled(false);
+    HorizontalScrollView scroll = UiStyle.scrollArea(new HorizontalScrollView(h));
     LinearLayout chips = h.row();
     for (String f :
         new String[] {
@@ -339,7 +338,7 @@ final class PasswordSuite {
             folder = "";
             show();
           });
-    ScrollView items = new ScrollView(h);
+    ScrollView items = UiStyle.scrollArea(new ScrollView(h));
     list = h.column();
     items.addView(list);
     h.root.addView(items, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1108,7 +1107,7 @@ final class PasswordSuite {
             generate.run();
           }
         });
-    ScrollView scroll = new ScrollView(h);
+    ScrollView scroll = UiStyle.scrollArea(new ScrollView(h));
     scroll.addView(panel);
     h.secureDialog(
         new AlertDialog.Builder(h)

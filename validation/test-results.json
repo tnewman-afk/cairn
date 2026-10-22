@@ -1,5 +1,19 @@
 [
   {
+    "suite": "app.cairn.notes.BiometricUnlockTest",
+    "tests": 5,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "cases": [
+      "aDifferentCryptoObjectCannotEnableBiometrics",
+      "unsuccessfulScanAndPromptErrorNeverUseTheCipher",
+      "unlockWaitsForAuthenticationAndStillAuthenticatesTheHeader",
+      "enrollmentWaitsForAuthenticationBeforeAadAndPersistsReadableWrapper",
+      "cancellationWipesPendingKeyAndIgnoresLateSuccess"
+    ]
+  },
+  {
     "suite": "app.cairn.notes.CsvVaultTest",
     "tests": 9,
     "failures": 0,

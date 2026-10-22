@@ -209,7 +209,7 @@ public class MainActivity extends Activity {
   }
 
   void scrollPage() {
-    ScrollView scroll = new ScrollView(this);
+    ScrollView scroll = UiStyle.scrollArea(new ScrollView(this));
     scroll.setFillViewport(true);
     scroll.setClipToPadding(false);
     page = column();
@@ -239,6 +239,7 @@ public class MainActivity extends Activity {
     b.setTextColor(primary ? WHITE : GREEN);
     b.setTypeface(null, Typeface.BOLD);
     b.setBackground(shape(primary ? GREEN : PAPER, primary ? 0 : LINE, 14));
+    UiStyle.flatControl(b);
     b.setMinHeight(dp(52));
     b.setPadding(dp(18), dp(8), dp(18), dp(8));
     b.setFilterTouchesWhenObscured(true);
@@ -276,6 +277,8 @@ public class MainActivity extends Activity {
     e.setHintTextColor(MUTED);
     e.setHint(hint);
     e.setBackground(shape(WHITE, LINE, 12));
+    UiStyle.flatControl(e);
+    UiStyle.scrollArea(e);
     e.setPadding(dp(16), dp(14), dp(16), dp(14));
     e.setInputType(
         password
@@ -337,8 +340,10 @@ public class MainActivity extends Activity {
     dismissDialog();
     activeDialog = dialog;
     dialog.show();
-    if (dialog.getWindow() != null)
+    if (dialog.getWindow() != null) {
       dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+      UiStyle.dialogContents(dialog.getWindow().getDecorView());
+    }
     dialog.setOnDismissListener(
         d -> {
           if (dialog.getWindow() != null) scrub(dialog.getWindow().getDecorView());
@@ -654,7 +659,7 @@ public class MainActivity extends Activity {
     search.setSingleLine(true);
     root.addView(search);
     gap(root, 16);
-    ScrollView scroll = new ScrollView(this);
+    ScrollView scroll = UiStyle.scrollArea(new ScrollView(this));
     list = column();
     scroll.addView(list);
     root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -993,7 +998,7 @@ public class MainActivity extends Activity {
               }),
           new LinearLayout.LayoutParams(0, dp(48), 1));
       panel.addView(controls);
-      ScrollView scroll = new ScrollView(this);
+      ScrollView scroll = UiStyle.scrollArea(new ScrollView(this));
       scroll.addView(panel);
       secureDialog(
           new AlertDialog.Builder(this)
@@ -1277,7 +1282,7 @@ public class MainActivity extends Activity {
             byte[] buf = new byte[4096];
             int n;
             while ((n = in.read(buf)) != -1) b.write(buf, 0, n);
-            ScrollView v = new ScrollView(this);
+            ScrollView v = UiStyle.scrollArea(new ScrollView(this));
             TextView t = text(b.toString("UTF-8"), 13, INK);
             t.setPadding(dp(20), dp(12), dp(20), dp(12));
             v.addView(t);

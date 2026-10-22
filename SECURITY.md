@@ -1,6 +1,6 @@
 # Security model
 
-Cairn 0.2.0 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn 0.2.1 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 
@@ -28,6 +28,8 @@ Disabled by default. Enabling requires the master password again and a strong bi
 A non-exportable Android Keystore AES-256 key wraps the derived 32-byte vault key. GCM/no padding, random IVs, `userAuthenticationRequired`, per-use zero-duration `AUTH_BIOMETRIC_STRONG`, biometric-enrolment invalidation and unlocked-device enforcement are configured. StrongBox is attempted first, with only a hardware-backed TEE fallback. KeyInfo must report supported hardware. Software storage and device-PIN fallback are refused.
 
 The system `BiometricPrompt` carries a `CryptoObject`; the same authenticated cipher must complete `doFinal`. A success callback alone cannot release a key. The private 84-byte wrapper is `CBIO0001` (8), vault salt (16), IV (12), wrapped key/tag (48). The first 24 bytes are AAD. The salt binds it to the key generation. The master password is never stored.
+
+Version 0.2.1 sends AAD and vault-key data only after the successful biometric callback. Keystore can cache an authentication error from an earlier AAD update and report it later at `doFinal`, even after a fingerprint is accepted. This fix changes operation timing, with the same authenticated header and wrapper format. Tests model the cached-error behavior, check readable enrollment and unlock, reject header tampering and mismatched crypto objects, and check cancellation/failed-scan handling. These tests do not replace validation on biometric hardware. See the [Android Keystore cipher implementation](https://android.googlesource.com/platform/frameworks/base.git/+/1406600d75c1a30ebdf45312b7fa0f4a4355194b/keystore/java/android/security/keystore2/AndroidKeyStoreCipherSpiBase.java).
 
 Biometrics add an access route and extend trust to the biometric/Keystore implementation. Adding a biometric invalidates the device key. Failure falls back to the master-password gate. Password changes disable wrapping. Wrappers never enter backups/transfers and cannot unlock another phone. A recovered key must authenticate and parse the current vault before unlocking the UI. Backgrounding cancels authentication and invalidates late callbacks.
 

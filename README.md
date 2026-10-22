@@ -2,11 +2,13 @@
 
 Cairn is a native Android notes app and password manager with encrypted local storage and no internet permission. It opens in Notes after each unlock. Tap **Passwords** for the password suite; the switcher uses a short slide and fade and respects Android's animation setting.
 
-Android 8.0 or later. Optional biometrics need Android 11 or later and supported hardware. Version 0.2.0 is a development preview without an independent security audit.
+Android 8.0 or later. Optional biometrics need Android 11 or later and supported hardware. Version 0.2.1 is a development preview without an independent security audit.
 
 ## Install
 
-Download [Cairn-v0.2.0.apk](dist/Cairn-v0.2.0.apk) and open it on your phone. Allow installation from the app used to open the file. Debugging is disabled; the APK uses a development signing key.
+Download [Cairn-v0.2.1.apk](dist/Cairn-v0.2.1.apk) and open it on your phone. Allow installation from the app used to open the file. Debugging is disabled; the APK uses a development signing key.
+
+**Updating from the completed 0.2.0 build:** install this APK over the existing app. The signing certificate is unchanged and your local vault is retained. Do not uninstall to update. Version 0.2.1 fixes biometric enrollment/unlock cipher ordering, removes platform button elevation shadows, and hides scrollbars and edge effects while preserving scrolling. After updating, unlock with your master password and enable biometrics in Security again if the earlier attempt failed.
 
 **If you installed an earlier preview:** this completed build uses the retained signing certificate documented in [SIGNING.md](SIGNING.md). It differs from both the original 0.1.0 preview and the interrupted 0.2.0 build saved in ChatGPT's Library. Android cannot update either of those installations in place. First export an encrypted backup from the old app and verify that you have a complete, readable copy and its password. Only then uninstall, install this APK and choose **Open encrypted backup**. Uninstalling deletes local app data. The new app reads the original notes format. Saving uses the expanded format, which older versions cannot read.
 
@@ -87,7 +89,7 @@ Signing keys and local build settings are excluded. Use a controlled signing/upd
 
 For updates to the checked-in preview, set `CAIRN_SIGNING_KEYSTORE` to the absolute path of the separately delivered `Cairn-development-signing.keystore` before building. See [SIGNING.md](SIGNING.md) for credentials and optional environment overrides. Without this setting, Android generates or uses the machine's default debug key.
 
-The **Android build** GitHub Actions workflow runs the same tests, lint and package checks for code and build changes on pushes and pull requests. Its `Cairn-ci-preview` artifact uses a disposable CI signing key and is intended for validation; use `dist/Cairn-v0.2.0.apk` for a preview with a retained update identity. Full reports are attached when Actions storage is available. Upload failures are reported separately from test/build results, with a warning and run summary. Test totals and lint counts remain in the run summary even when artifact storage is full.
+The **Android build** GitHub Actions workflow runs the same tests, lint and package checks for code and build changes on pushes and pull requests. Its `Cairn-ci-preview` artifact uses a disposable CI signing key and is intended for validation; use `dist/Cairn-v0.2.1.apk` for a preview with a retained update identity. Full reports are attached when Actions storage is available. Upload failures are reported separately from test/build results, with a warning and run summary. Test totals and lint counts remain in the run summary even when artifact storage is full.
 
 Bouncy Castle 1.86 and ZXing Core 3.5.4 provide runtime crypto/QR components. JUnit 4.13.2 and Robolectric 4.17 support tests. EFF's wordlist is under CC BY 4.0; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Licences are also available from the Security screen.
 

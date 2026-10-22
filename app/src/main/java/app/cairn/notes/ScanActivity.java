@@ -73,6 +73,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
     help.setPadding(0, 18, 0, 18);
     root.addView(help);
     Button cancel = new Button(this);
+    UiStyle.flatControl(cancel);
     cancel.setText("Cancel transfer");
     cancel.setAllCaps(false);
     cancel.setOnClickListener(v -> finish());
