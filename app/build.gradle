@@ -12,8 +12,23 @@ android {
         testInstrumentationRunner 'android.test.InstrumentationTestRunner'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    // Keep the preview update identity outside the checkout. CI may use its disposable debug key.
+    def previewKeystore = System.getenv('CAIRN_SIGNING_KEYSTORE')
+    if (previewKeystore) {
+        signingConfigs {
+            preview {
+                storeFile file(previewKeystore)
+                storePassword System.getenv('CAIRN_SIGNING_STORE_PASSWORD') ?: 'android'
+                keyAlias System.getenv('CAIRN_SIGNING_KEY_ALIAS') ?: 'AndroidDebugKey'
+                keyPassword System.getenv('CAIRN_SIGNING_KEY_PASSWORD') ?: 'android'
+            }
+        }
+    }
     buildTypes {
-        debug { debuggable false }
+        debug {
+            debuggable false
+            if (previewKeystore) signingConfig signingConfigs.preview
+        }
         release { minifyEnabled true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' }
     }
     lint { abortOnError true; checkReleaseBuilds true }
