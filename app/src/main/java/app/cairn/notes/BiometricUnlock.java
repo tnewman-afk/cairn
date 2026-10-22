@@ -163,7 +163,6 @@ public final class BiometricUnlock {
         if (sessionKey == null || sessionKey.length != 32) throw new GeneralSecurityException();
         disable();
         cipher.init(Cipher.ENCRYPT_MODE, createKey());
-        pendingKey = sessionKey.clone();
         wrapped = null;
       } else {
         byte[] b = read();
@@ -174,72 +173,87 @@ public final class BiometricUnlock {
             Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Arrays.copyOfRange(b, 24, 36)));
         wrapped = Arrays.copyOfRange(b, 36, 84);
       }
-      cipher.updateAAD(aad);
-      signal = new CancellationSignal();
-      CancellationSignal op = signal;
-      new BiometricPrompt.Builder(activity)
-          .setTitle(enroll ? "Enable biometric unlock" : "Unlock Cairn")
-          .setSubtitle("Use your strong device biometric")
-          .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-          .setConfirmationRequired(true)
-          .setNegativeButton("Use password", activity.getMainExecutor(), (d, w) -> cancel())
-          .build()
-          .authenticate(
-              new BiometricPrompt.CryptoObject(cipher),
-              signal,
-              activity.getMainExecutor(),
-              new BiometricPrompt.AuthenticationCallback() {
-                @Override
-                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                  if (op.isCanceled() || signal != op) return;
-                  try {
-                    if (result.getCryptoObject() == null
-                        || result.getCryptoObject().getCipher() != cipher)
-                      throw new GeneralSecurityException();
-                    if (enroll) {
-                      if (pendingKey == null) throw new GeneralSecurityException();
-                      byte[] sealed = cipher.doFinal(pendingKey), iv = cipher.getIV();
-                      if (iv.length != 12 || sealed.length != 48)
-                        throw new GeneralSecurityException();
-                      byte[] b = new byte[84];
-                      System.arraycopy(aad, 0, b, 0, 24);
-                      System.arraycopy(iv, 0, b, 24, 12);
-                      System.arraycopy(sealed, 0, b, 36, 48);
-                      write(b);
-                      cancel();
-                      callback.success(null);
-                    } else {
-                      byte[] key = cipher.doFinal(wrapped);
-                      cancel();
-                      if (key.length != 32) {
-                        Arrays.fill(key, (byte) 0);
-                        throw new GeneralSecurityException();
-                      }
-                      callback.success(key);
-                    }
-                  } catch (Exception e) {
-                    if (enroll) disable();
-                    else cancel();
-                    callback.error(
-                        "Biometric key unavailable. Use your master password and enable it again in"
-                            + " Security.");
-                  }
-                }
-
-                @Override
-                public void onAuthenticationError(int code, CharSequence message) {
-                  if (signal == op) {
-                    cancel();
-                    callback.error(
-                        "Biometric authentication ended. Your master password still works.");
-                  }
-                }
-              });
+      authenticatePreparedCipher(activity, enroll, cipher, sessionKey, aad, wrapped, callback);
     } catch (Exception e) {
       if (enroll) disable();
       else cancel();
       callback.error(
           "Could not use hardware-protected biometrics. Your master password still works.");
     }
+  }
+
+  @TargetApi(30)
+  void authenticatePreparedCipher(
+      Activity activity,
+      boolean enroll,
+      Cipher cipher,
+      byte[] sessionKey,
+      byte[] aad,
+      byte[] wrapped,
+      Callback callback) {
+    pendingKey = enroll ? sessionKey.clone() : null;
+    signal = new CancellationSignal();
+    CancellationSignal op = signal;
+    new BiometricPrompt.Builder(activity)
+        .setTitle(enroll ? "Enable biometric unlock" : "Unlock Cairn")
+        .setSubtitle("Use your strong device biometric")
+        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        .setConfirmationRequired(true)
+        .setNegativeButton("Use password", activity.getMainExecutor(), (d, w) -> cancel())
+        .build()
+        .authenticate(
+            new BiometricPrompt.CryptoObject(cipher),
+            signal,
+            activity.getMainExecutor(),
+            new BiometricPrompt.AuthenticationCallback() {
+              @Override
+              public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                if (op.isCanceled() || signal != op) return;
+                try {
+                  if (result.getCryptoObject() == null
+                      || result.getCryptoObject().getCipher() != cipher)
+                    throw new GeneralSecurityException();
+                  // Keystore may cache an unauthenticated AAD update and fail doFinal even
+                  // after a successful fingerprint. Send all data only after authentication.
+                  cipher.updateAAD(aad);
+                  if (enroll) {
+                    if (pendingKey == null) throw new GeneralSecurityException();
+                    byte[] sealed = cipher.doFinal(pendingKey), iv = cipher.getIV();
+                    if (iv.length != 12 || sealed.length != 48)
+                      throw new GeneralSecurityException();
+                    byte[] b = new byte[84];
+                    System.arraycopy(aad, 0, b, 0, 24);
+                    System.arraycopy(iv, 0, b, 24, 12);
+                    System.arraycopy(sealed, 0, b, 36, 48);
+                    write(b);
+                    cancel();
+                    callback.success(null);
+                  } else {
+                    byte[] key = cipher.doFinal(wrapped);
+                    cancel();
+                    if (key.length != 32) {
+                      Arrays.fill(key, (byte) 0);
+                      throw new GeneralSecurityException();
+                    }
+                    callback.success(key);
+                  }
+                } catch (Exception e) {
+                  if (enroll) disable();
+                  else cancel();
+                  callback.error(
+                      "Biometric key unavailable. Use your master password and enable it again in"
+                          + " Security.");
+                }
+              }
+
+              @Override
+              public void onAuthenticationError(int code, CharSequence message) {
+                if (signal == op) {
+                  cancel();
+                  callback.error(
+                      "Biometric authentication ended. Your master password still works.");
+                }
+              }
+            });
   }
 }

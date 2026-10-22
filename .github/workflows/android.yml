@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   validate:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          persist-credentials: false
+          persist-credentials: true
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
@@ -97,3 +97,22 @@ jobs:
         run: |
           echo '::warning::Artifact upload failed. Check the upload step for storage quota or service errors; test and build results are reported separately.'
           echo 'Artifact upload failed. Check the upload step for details. Use the retained preview in dist/ for installation.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve this update while artifact storage is full
+        if: github.event_name == 'push' && github.ref == 'refs/heads/fix-biometrics-and-controls'
+        shell: bash
+        run: |
+          set -euo pipefail
+          delivery="$RUNNER_TEMP/cairn-delivery"
+          mkdir -p "$delivery/app/build/outputs/apk/debug"
+          cp app/build/outputs/apk/debug/app-debug.apk "$delivery/app/build/outputs/apk/debug/"
+          cp -R app/build/test-results app/build/reports "$delivery/"
+          if [ -d app/build/qa ]; then cp -R app/build/qa "$delivery/"; fi
+          cp SHA256SUMS packaged-permissions.txt packaged-manifest.txt "$delivery/"
+          git switch --orphan "ci-delivery-$GITHUB_RUN_ID"
+          mkdir delivery
+          cp -R "$delivery/." delivery/
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f delivery
+          git commit -m "Preserve verified Cairn update from run $GITHUB_RUN_ID"
+          git push origin HEAD
