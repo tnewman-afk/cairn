@@ -1,6 +1,8 @@
 {
-  "LockedOrientationActivity": 1,
+  "AndroidGradlePluginVersion": 1,
   "DiscouragedApi": 1,
-  "UseRequiresApi": 3,
-  "SetTextI18n": 43
+  "LockedOrientationActivity": 1,
+  "OldTargetApi": 1,
+  "SetTextI18n": 43,
+  "UseRequiresApi": 3
 }

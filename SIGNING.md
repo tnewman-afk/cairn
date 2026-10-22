@@ -1,11 +1,28 @@
 # Development signing
 
-The APK uses a development certificate with SHA-256:
+The completed `dist/Cairn-v0.2.0.apk` preview uses this certificate SHA-256:
 
-`b11c18375f8d116715a31efd79ea9fea3e922bb18a099370ad9b2a1a5e22415c`
+`27ba03c6d0773d4ced6b038c576946c9b99d91749ecbb50ade7e692ad42637ec`
 
-The private key is retained separately as `Cairn-development-signing.keystore` for future preview updates. It is excluded from this repository. The conventional development alias is `AndroidDebugKey`; store/key passwords are `android`. The file itself must remain private. These defaults are for development and are not a production signing process.
+The private key is retained separately as `Cairn-development-signing.keystore` in the owner's local delivery folder, outside Git. Keep a private backup of that file: future updates to this preview must reuse it. The development alias is `AndroidDebugKey`; store/key passwords are `android`. These defaults are for development and are not a production signing process. Never upload the keystore as a public artifact or commit it.
 
-Future preview builds must explicitly reuse this key to update the installation in place. A fresh Android build environment otherwise generates another debug key. The first 0.1.0 preview used a different key, which was lost in a workspace reset; that installation needs a verified encrypted backup, uninstall/reinstall and restore as described in README.
+## Build an update with the retained key
+
+Set `CAIRN_SIGNING_KEYSTORE` to the keystore's absolute path, then run the normal build. For example, in PowerShell with JDK 17 and Android SDK 35 configured:
+
+```powershell
+$env:CAIRN_SIGNING_KEYSTORE = 'C:\private\Cairn-development-signing.keystore'
+.\gradlew.bat --no-daemon clean testDebugUnitTest lintDebug assembleDebug
+```
+
+The output is `app/build/outputs/apk/debug/app-debug.apk`, with application debugging disabled. Optional overrides are `CAIRN_SIGNING_STORE_PASSWORD`, `CAIRN_SIGNING_KEY_ALIAS` and `CAIRN_SIGNING_KEY_PASSWORD`. Without `CAIRN_SIGNING_KEYSTORE`, Gradle uses the machine's default debug keystore. GitHub Actions deliberately uses a disposable CI key; its artifacts cannot provide a stable update identity.
+
+The completed APK was built and tested in GitHub Actions, then signed locally with the retained key. APK payload entries were checked against the CI artifact after signing.
+
+## Earlier previews
+
+The original 0.1.0 certificate was `d5d0fd4fe72ffade2257854ecbe95e9bc076da7d1613739396416b313f289e5f`; its key was lost in a temporary workspace reset. The interrupted 0.2.0 certificate was `b11c18375f8d116715a31efd79ea9fea3e922bb18a099370ad9b2a1a5e22415c`; its key was saved in ChatGPT's Library and was not available to this local build.
+
+Android cannot update either of those previews with this APK. Export and verify an encrypted backup and its password before uninstalling, then install and restore. Uninstalling deletes local app data.
 
 For production, use a controlled signing/update process and a separately secured release key. Never commit keystores, vaults, wrappers or passwords.

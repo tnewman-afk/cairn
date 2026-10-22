@@ -63,7 +63,7 @@ TOTP follows RFC 6238 for SHA-1/256/512, 6/8 digits and 30/60-second periods, us
 
 ## Release
 
-The recovered preview has a new development signing certificate; the original development key was lost in a workspace reset. Existing 0.1.0 installs require a verified encrypted backup, fresh installation and restore. Keys/local settings are excluded from source. Use a controlled signing/update process and independent cryptographic/application review for production.
+The completed preview has a retained development signing certificate, recorded in SIGNING.md. It differs from the original 0.1.0 and interrupted 0.2.0 previews. Those installations require a verified encrypted backup, fresh installation and restore. Keys/local settings are excluded from source. CI artifacts use disposable keys and cannot promise in-place updates. Use a controlled signing/update process and independent cryptographic/application review for production.
 
 Implementation references:
 
