@@ -1,6 +1,6 @@
 # Development signing
 
-The completed `dist/Cairn-v0.2.0.apk` preview uses this certificate SHA-256:
+The completed `dist/Cairn-v0.2.0.apk` and `dist/Cairn-v0.2.1.apk` previews use this certificate SHA-256:
 
 `27ba03c6d0773d4ced6b038c576946c9b99d91749ecbb50ade7e692ad42637ec`
 
@@ -18,6 +18,8 @@ $env:CAIRN_SIGNING_KEYSTORE = 'C:\private\Cairn-development-signing.keystore'
 The output is `app/build/outputs/apk/debug/app-debug.apk`, with application debugging disabled. Optional overrides are `CAIRN_SIGNING_STORE_PASSWORD`, `CAIRN_SIGNING_KEY_ALIAS` and `CAIRN_SIGNING_KEY_PASSWORD`. Without `CAIRN_SIGNING_KEYSTORE`, Gradle uses the machine's default debug keystore. GitHub Actions deliberately uses a disposable CI key; its artifacts cannot provide a stable update identity.
 
 The completed APK was built and tested in GitHub Actions, then signed locally with the retained key. APK payload entries were checked against the CI artifact after signing.
+
+Version 0.2.1 has version code 3 and the same certificate as the completed 0.2.0 build (version code 2). Android can update that installation in place; keep the installed app and open the newer APK. No vault format or master-password change is required.
 
 ## Earlier previews
 
