@@ -220,7 +220,7 @@ public class BiometricUnlockTest {
     }
 
     private GuardedCipher(GuardedSpi spi) {
-      super(spi, new Provider("AuthenticationGuard", "1.0", "Test cipher") {}, "AES/GCM/NoPadding");
+      super(spi, new Provider("AuthenticationGuard", 1.0, "Test cipher") {}, "AES/GCM/NoPadding");
       this.spi = spi;
     }
   }
