@@ -1,0 +1,53 @@
+name: Android build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install pinned Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test, lint and build
+        run: ./gradlew --no-daemon --max-workers=2 clean testDebugUnitTest lintDebug assembleDebug
+      - name: Verify APK security settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump permissions "$apk" | tee packaged-permissions.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > packaged-manifest.txt
+          ! grep -q 'android.permission.INTERNET' packaged-permissions.txt
+          ! grep -Eq 'android:(debuggable|testOnly)' packaged-manifest.txt
+          sha256sum "$apk" > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cairn-ci-preview
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            SHA256SUMS
+            packaged-permissions.txt
+            packaged-manifest.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-reports
+          path: |
+            app/build/test-results/
+            app/build/reports/
