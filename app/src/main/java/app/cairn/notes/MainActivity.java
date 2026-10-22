@@ -1,0 +1,1580 @@
+package app.cairn.notes;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.os.*;
+import android.text.*;
+import android.text.format.DateFormat;
+import android.view.*;
+import android.view.inputmethod.*;
+import android.widget.*;
+import com.google.zxing.*;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class MainActivity extends Activity {
+  static final int PAPER = 0xfff5f3ec,
+      INK = 0xff222b25,
+      GREEN = 0xff245c43,
+      MUTED = 0xff686e65,
+      LINE = 0xffdcded2,
+      WHITE = 0xfffffef9,
+      RED = 0xff963c32;
+  private static final int OPEN_FILE = 11, SAVE_FILE = 12, SCAN = 13;
+  private static final long IDLE_MS = 60_000;
+  private final Handler handler = new Handler(Looper.getMainLooper());
+  private final ExecutorService worker = Executors.newSingleThreadExecutor();
+  private VaultStore store;
+  PasswordSuite suite;
+  private BiometricUnlock biometrics;
+  private SensitiveClipboard clipboard;
+  private boolean managerMode, clipboardWarned;
+  private byte[] key, salt, importBytes, exportBytes;
+  final List<Note> notes = new ArrayList<>();
+  LinearLayout root, page, list;
+  private EditText title, body;
+  private TextView saveStatus;
+  private Note editing;
+  private boolean binding, dirty, resumed, busy, lostEdits;
+  private int generation;
+  private long retryAfter;
+  private int failures;
+  private AlertDialog activeDialog;
+  private Bitmap qrBitmap;
+  private final Runnable idleLock = () -> lock(true);
+  private final Runnable autosave = this::saveEditor;
+  private final BroadcastReceiver screenOff =
+      new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+          lock(true);
+        }
+      };
+
+  @Override
+  public void onCreate(Bundle state) {
+    super.onCreate(null);
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    if (Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
+    store = new VaultStore(this);
+    suite = new PasswordSuite(this);
+    biometrics = new BiometricUnlock(this);
+    clipboard = new SensitiveClipboard(this);
+    if (Build.VERSION.SDK_INT >= 33)
+      registerReceiver(
+          screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED);
+    else registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+    showGate();
+  }
+
+  @Override
+  protected void onSaveInstanceState(Bundle out) {
+    /* Never put text or keys into saved state. */
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    resumed = true;
+    armLock();
+    if (lostEdits) showSaveWarning();
+  }
+
+  @Override
+  protected void onPause() {
+    resumed = false;
+    lock(true);
+    super.onPause();
+  }
+
+  @Override
+  protected void onDestroy() {
+    resumed = false;
+    generation++;
+    suite.destroy();
+    biometrics.cancel();
+    clipboard.clear();
+    unregisterReceiver(screenOff);
+    handler.removeCallbacksAndMessages(null);
+    worker.shutdownNow();
+    if (key != null) Arrays.fill(key, (byte) 0);
+    key = null;
+    notes.forEach(Note::clear);
+    notes.clear();
+    scrub(root);
+    super.onDestroy();
+  }
+
+  @Override
+  public void onTopResumedActivityChanged(boolean top) {
+    if (Build.VERSION.SDK_INT >= 29) super.onTopResumedActivityChanged(top);
+    if (!top && key != null) lock(true);
+  }
+
+  @Override
+  public void onUserInteraction() {
+    super.onUserInteraction();
+    armLock();
+  }
+
+  private void armLock() {
+    handler.removeCallbacks(idleLock);
+    if (key != null && resumed) handler.postDelayed(idleLock, IDLE_MS);
+  }
+
+  int dp(float n) {
+    return (int) (getResources().getDisplayMetrics().density * n + .5f);
+  }
+
+  private static boolean blank(String value) {
+    for (int i = 0; i < value.length(); i++)
+      if (!Character.isWhitespace(value.charAt(i))) return false;
+    return true;
+  }
+
+  GradientDrawable shape(int colour, int stroke, int radius) {
+    GradientDrawable d = new GradientDrawable();
+    d.setColor(colour);
+    d.setCornerRadius(dp(radius));
+    if (stroke != 0) d.setStroke(dp(1), stroke);
+    return d;
+  }
+
+  TextView text(String value, int size, int colour) {
+    TextView t = new TextView(this);
+    t.setText(value);
+    t.setTextSize(size);
+    t.setTextColor(colour);
+    t.setLineSpacing(dp(3), 1);
+    t.setSaveEnabled(false);
+    return t;
+  }
+
+  TextView heading(String value, int size) {
+    TextView t = text(value, size, INK);
+    t.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+    return t;
+  }
+
+  LinearLayout column() {
+    LinearLayout v = new LinearLayout(this);
+    v.setOrientation(LinearLayout.VERTICAL);
+    return v;
+  }
+
+  LinearLayout row() {
+    LinearLayout v = new LinearLayout(this);
+    v.setGravity(Gravity.CENTER_VERTICAL);
+    return v;
+  }
+
+  void gap(LinearLayout parent, int n) {
+    View v = new View(this);
+    parent.addView(v, new LinearLayout.LayoutParams(1, dp(n)));
+  }
+
+  void line(LinearLayout parent) {
+    View v = new View(this);
+    v.setBackgroundColor(LINE);
+    parent.addView(v, new LinearLayout.LayoutParams(-1, dp(1)));
+  }
+
+  void startPage() {
+    if (suite != null) suite.onPageChange();
+    title = null;
+    body = null;
+    saveStatus = null;
+    root = column();
+    root.setBackgroundColor(PAPER);
+    root.setPadding(dp(24), dp(12), dp(24), dp(14));
+    root.setFitsSystemWindows(true);
+    root.setOnApplyWindowInsetsListener(
+        (v, insets) -> {
+          v.setPadding(
+              dp(24) + insets.getSystemWindowInsetLeft(),
+              dp(12) + insets.getSystemWindowInsetTop(),
+              dp(24) + insets.getSystemWindowInsetRight(),
+              dp(14) + insets.getSystemWindowInsetBottom());
+          return insets.consumeSystemWindowInsets();
+        });
+    root.setFilterTouchesWhenObscured(true);
+    if (Build.VERSION.SDK_INT >= 30)
+      root.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+    setContentView(root);
+  }
+
+  void scrollPage() {
+    ScrollView scroll = new ScrollView(this);
+    scroll.setFillViewport(true);
+    scroll.setClipToPadding(false);
+    page = column();
+    scroll.addView(page);
+    root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+  }
+
+  void brand(LinearLayout parent, String caption) {
+    LinearLayout r = row();
+    r.addView(new Mark(this), new LinearLayout.LayoutParams(dp(34), dp(34)));
+    TextView name = text("cairn", 25, INK);
+    name.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+    p.leftMargin = dp(10);
+    r.addView(name, p);
+    TextView status = text(caption, 12, MUTED);
+    r.addView(status);
+    parent.addView(r);
+    gap(parent, 32);
+  }
+
+  Button button(String label, boolean primary, Runnable click) {
+    Button b = new Button(this);
+    b.setText(label);
+    b.setAllCaps(false);
+    b.setTextSize(15);
+    b.setTextColor(primary ? WHITE : GREEN);
+    b.setTypeface(null, Typeface.BOLD);
+    b.setBackground(shape(primary ? GREEN : PAPER, primary ? 0 : LINE, 14));
+    b.setMinHeight(dp(52));
+    b.setPadding(dp(18), dp(8), dp(18), dp(8));
+    b.setFilterTouchesWhenObscured(true);
+    b.setOnClickListener(v -> click.run());
+    return b;
+  }
+
+  void fullButton(LinearLayout parent, String label, boolean primary, Runnable click) {
+    parent.addView(button(label, primary, click), new LinearLayout.LayoutParams(-1, -2));
+    gap(parent, 12);
+  }
+
+  EditText input(String hint, boolean password, int max) {
+    EditText e =
+        new EditText(this) {
+          @Override
+          public void setSingleLine(boolean singleLine) {
+            super.setSingleLine(singleLine);
+            if ((getInputType() & InputType.TYPE_MASK_VARIATION)
+                == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+              setTransformationMethod(
+                  android.text.method.PasswordTransformationMethod.getInstance());
+            }
+          }
+
+          @Override
+          public boolean onTextContextMenuItem(int id) {
+            if (id == android.R.id.copy || id == android.R.id.cut || id == android.R.id.shareText)
+              return false;
+            return super.onTextContextMenuItem(id);
+          }
+        };
+    e.setTextSize(17);
+    e.setTextColor(INK);
+    e.setHintTextColor(MUTED);
+    e.setHint(hint);
+    e.setBackground(shape(WHITE, LINE, 12));
+    e.setPadding(dp(16), dp(14), dp(16), dp(14));
+    e.setInputType(
+        password
+            ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+            : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+    if (password) {
+      e.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+    }
+    e.setImeOptions(
+        EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+    e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+    e.setSaveEnabled(false);
+    e.setFreezesText(false);
+    e.setFilterTouchesWhenObscured(true);
+    e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(max)});
+    e.setCustomSelectionActionModeCallback(noClipboard);
+    e.setCustomInsertionActionModeCallback(noClipboard);
+    return e;
+  }
+
+  private final ActionMode.Callback noClipboard =
+      new ActionMode.Callback() {
+        public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+          return false;
+        }
+
+        public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+          menu.clear();
+          return false;
+        }
+
+        public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+          return false;
+        }
+
+        public void onDestroyActionMode(ActionMode mode) {}
+      };
+
+  void hideKeyboard() {
+    View focused = getCurrentFocus();
+    if (focused != null)
+      ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+          .hideSoftInputFromWindow(focused.getWindowToken(), 0);
+  }
+
+  private void dismissDialog() {
+    if (activeDialog != null) {
+      if (activeDialog.getWindow() != null) scrub(activeDialog.getWindow().getDecorView());
+      activeDialog.dismiss();
+      activeDialog = null;
+    }
+    if (qrBitmap != null) {
+      qrBitmap.recycle();
+      qrBitmap = null;
+    }
+  }
+
+  void secureDialog(AlertDialog dialog) {
+    dismissDialog();
+    activeDialog = dialog;
+    dialog.show();
+    if (dialog.getWindow() != null)
+      dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    dialog.setOnDismissListener(
+        d -> {
+          if (dialog.getWindow() != null) scrub(dialog.getWindow().getDecorView());
+          if (activeDialog == dialog) activeDialog = null;
+        });
+  }
+
+  void notice(String title, String message) {
+    secureDialog(
+        new AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("OK", null)
+            .create());
+  }
+
+  private void showGate() {
+    startPage();
+    scrollPage();
+    brand(page, "OFFLINE NOTES");
+    boolean existing = store.exists(), importing = importBytes != null;
+    TextView label =
+        text(importing ? "RESTORE NOTEBOOK" : existing ? "NOTEBOOK LOCKED" : "WELCOME", 11, GREEN);
+    label.setLetterSpacing(.13f);
+    page.addView(label);
+    gap(page, 16);
+    page.addView(
+        heading(
+            importing
+                ? "Open your\ntransferred notes"
+                : existing ? "Your notes.\nOn this phone." : "Create your\nprivate notebook",
+            38));
+    gap(page, 18);
+    page.addView(
+        text(
+            importing
+                ? "Enter the password used on your old phone."
+                : existing
+                    ? "Enter your password to open Cairn."
+                    : "Cairn encrypts your notes on this phone. Choose a long, unique password: it"
+                        + " cannot be reset.",
+            16,
+            MUTED));
+    gap(page, 28);
+    EditText password = input("Password", true, 1024);
+    password.setSingleLine(true);
+    page.addView(password);
+    gap(page, 12);
+    boolean creating = !existing && !importing;
+    EditText confirm = creating ? input("Confirm password", true, 1024) : null;
+    if (confirm != null) {
+      confirm.setSingleLine(true);
+      page.addView(confirm);
+      gap(page, 12);
+    }
+    TextView error = text("", 14, RED);
+    page.addView(error);
+    gap(page, 10);
+    Button submit =
+        button(
+            creating ? "Create notebook" : "Unlock notebook",
+            true,
+            () -> {
+              if (busy) return;
+              if (SystemClock.elapsedRealtime() < retryAfter) {
+                error.setText("Wait a moment before trying again.");
+                return;
+              }
+              char[] pass = new char[password.length()];
+              TextUtils.getChars(password.getText(), 0, password.length(), pass, 0);
+              if (creating) {
+                char[] repeated = new char[confirm.length()];
+                TextUtils.getChars(confirm.getText(), 0, confirm.length(), repeated, 0);
+                boolean match = Arrays.equals(pass, repeated);
+                Arrays.fill(repeated, '\0');
+                if (pass.length < 12 || !match) {
+                  Arrays.fill(pass, '\0');
+                  error.setText(
+                      !match
+                          ? "The passwords do not match."
+                          : "Use at least 12 characters. Several random words work well.");
+                  return;
+                }
+              }
+              password.setText("");
+              if (confirm != null) confirm.setText("");
+              hideKeyboard();
+              error.setText(creating ? "Creating notebook…" : "Opening notebook…");
+              unlock(pass, creating, error);
+            });
+    page.addView(submit, new LinearLayout.LayoutParams(-1, -2));
+    gap(page, 24);
+    if (existing && biometricEnabled())
+      fullButton(page, "Unlock with biometrics", false, this::unlockWithBiometrics);
+    if (!existing && !importing) {
+      line(page);
+      gap(page, 22);
+      page.addView(text("Moving from another phone?", 15, INK));
+      gap(page, 12);
+      fullButton(page, "Scan transfer codes", false, this::scan);
+      fullButton(page, "Open encrypted backup", false, this::openImport);
+    }
+    if (importing)
+      fullButton(
+          page,
+          "Cancel restore",
+          false,
+          () -> {
+            importBytes = null;
+            showGate();
+          });
+    gap(page, 20);
+    page.addView(
+        text(
+            creating
+                ? "Keep your password somewhere safe. Losing it means losing access to your notes."
+                : "Cairn locks when you leave the app or after one minute of inactivity.",
+            13,
+            MUTED));
+    gap(page, 24);
+  }
+
+  private void unlock(char[] password, boolean creating, TextView status) {
+    busy = true;
+    final int ticket = generation;
+    final byte[] imported = importBytes;
+    worker.execute(
+        () -> {
+          byte[] derived = null, plain = null, localSalt = null, encrypted = null;
+          List<Note> opened = null;
+          Exception failure = null;
+          try {
+            encrypted = creating ? null : imported != null ? imported : store.read();
+            localSalt = creating ? VaultCrypto.randomSalt() : VaultCrypto.salt(encrypted);
+            derived = VaultCrypto.derive(password, localSalt);
+            if (creating) {
+              opened = new ArrayList<>();
+              plain = NoteCodec.encode(opened);
+              encrypted = VaultCrypto.encrypt(plain, derived, localSalt);
+            } else {
+              plain = VaultCrypto.decrypt(encrypted, derived);
+              opened = NoteCodec.decode(plain);
+            }
+          } catch (Exception e) {
+            failure = e;
+          } finally {
+            Arrays.fill(password, '\0');
+            if (plain != null) Arrays.fill(plain, (byte) 0);
+          }
+          byte[] newKey = derived, newSalt = localSalt, sealed = encrypted;
+          List<Note> loaded = opened;
+          Exception problem = failure;
+          handler.post(
+              () -> {
+                if (ticket != generation || !resumed) {
+                  if (newKey != null) Arrays.fill(newKey, (byte) 0);
+                  if (loaded != null) loaded.forEach(Note::clear);
+                  return;
+                }
+                busy = false;
+                if (problem != null) {
+                  if (newKey != null) Arrays.fill(newKey, (byte) 0);
+                  failures++;
+                  retryAfter =
+                      SystemClock.elapsedRealtime()
+                          + Math.min(30_000L, 1000L << Math.min(failures, 5));
+                  status.setText(
+                      "Could not open the notebook. Check the password and that the backup is"
+                          + " complete.");
+                  return;
+                }
+                try {
+                  if (creating || imported != null) {
+                    if (store.exists())
+                      throw new IOException("A notebook already exists on this phone");
+                    store.write(sealed);
+                  }
+                } catch (IOException e) {
+                  Arrays.fill(newKey, (byte) 0);
+                  loaded.forEach(Note::clear);
+                  status.setText(
+                      "Could not save the notebook. Check available storage and try again.");
+                  return;
+                }
+                key = newKey;
+                salt = newSalt;
+                notes.clear();
+                notes.addAll(loaded);
+                importBytes = null;
+                failures = 0;
+                retryAfter = 0;
+                afterUnlock();
+                armLock();
+              });
+        });
+  }
+
+  private void lock(boolean save) {
+    boolean failed = save && (!saveEditor() | !suite.flush());
+    suite.onLock();
+    biometrics.cancel();
+    if (root != null) root.animate().cancel();
+    generation++;
+    busy = false;
+    handler.removeCallbacks(autosave);
+    handler.removeCallbacks(idleLock);
+    dismissDialog();
+    hideKeyboard();
+    binding = true;
+    scrub(root);
+    binding = false;
+    if (list != null) list.removeAllViews();
+    list = null;
+    if (key != null) Arrays.fill(key, (byte) 0);
+    key = null;
+    salt = null;
+    notes.forEach(Note::clear);
+    notes.clear();
+    editing = null;
+    dirty = false;
+    showGate();
+    if (failed) {
+      lostEdits = true;
+      if (resumed) showSaveWarning();
+    }
+  }
+
+  private void showSaveWarning() {
+    lostEdits = false;
+    notice(
+        "Latest edit was not saved",
+        "The notebook locked, but storage failed. The last successfully saved version remains on"
+            + " this phone.");
+  }
+
+  private void scrub(View view) {
+    if (view instanceof EditText) ((EditText) view).setText("");
+    else if (view instanceof TextView) ((TextView) view).setText("");
+    else if (view instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup) view;
+      for (int i = 0; i < group.getChildCount(); i++) scrub(group.getChildAt(i));
+    }
+  }
+
+  void persist() throws Exception {
+    if (key == null) throw new IllegalStateException("Locked");
+    byte[] plain = NoteCodec.encode(notes);
+    try {
+      store.write(VaultCrypto.encrypt(plain, key, salt));
+    } finally {
+      Arrays.fill(plain, (byte) 0);
+    }
+  }
+
+  private boolean saveEditor() {
+    handler.removeCallbacks(autosave);
+    if (!dirty || editing == null || key == null || title == null || body == null) return true;
+    String previousTitle = editing.title, previousBody = editing.body;
+    long previousTime = editing.modified;
+    editing.title = title.getText().toString();
+    editing.body = body.getText().toString();
+    editing.modified = System.currentTimeMillis();
+    try {
+      persist();
+      dirty = false;
+      if (saveStatus != null) {
+        saveStatus.setText("Saved on this phone");
+        saveStatus.setTextColor(MUTED);
+      }
+      return true;
+    } catch (Exception e) {
+      editing.title = previousTitle;
+      editing.body = previousBody;
+      editing.modified = previousTime;
+      if (saveStatus != null) {
+        saveStatus.setText("Not saved. Check storage or shorten this note.");
+        saveStatus.setTextColor(RED);
+      }
+      return false;
+    }
+  }
+
+  void showNotes() {
+    if (key == null) {
+      showGate();
+      return;
+    }
+    managerMode = false;
+    editing = null;
+    startPage();
+    brand(root, "ON THIS PHONE");
+    suiteSwitcher(false);
+    root.addView(heading("Notes", 44));
+    gap(root, 8);
+    root.addView(
+        text(
+            notes.stream().filter(n -> n.type.equals("note") && n.trashedAt == 0).count()
+                + " notes"
+                + " · encrypted storage",
+            14,
+            MUTED));
+    gap(root, 20);
+    LinearLayout actions = row();
+    actions.addView(
+        button("Transfer", false, this::showTransfer), new LinearLayout.LayoutParams(0, dp(48), 1));
+    View spacer = new View(this);
+    actions.addView(spacer, new LinearLayout.LayoutParams(dp(10), 1));
+    actions.addView(
+        button("Security", false, this::showSecurity), new LinearLayout.LayoutParams(0, dp(48), 1));
+    root.addView(actions);
+    gap(root, 18);
+    EditText search = input("Search your notes", false, 240);
+    search.setSingleLine(true);
+    root.addView(search);
+    gap(root, 16);
+    ScrollView scroll = new ScrollView(this);
+    list = column();
+    scroll.addView(list);
+    root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    renderNotes("");
+    search.addTextChangedListener(
+        new SimpleWatcher() {
+          public void afterTextChanged(Editable e) {
+            renderNotes(e.toString());
+          }
+        });
+    gap(root, 12);
+    fullButton(
+        root,
+        "New note",
+        true,
+        () -> {
+          if (notes.size() >= NoteCodec.MAX_NOTES) {
+            notice("Notebook is full", "Delete a note before creating another.");
+            return;
+          }
+          Note n = new Note();
+          notes.add(n);
+          try {
+            persist();
+            showEditor(n);
+          } catch (Exception e) {
+            notes.remove(n);
+            notice("Could not create note", "Check free storage and try again.");
+          }
+        });
+    Button lock = button("Lock notebook", false, () -> lock(true));
+    root.addView(lock, new LinearLayout.LayoutParams(-1, dp(48)));
+  }
+
+  private void renderNotes(String query) {
+    if (list == null || key == null) return;
+    list.removeAllViews();
+    String q = query.toLowerCase(Locale.ROOT);
+    List<Note> sorted = new ArrayList<>(notes);
+    sorted.sort(
+        Comparator.comparing((Note n) -> !n.pinned)
+            .thenComparing(Comparator.comparingLong((Note n) -> n.modified).reversed()));
+    int matches = 0;
+    for (Note n : sorted) {
+      if (!n.type.equals("note") || n.trashedAt != 0) continue;
+      if (!n.title.toLowerCase(Locale.ROOT).contains(q)
+          && !n.body.toLowerCase(Locale.ROOT).contains(q)) continue;
+      matches++;
+      LinearLayout card = column();
+      card.setPadding(dp(18), dp(18), dp(18), dp(18));
+      card.setBackground(shape(WHITE, LINE, 14));
+      card.addView(heading(blank(n.title) ? "Untitled note" : n.title, 23));
+      gap(card, 8);
+      TextView preview = text(blank(n.body) ? "Start writing…" : n.body, 15, MUTED);
+      preview.setMaxLines(2);
+      preview.setEllipsize(TextUtils.TruncateAt.END);
+      card.addView(preview);
+      gap(card, 16);
+      card.addView(
+          text(
+              (n.pinned ? "Pinned · " : "") + DateFormat.format("d MMM yyyy · HH:mm", n.modified),
+              11,
+              MUTED));
+      card.setFocusable(true);
+      card.setContentDescription((blank(n.title) ? "Untitled note" : n.title) + ", open note");
+      card.setOnClickListener(
+          v -> {
+            hideKeyboard();
+            showEditor(n);
+          });
+      list.addView(card, new LinearLayout.LayoutParams(-1, -2));
+      gap(list, 12);
+    }
+    if (matches == 0) {
+      gap(list, 32);
+      list.addView(
+          heading(
+              notes.stream().noneMatch(n -> n.type.equals("note") && n.trashedAt == 0)
+                  ? "No notes yet"
+                  : "No matching notes",
+              28));
+      gap(list, 14);
+      list.addView(
+          text(
+              notes.stream().noneMatch(n -> n.type.equals("note") && n.trashedAt == 0)
+                  ? "Tap New note to start writing."
+                  : "Try a different word or clear the search.",
+              16,
+              MUTED));
+    }
+  }
+
+  private void showEditor(Note note) {
+    editing = note;
+    dirty = false;
+    startPage();
+    LinearLayout toolbar = row();
+    toolbar.addView(
+        button(
+            "Back",
+            false,
+            () -> {
+              if (saveEditor()) {
+                hideKeyboard();
+                showNotes();
+              }
+            }),
+        new LinearLayout.LayoutParams(-2, dp(48)));
+    TextView spacer = text("", 12, MUTED);
+    toolbar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+    toolbar.addView(
+        button(
+            note.pinned ? "Unpin" : "Pin",
+            false,
+            () -> {
+              if (!saveEditor()) return;
+              note.pinned = !note.pinned;
+              try {
+                persist();
+                showEditor(note);
+              } catch (Exception e) {
+                note.pinned = !note.pinned;
+                notice("Could not save", "Check free storage and try again.");
+              }
+            }));
+    root.addView(toolbar);
+    gap(root, 22);
+    saveStatus = text("Saved on this phone", 12, MUTED);
+    root.addView(saveStatus);
+    gap(root, 12);
+    title = input("Title", false, NoteCodec.MAX_TITLE);
+    title.setBackgroundColor(Color.TRANSPARENT);
+    title.setPadding(0, dp(8), 0, dp(12));
+    title.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+    title.setTextSize(32);
+    title.setSingleLine(false);
+    title.setMaxLines(4);
+    title.setText(note.title);
+    root.addView(title);
+    line(root);
+    gap(root, 8);
+    body = input("Start writing…", false, NoteCodec.MAX_BODY);
+    body.setBackgroundColor(Color.TRANSPARENT);
+    body.setPadding(0, dp(10), 0, dp(10));
+    body.setInputType(
+        InputType.TYPE_CLASS_TEXT
+            | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+    body.setGravity(Gravity.TOP | Gravity.START);
+    body.setTextSize(18);
+    body.setLineSpacing(dp(7), 1);
+    body.setText(note.body);
+    root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+    TextWatcher watcher =
+        new SimpleWatcher() {
+          public void afterTextChanged(Editable e) {
+            if (binding || key == null) return;
+            dirty = true;
+            saveStatus.setText("Saving…");
+            handler.removeCallbacks(autosave);
+            handler.postDelayed(autosave, 600);
+            armLock();
+          }
+        };
+    title.addTextChangedListener(watcher);
+    body.addTextChangedListener(watcher);
+    LinearLayout bottom = row();
+    bottom.addView(
+        button(
+            "Delete",
+            false,
+            () -> {
+              secureDialog(
+                  new AlertDialog.Builder(this)
+                      .setTitle("Delete this note?")
+                      .setMessage(
+                          "Move this note to Trash in the password suite. Older backups keep their"
+                              + " copies.")
+                      .setNegativeButton("Cancel", null)
+                      .setPositiveButton(
+                          "Delete",
+                          (d, which) -> {
+                            handler.removeCallbacks(autosave);
+                            note.trashedAt = System.currentTimeMillis();
+                            try {
+                              persist();
+                              editing = null;
+                              dirty = false;
+                              hideKeyboard();
+                              showNotes();
+                            } catch (Exception e) {
+                              note.trashedAt = 0;
+                              notice("Could not delete", "Check free storage and try again.");
+                            }
+                          })
+                      .create());
+            }),
+        new LinearLayout.LayoutParams(0, dp(50), 1));
+    View spacer2 = new View(this);
+    bottom.addView(spacer2, new LinearLayout.LayoutParams(dp(10), 1));
+    bottom.addView(
+        button(
+            "Done",
+            true,
+            () -> {
+              if (saveEditor()) {
+                hideKeyboard();
+                showNotes();
+              }
+            }),
+        new LinearLayout.LayoutParams(0, dp(50), 1));
+    root.addView(bottom);
+  }
+
+  void showTransfer() {
+    if (!saveEditor()) return;
+    startPage();
+    scrollPage();
+    brand(page, "OFFLINE TRANSFER");
+    page.addView(heading("Take your\nnotes with you", 36));
+    gap(page, 18);
+    page.addView(
+        text(
+            "On the new phone, open Cairn and choose Scan transfer codes. Keep both phones close,"
+                + " then enter your current notebook password on the new phone.",
+            16,
+            MUTED));
+    gap(page, 28);
+    fullButton(page, "Show transfer codes", true, this::showQr);
+    fullButton(page, "Save encrypted backup", false, this::exportBackup);
+    gap(page, 20);
+    line(page);
+    gap(page, 20);
+    page.addView(
+        text(
+            "Transfer codes contain encrypted notes. Someone who records them can keep a copy and"
+                + " try to guess your password. Use a long, unique password and transfer somewhere"
+                + " private.",
+            14,
+            MUTED));
+    gap(page, 18);
+    page.addView(
+        text(
+            "For larger notebooks, save a .cairn file to local storage and move it by USB or memory"
+                + " card. On a fresh install, choose Open encrypted backup. The original password"
+                + " is required.",
+            14,
+            MUTED));
+    gap(page, 18);
+    page.addView(
+        text(
+            "Choose a local destination in Android’s file picker. Other file-provider apps may"
+                + " upload files using their own connection.",
+            13,
+            MUTED));
+    gap(page, 18);
+    fullButton(page, "Back to notes", false, this::showNotes);
+  }
+
+  private void showQr() {
+    try {
+      showCodes(store.read());
+    } catch (Exception e) {
+      notice("Could not read vault", "Try a file backup.");
+    }
+  }
+
+  void showCodes(byte[] encrypted) {
+    try {
+      List<String> frames = QrTransfer.split(encrypted);
+      LinearLayout panel = column();
+      panel.setPadding(dp(16), dp(8), dp(16), dp(8));
+      TextView count = text("", 14, INK);
+      count.setGravity(Gravity.CENTER);
+      panel.addView(count);
+      gap(panel, 12);
+      ImageView qr = new ImageView(this);
+      qr.setContentDescription("Encrypted notebook transfer QR code");
+      qr.setAdjustViewBounds(true);
+      panel.addView(qr, new LinearLayout.LayoutParams(-1, -2));
+      gap(panel, 12);
+      panel.addView(
+          text(
+              "Scan each code with Cairn on the new phone. Tap Next after it registers.",
+              14,
+              MUTED));
+      gap(panel, 16);
+      LinearLayout controls = row();
+      final int[] index = {0};
+      Runnable render =
+          () -> {
+            try {
+              int px =
+                  Math.min(
+                      1000, Math.max(600, getResources().getDisplayMetrics().widthPixels - dp(96)));
+              Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
+              hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M);
+              hints.put(EncodeHintType.MARGIN, 4);
+              BitMatrix matrix =
+                  new MultiFormatWriter()
+                      .encode(frames.get(index[0]), BarcodeFormat.QR_CODE, px, px, hints);
+              Bitmap bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.RGB_565);
+              int[] pixels = new int[px * px];
+              for (int y = 0; y < px; y++)
+                for (int x = 0; x < px; x++)
+                  pixels[y * px + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
+              bitmap.setPixels(pixels, 0, px, 0, 0, px, px);
+              Bitmap old = qrBitmap;
+              qrBitmap = bitmap;
+              qr.setImageBitmap(bitmap);
+              if (old != null) old.recycle();
+              count.setText("Code " + (index[0] + 1) + " of " + frames.size());
+            } catch (Exception e) {
+              dismissDialog();
+              notice("Could not show codes", "Try saving an encrypted file backup instead.");
+            }
+          };
+      controls.addView(
+          button(
+              "Previous",
+              false,
+              () -> {
+                index[0] = (index[0] + frames.size() - 1) % frames.size();
+                render.run();
+              }),
+          new LinearLayout.LayoutParams(0, dp(48), 1));
+      View space = new View(this);
+      controls.addView(space, new LinearLayout.LayoutParams(dp(8), 1));
+      controls.addView(
+          button(
+              "Next",
+              true,
+              () -> {
+                index[0] = (index[0] + 1) % frames.size();
+                render.run();
+              }),
+          new LinearLayout.LayoutParams(0, dp(48), 1));
+      panel.addView(controls);
+      ScrollView scroll = new ScrollView(this);
+      scroll.addView(panel);
+      secureDialog(
+          new AlertDialog.Builder(this)
+              .setTitle("Transfer notebook")
+              .setView(scroll)
+              .setPositiveButton("Close", (d, w) -> dismissDialog())
+              .create());
+      render.run();
+    } catch (Exception e) {
+      notice(
+          "Use a file backup",
+          "This notebook is too large for transfer codes, or could not be read. Try saving an"
+              + " encrypted backup.");
+    }
+  }
+
+  private void exportBackup() {
+    try {
+      exportBytes = store.read();
+      Intent intent =
+          new Intent(Intent.ACTION_CREATE_DOCUMENT)
+              .setType("application/octet-stream")
+              .addCategory(Intent.CATEGORY_OPENABLE)
+              .putExtra(
+                  Intent.EXTRA_TITLE,
+                  "Cairn-" + DateFormat.format("yyyy-MM-dd", new Date()) + ".cairn");
+      startActivityForResult(intent, SAVE_FILE);
+    } catch (Exception e) {
+      exportBytes = null;
+      notice(
+          "Could not open backup destination",
+          "Check that a file picker is available and try again.");
+    }
+  }
+
+  private void openImport() {
+    if (store.exists()) return;
+    try {
+      startActivityForResult(
+          new Intent(Intent.ACTION_OPEN_DOCUMENT)
+              .setType("*/*")
+              .addCategory(Intent.CATEGORY_OPENABLE),
+          OPEN_FILE);
+    } catch (ActivityNotFoundException e) {
+      notice(
+          "File picker unavailable", "Use transfer codes or install a trusted local file manager.");
+    }
+  }
+
+  private void scan() {
+    if (!store.exists()) startActivityForResult(new Intent(this, ScanActivity.class), SCAN);
+  }
+
+  @Override
+  protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    if (suite.onActivityResult(request, result, data)) return;
+    if (request == SAVE_FILE) {
+      byte[] snapshot = exportBytes;
+      exportBytes = null;
+      if (result != RESULT_OK || data == null || data.getData() == null || snapshot == null) return;
+      try (OutputStream out = getContentResolver().openOutputStream(data.getData(), "wt")) {
+        if (out == null) throw new IOException();
+        out.write(snapshot);
+        out.flush();
+        notice(
+            "Backup saved",
+            "The file is encrypted. Keep the password you used when you made this backup.");
+      } catch (Exception e) {
+        notice(
+            "Backup failed",
+            "The destination may contain an incomplete file. Try again before relying on it.");
+      }
+      return;
+    }
+    if (store.exists()) return;
+    try {
+      if (request == OPEN_FILE && result == RESULT_OK && data != null && data.getData() != null) {
+        try (InputStream in = getContentResolver().openInputStream(data.getData())) {
+          if (in == null) throw new IOException();
+          importBytes = VaultStore.readBounded(in);
+        }
+        showGate();
+      } else if (request == SCAN) {
+        File pending = new File(getNoBackupFilesDir(), "scan.pending");
+        try {
+          if (result == RESULT_OK)
+            try (InputStream in = new FileInputStream(pending)) {
+              importBytes = VaultStore.readBounded(in);
+              showGate();
+            }
+        } finally {
+          if (pending.exists() && !pending.delete()) pending.deleteOnExit();
+        }
+      }
+    } catch (Exception e) {
+      importBytes = null;
+      showGate();
+      notice(
+          "Could not read backup",
+          "Choose a complete Cairn backup file or scan the transfer codes again.");
+    }
+  }
+
+  @Override
+  public void onBackPressed() {
+    if (key == null) {
+      super.onBackPressed();
+      return;
+    }
+    if (managerMode) {
+      suite.back();
+      return;
+    }
+    if (editing != null) {
+      if (saveEditor()) {
+        hideKeyboard();
+        showNotes();
+      }
+    } else lock(true);
+  }
+
+  boolean isUnlocked() {
+    return key != null;
+  }
+
+  int epoch() {
+    return generation;
+  }
+
+  boolean active(int ticket) {
+    return generation == ticket && key != null && resumed;
+  }
+
+  protected void afterUnlock() {
+    if (!suite.resumePending()) showNotes();
+  }
+
+  void managerMode() {
+    managerMode = true;
+  }
+
+  void returnHome() {
+    if (managerMode) suite.show();
+    else showNotes();
+  }
+
+  void suiteSwitcher(boolean passwords) {
+    LinearLayout bar = row();
+    bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+    bar.setBackground(shape(LINE, 0, 16));
+    bar.addView(
+        button("Notes", !passwords, () -> switchSuite(false)),
+        new LinearLayout.LayoutParams(0, dp(46), 1));
+    bar.addView(
+        button("Passwords", passwords, () -> switchSuite(true)),
+        new LinearLayout.LayoutParams(0, dp(46), 1));
+    root.addView(bar);
+    gap(root, 20);
+  }
+
+  private void switchSuite(boolean passwords) {
+    if (key == null || !saveEditor() || !suite.flush()) return;
+    hideKeyboard();
+    int ticket = generation;
+    Runnable swap =
+        () -> {
+          if (!active(ticket)) return;
+          if (passwords) suite.show();
+          else showNotes();
+          if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            root.setAlpha(0);
+            root.setTranslationX(dp(passwords ? 18 : -18));
+            root.animate().alpha(1).translationX(0).setDuration(180).start();
+          }
+        };
+    if (android.animation.ValueAnimator.areAnimatorsEnabled())
+      root.animate()
+          .alpha(0)
+          .translationX(dp(passwords ? -18 : 18))
+          .setDuration(110)
+          .withEndAction(swap)
+          .start();
+    else swap.run();
+  }
+
+  void lockNow() {
+    lock(true);
+  }
+
+  void copySecret(String value) {
+    if (clipboardWarned) {
+      clipboard.copy(value);
+      return;
+    }
+    secureDialog(
+        new AlertDialog.Builder(this)
+            .setTitle("Copy to clipboard?")
+            .setMessage(
+                "Other apps and keyboards can access clipboard data under Android’s rules. Cairn"
+                    + " tries to clear its own copy after 30 seconds while its process is alive.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton(
+                "Copy",
+                (d, w) -> {
+                  if (key != null) {
+                    clipboardWarned = true;
+                    clipboard.copy(value);
+                  }
+                })
+            .create());
+  }
+
+  void showEncryptedTransfer(byte[] encrypted, String name) {
+    exportBytes = encrypted;
+    try {
+      startActivityForResult(
+          new Intent(Intent.ACTION_CREATE_DOCUMENT)
+              .setType("application/octet-stream")
+              .addCategory(Intent.CATEGORY_OPENABLE)
+              .putExtra(Intent.EXTRA_TITLE, name),
+          SAVE_FILE);
+    } catch (Exception e) {
+      exportBytes = null;
+      notice("File picker unavailable", "Try QR transfer instead.");
+    }
+  }
+
+  void showSecurity() {
+    if (key == null) return;
+    startPage();
+    scrollPage();
+    brand(page, "SECURITY");
+    page.addView(heading("Your vault", 38));
+    gap(page, 18);
+    page.addView(
+        text(
+            "AES-256-GCM encrypts the whole vault. Argon2id uses 64 MiB and three passes. No"
+                + " internet permission, servers or account. Cairn locks on backgrounding,"
+                + " screen-off and after one idle minute.",
+            15,
+            MUTED));
+    gap(page, 24);
+    boolean enabled = biometrics.enabled(salt);
+    fullButton(
+        page,
+        enabled ? "Disable biometric unlock" : "Enable biometric unlock",
+        false,
+        () -> {
+          if (enabled) {
+            biometrics.disable();
+            showSecurity();
+          } else if (!biometrics.available())
+            notice(
+                "Biometrics unavailable",
+                "Android 11+, a strong enrolled biometric and hardware-backed key storage are"
+                    + " required. Your master password still works.");
+          else verifyMaster("Enable biometric unlock", this::enrollBiometrics);
+        });
+    page.addView(
+        text(
+            "Biometrics add a local route to your vault. Cairn never stores your master password. A"
+                + " hardware-backed Android key wraps the vault key, and each use needs a strong"
+                + " biometric. Device PIN fallback is not accepted. New biometric enrolment"
+                + " invalidates this key. Backups still require their original password.",
+            14,
+            MUTED));
+    gap(page, 24);
+    fullButton(
+        page,
+        "Change master password",
+        false,
+        () -> verifyMaster("Verify master password", this::askNewPassword));
+    fullButton(
+        page,
+        "Open-source licences",
+        false,
+        () -> {
+          try (InputStream in = getAssets().open("open_source_licenses.txt")) {
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) b.write(buf, 0, n);
+            ScrollView v = new ScrollView(this);
+            TextView t = text(b.toString("UTF-8"), 13, INK);
+            t.setPadding(dp(20), dp(12), dp(20), dp(12));
+            v.addView(t);
+            secureDialog(
+                new AlertDialog.Builder(this)
+                    .setTitle("Open-source licences")
+                    .setView(v)
+                    .setPositiveButton("Close", null)
+                    .create());
+          } catch (IOException e) {
+            notice("Licences unavailable", "See THIRD_PARTY_NOTICES.md in the source repository.");
+          }
+        });
+    gap(page, 12);
+    page.addView(
+        text(
+            "This preview has not had an independent security audit. Hardware biometrics and"
+                + " autofill need real-device testing. A compromised phone or keyboard can read an"
+                + " unlocked vault. Android may retain copies in memory. There is no password"
+                + " reset: keep a tested encrypted backup.",
+            14,
+            MUTED));
+    gap(page, 24);
+    fullButton(page, "Back", false, this::returnHome);
+  }
+
+  private boolean biometricEnabled() {
+    try {
+      return biometrics.available() && biometrics.enabled(VaultCrypto.salt(store.read()));
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private void enrollBiometrics() {
+    if (Build.VERSION.SDK_INT < 30) return;
+    int ticket = generation;
+    biometrics.authenticate(
+        this,
+        true,
+        key,
+        salt,
+        new BiometricUnlock.Callback() {
+          public void success(byte[] ignored) {
+            if (active(ticket)) {
+              showSecurity();
+              notice(
+                  "Biometric unlock enabled",
+                  "Your master password is unchanged. This key works only on this phone.");
+            }
+          }
+
+          public void error(String message) {
+            if (active(ticket)) notice("Biometrics not enabled", message);
+          }
+        });
+  }
+
+  private void unlockWithBiometrics() {
+    if (busy || Build.VERSION.SDK_INT < 30) return;
+    int ticket = generation;
+    try {
+      byte[] localSalt = VaultCrypto.salt(store.read());
+      biometrics.authenticate(
+          this,
+          false,
+          null,
+          localSalt,
+          new BiometricUnlock.Callback() {
+            public void error(String message) {
+              if (ticket == generation && resumed) notice("Use your master password", message);
+            }
+
+            public void success(byte[] openedKey) {
+              if (ticket != generation || !resumed || key != null) {
+                Arrays.fill(openedKey, (byte) 0);
+                return;
+              }
+              busy = true;
+              worker.execute(
+                  () -> {
+                    List<Note> loaded = null;
+                    byte[] plain = null;
+                    try {
+                      byte[] sealed = store.read();
+                      if (!Arrays.equals(localSalt, VaultCrypto.salt(sealed)))
+                        throw new IOException();
+                      plain = VaultCrypto.decrypt(sealed, openedKey);
+                      loaded = NoteCodec.decode(plain);
+                    } catch (Exception ignored) {
+                    } finally {
+                      if (plain != null) Arrays.fill(plain, (byte) 0);
+                    }
+                    List<Note> items = loaded;
+                    handler.post(
+                        () -> {
+                          if (ticket != generation || !resumed) {
+                            Arrays.fill(openedKey, (byte) 0);
+                            if (items != null) items.forEach(Note::clear);
+                            return;
+                          }
+                          busy = false;
+                          if (items == null) {
+                            Arrays.fill(openedKey, (byte) 0);
+                            biometrics.disable();
+                            notice(
+                                "Use your master password",
+                                "The biometric key could not authenticate this vault.");
+                            return;
+                          }
+                          key = openedKey;
+                          salt = localSalt;
+                          notes.clear();
+                          notes.addAll(items);
+                          afterUnlock();
+                          armLock();
+                        });
+                  });
+            }
+          });
+    } catch (Exception e) {
+      notice("Use your master password", "Biometric unlock is unavailable.");
+    }
+  }
+
+  void verifyMaster(String reason, Runnable authorized) {
+    if (key == null) return;
+    LinearLayout panel = column();
+    panel.setPadding(dp(24), 0, dp(24), 0);
+    EditText password = input("Master password", true, 1024);
+    password.setSingleLine(true);
+    panel.addView(password);
+    TextView status = text("", 13, RED);
+    panel.addView(status);
+    AlertDialog dialog =
+        new AlertDialog.Builder(this)
+            .setTitle(reason)
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue", null)
+            .create();
+    secureDialog(dialog);
+    boolean[] working = {false};
+    dialog
+        .getButton(AlertDialog.BUTTON_POSITIVE)
+        .setOnClickListener(
+            v -> {
+              if (working[0] || SystemClock.elapsedRealtime() < retryAfter) return;
+              working[0] = true;
+              char[] pass = new char[password.length()];
+              TextUtils.getChars(password.getText(), 0, pass.length, pass, 0);
+              password.setText("");
+              int ticket = generation;
+              byte[] localSalt = salt.clone();
+              status.setText("Checking password…");
+              worker.execute(
+                  () -> {
+                    byte[] derived = null;
+                    try {
+                      derived = VaultCrypto.derive(pass, localSalt);
+                    } catch (RuntimeException ignored) {
+                    } finally {
+                      Arrays.fill(pass, '\0');
+                    }
+                    byte[] candidate = derived;
+                    handler.post(
+                        () -> {
+                          if (!active(ticket) || activeDialog != dialog) {
+                            if (candidate != null) Arrays.fill(candidate, (byte) 0);
+                            return;
+                          }
+                          working[0] = false;
+                          boolean match =
+                              candidate != null
+                                  && java.security.MessageDigest.isEqual(key, candidate);
+                          if (candidate != null) Arrays.fill(candidate, (byte) 0);
+                          if (!match) {
+                            failures++;
+                            retryAfter =
+                                SystemClock.elapsedRealtime()
+                                    + Math.min(30000L, 1000L << Math.min(failures, 5));
+                            status.setText("Incorrect password. Wait a moment and try again.");
+                            return;
+                          }
+                          failures = 0;
+                          retryAfter = 0;
+                          dismissDialog();
+                          authorized.run();
+                        });
+                  });
+            });
+  }
+
+  private void askNewPassword() {
+    LinearLayout panel = column();
+    panel.setPadding(dp(24), 0, dp(24), 0);
+    EditText first = input("New master password", true, 1024),
+        second = input("Confirm new password", true, 1024);
+    panel.addView(first);
+    panel.addView(second);
+    TextView status = text("Use 12+ characters. Older backups keep their old password.", 13, MUTED);
+    panel.addView(status);
+    AlertDialog dialog =
+        new AlertDialog.Builder(this)
+            .setTitle("Change master password")
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Change password", null)
+            .create();
+    secureDialog(dialog);
+    boolean[] working = {false};
+    dialog
+        .getButton(AlertDialog.BUTTON_POSITIVE)
+        .setOnClickListener(
+            v -> {
+              if (working[0]) return;
+              char[] a = new char[first.length()], b = new char[second.length()];
+              TextUtils.getChars(first.getText(), 0, a.length, a, 0);
+              TextUtils.getChars(second.getText(), 0, b.length, b, 0);
+              boolean valid = a.length >= 12 && Arrays.equals(a, b);
+              Arrays.fill(b, '\0');
+              if (!valid) {
+                Arrays.fill(a, '\0');
+                status.setText("Use 12+ characters and enter the same password twice.");
+                return;
+              }
+              working[0] = true;
+              first.setText("");
+              second.setText("");
+              status.setText("Changing password…");
+              int ticket = generation;
+              worker.execute(
+                  () -> {
+                    byte[] newSalt = VaultCrypto.randomSalt(), derived = null;
+                    try {
+                      derived = VaultCrypto.derive(a, newSalt);
+                    } catch (RuntimeException ignored) {
+                    } finally {
+                      Arrays.fill(a, '\0');
+                    }
+                    byte[] newKey = derived;
+                    handler.post(
+                        () -> {
+                          if (!active(ticket) || activeDialog != dialog) {
+                            if (newKey != null) Arrays.fill(newKey, (byte) 0);
+                            return;
+                          }
+                          byte[] plain = null;
+                          try {
+                            if (newKey == null) throw new IOException();
+                            plain = NoteCodec.encode(notes);
+                            store.write(VaultCrypto.encrypt(plain, newKey, newSalt));
+                            Arrays.fill(key, (byte) 0);
+                            key = newKey;
+                            salt = newSalt;
+                            biometrics.disable();
+                            dismissDialog();
+                            lock(false);
+                            notice(
+                                "Password changed",
+                                "Unlock with the new password. Older backups retain their original"
+                                    + " password. Biometrics can be enabled again in Security.");
+                          } catch (Exception e) {
+                            if (newKey != null) Arrays.fill(newKey, (byte) 0);
+                            working[0] = false;
+                            status.setText("Could not save. The previous password remains in use.");
+                          } finally {
+                            if (plain != null) Arrays.fill(plain, (byte) 0);
+                          }
+                        });
+                  });
+            });
+  }
+
+  abstract static class SimpleWatcher implements TextWatcher {
+    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+    public void onTextChanged(CharSequence s, int start, int before, int count) {}
+  }
+
+  private static final class Mark extends View {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    Mark(Context c) {
+      super(c);
+      setContentDescription("Cairn");
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+      float u = getWidth() / 34f;
+      paint.setColor(GREEN);
+      c.drawRoundRect(0, 0, getWidth(), getHeight(), 10 * u, 10 * u, paint);
+      paint.setColor(PAPER);
+      c.drawRoundRect(7 * u, 23 * u, 27 * u, 27 * u, 2 * u, 2 * u, paint);
+      c.drawRoundRect(10 * u, 16 * u, 24 * u, 21 * u, 2.5f * u, 2.5f * u, paint);
+      c.drawOval(14 * u, 7 * u, 21 * u, 14 * u, paint);
+    }
+  }
+}

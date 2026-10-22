@@ -1,0 +1,1439 @@
+package app.cairn.notes;
+
+import android.app.*;
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.*;
+import android.provider.OpenableColumns;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.nio.charset.*;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+
+final class PasswordSuite {
+  private final MainActivity h;
+  private final Handler handler = new Handler(Looper.getMainLooper());
+  private final ExecutorService worker = Executors.newSingleThreadExecutor();
+  private String filter = "all", folder = "", query = "", detailId = "";
+  private int screen = 1;
+  private LinearLayout list;
+  private Note draft;
+  private final Map<String, EditText> inputs = new LinkedHashMap<>();
+  private EditText title, body, tags;
+  private Spinner folderInput;
+  private TextView saveStatus;
+  private boolean binding, dirty;
+  private List<Note> previewItems;
+  private Pending pending;
+  private String pickingItem = "", pickingAttachment = "";
+  private List<String> words;
+  private static final String[] TYPES = {"login", "card", "identity", "note", "document", "custom"};
+  private static final int CSV_IMPORT = 31,
+      VAULT_IMPORT = 32,
+      ATTACH_IMPORT = 33,
+      ATTACH_EXPORT = 34,
+      CSV_EXPORT = 35,
+      QR_IMPORT = 36;
+
+  private static final class Pending {
+    final int kind;
+    final Uri uri;
+    final String item, attachment;
+
+    Pending(int kind, Uri uri, String item, String attachment) {
+      this.kind = kind;
+      this.uri = uri;
+      this.item = item;
+      this.attachment = attachment;
+    }
+  }
+
+  PasswordSuite(MainActivity h) {
+    this.h = h;
+  }
+
+  void onPageChange() {
+    handler.removeCallbacksAndMessages(null);
+    if (draft != null) {
+      binding = true;
+      scrubEditor();
+      binding = false;
+      draft.clear();
+      draft = null;
+    }
+    inputs.clear();
+    dirty = false;
+  }
+
+  void onLock() {
+    onPageChange();
+    clearPreview();
+    query = "";
+    folder = "";
+    filter = "all";
+    detailId = "";
+  }
+
+  void destroy() {
+    onLock();
+    worker.shutdownNow();
+  }
+
+  private void scrubEditor() {
+    if (title != null) title.setText("");
+    if (body != null) body.setText("");
+    if (tags != null) tags.setText("");
+    for (EditText e : inputs.values()) e.setText("");
+    title = null;
+    body = null;
+    tags = null;
+    folderInput = null;
+    saveStatus = null;
+  }
+
+  private void clearPreview() {
+    if (previewItems != null) previewItems.forEach(Note::clear);
+    previewItems = null;
+  }
+
+  private Note find(String id) {
+    for (Note n : h.notes) if (n.id.equals(id)) return n;
+    return null;
+  }
+
+  private String typeName(String type) {
+    switch (type) {
+      case "login":
+        return "Login";
+      case "card":
+        return "Card";
+      case "identity":
+        return "Identity";
+      case "document":
+        return "Document";
+      case "custom":
+        return "Custom item";
+      case "folder":
+        return "Folder";
+      default:
+        return "Secure note";
+    }
+  }
+
+  private String label(String key) {
+    switch (key) {
+      case "url":
+        return "Website";
+      case "username":
+        return "Username or email";
+      case "password":
+        return "Password";
+      case "totp":
+        return "Authenticator secret or otpauth URI";
+      case "cardholdername":
+        return "Cardholder";
+      case "cardnumber":
+        return "Card number";
+      case "expirydate":
+        return "Expiry (MM/YY)";
+      case "cvc":
+        return "CVC (optional)";
+      case "pin":
+        return "PIN (optional)";
+      case "zipcode":
+        return "Postcode";
+      case "full_name":
+        return "Full name";
+      case "phone_number":
+        return "Phone number";
+      case "address1":
+        return "Address";
+      case "address2":
+        return "Address line 2";
+      case "idnumber":
+        return "ID / passport number";
+      case "documentexpiry":
+        return "Expiry date (YYYY-MM-DD)";
+      case "documenttype":
+        return "Document type";
+      default:
+        return key.startsWith("secret:")
+            ? key.substring(7)
+            : key.startsWith("text:")
+                ? key.substring(5)
+                : key.isEmpty() ? "Field" : Character.toUpperCase(key.charAt(0)) + key.substring(1);
+    }
+  }
+
+  private void header(String title) {
+    h.managerMode();
+    h.startPage();
+    h.scrollPage();
+    h.brand(h.page, "PASSWORD MANAGER");
+    h.page.addView(h.heading(title, 36));
+    h.gap(h.page, 20);
+  }
+
+  private void nav(Runnable action) {
+    if (flush()) action.run();
+  }
+
+  private boolean storeCandidate(Note candidate) {
+    int index = -1;
+    Note old = null;
+    for (int i = 0; i < h.notes.size(); i++)
+      if (h.notes.get(i).id.equals(candidate.id)) {
+        index = i;
+        old = h.notes.get(i);
+        break;
+      }
+    if (index < 0) h.notes.add(candidate);
+    else h.notes.set(index, candidate);
+    try {
+      h.persist();
+      if (old != null) old.clear();
+      return true;
+    } catch (Exception e) {
+      if (index < 0) h.notes.remove(candidate);
+      else h.notes.set(index, old);
+      candidate.clear();
+      return false;
+    }
+  }
+
+  private boolean transaction(Consumer<List<Note>> edit) {
+    List<Note> old = new ArrayList<>(h.notes), updated = new ArrayList<>();
+    for (Note n : old) updated.add(n.copy());
+    try {
+      edit.accept(updated);
+      h.notes.clear();
+      h.notes.addAll(updated);
+      h.persist();
+      old.forEach(Note::clear);
+      return true;
+    } catch (Exception e) {
+      h.notes.clear();
+      h.notes.addAll(old);
+      updated.forEach(Note::clear);
+      h.notice(
+          "Could not save changes",
+          "Check storage and the 8 MiB vault limit. Your previous committed vault is intact.");
+      return false;
+    }
+  }
+
+  boolean flush() {
+    if (draft == null || !dirty || !h.isUnlocked()) return true;
+    handler.removeCallbacks(autosave);
+    Note n = draft.copy();
+    n.title = title.getText().toString();
+    n.body = body.getText().toString();
+    n.tags = tags.getText().toString();
+    n.folder = folderInput == null ? draft.folder : folderInput.getSelectedItem().toString();
+    if (n.folder.equals("No folder")) n.folder = "";
+    for (Map.Entry<String, EditText> e : inputs.entrySet()) {
+      String value = e.getValue().getText().toString();
+      if (e.getKey().equals("password")) n.changePassword(value);
+      else n.fields.put(e.getKey(), value);
+    }
+    String totp = n.field("totp");
+    if (!totp.isEmpty())
+      try {
+        new Totp(totp);
+      } catch (IllegalArgumentException e) {
+        n.clear();
+        if (saveStatus != null)
+          saveStatus.setText("Not saved: check the authenticator secret/settings.");
+        return false;
+      }
+    n.modified = System.currentTimeMillis();
+    if (storeCandidate(n)) {
+      draft.clear();
+      draft = n.copy();
+      dirty = false;
+      if (saveStatus != null) saveStatus.setText("Saved on this phone");
+      return true;
+    }
+    if (saveStatus != null) saveStatus.setText("Not saved. Check storage or shorten this item.");
+    return false;
+  }
+
+  private final Runnable autosave = this::flush;
+  private final MainActivity.SimpleWatcher watcher =
+      new MainActivity.SimpleWatcher() {
+        public void afterTextChanged(Editable e) {
+          if (binding || draft == null) return;
+          dirty = true;
+          if (saveStatus != null) saveStatus.setText("Saving…");
+          handler.removeCallbacks(autosave);
+          handler.postDelayed(autosave, 600);
+        }
+      };
+
+  void back() {
+    if (!flush()) return;
+    if (screen == 1) h.showNotes();
+    else if (screen == 3 && !detailId.isEmpty()) details(detailId);
+    else show();
+  }
+
+  void show() {
+    if (!h.isUnlocked()) return;
+    h.managerMode();
+    h.startPage();
+    h.brand(h.root, "PASSWORD MANAGER");
+    h.suiteSwitcher(true);
+    screen = 1;
+    h.root.addView(h.heading(filter.equals("trash") ? "Trash" : "Passwords", 40));
+    h.gap(h.root, 8);
+    long count = h.notes.stream().filter(n -> !n.type.equals("folder") && n.trashedAt == 0).count();
+    h.root.addView(h.text(count + " items · encrypted on this phone", 14, MainActivity.MUTED));
+    h.gap(h.root, 18);
+    LinearLayout actions = h.row();
+    actions.addView(
+        h.button("Tools", false, this::tools), new LinearLayout.LayoutParams(0, h.dp(48), 1));
+    actions.addView(
+        h.button("Security", false, h::showSecurity),
+        new LinearLayout.LayoutParams(0, h.dp(48), 1));
+    h.root.addView(actions);
+    h.gap(h.root, 12);
+    HorizontalScrollView scroll = new HorizontalScrollView(h);
+    scroll.setHorizontalScrollBarEnabled(false);
+    LinearLayout chips = h.row();
+    for (String f :
+        new String[] {
+          "all", "login", "card", "identity", "note", "document", "custom", "favourites", "trash"
+        })
+      chips.addView(
+          h.button(
+              f.equals("all")
+                  ? "All"
+                  : f.equals("favourites")
+                      ? "Favourites"
+                      : f.equals("trash") ? "Trash" : typeName(f),
+              filter.equals(f),
+              () -> {
+                filter = f;
+                show();
+              }));
+    scroll.addView(chips);
+    h.root.addView(scroll);
+    h.gap(h.root, 12);
+    EditText search = h.input("Search titles, usernames, folders and tags", false, 240);
+    search.setSingleLine(true);
+    search.setText(query);
+    h.root.addView(search);
+    h.gap(h.root, 10);
+    if (!folder.isEmpty())
+      h.fullButton(
+          h.root,
+          "Folder: " + folder + " · clear",
+          false,
+          () -> {
+            folder = "";
+            show();
+          });
+    ScrollView items = new ScrollView(h);
+    list = h.column();
+    items.addView(list);
+    h.root.addView(items, new LinearLayout.LayoutParams(-1, 0, 1));
+    render();
+    search.addTextChangedListener(
+        new MainActivity.SimpleWatcher() {
+          public void afterTextChanged(Editable e) {
+            query = e.toString();
+            render();
+          }
+        });
+    h.gap(h.root, 10);
+    h.fullButton(h.root, "Add item", true, this::chooseType);
+    h.root.addView(h.button("Lock vault", false, h::lockNow));
+  }
+
+  private void render() {
+    if (list == null || !h.isUnlocked()) return;
+    list.removeAllViews();
+    List<Note> items = new ArrayList<>(h.notes);
+    items.sort(
+        Comparator.comparing((Note n) -> !n.pinned)
+            .thenComparing(Comparator.comparingLong((Note n) -> n.modified).reversed()));
+    String q = query.toLowerCase(Locale.ROOT);
+    int matches = 0;
+    for (Note n : items) {
+      if (n.type.equals("folder")) continue;
+      if (filter.equals("trash") ? n.trashedAt == 0 : n.trashedAt != 0) continue;
+      if (filter.equals("favourites") && !n.pinned) continue;
+      if (!Arrays.asList("all", "trash", "favourites").contains(filter) && !filter.equals(n.type))
+        continue;
+      if (!folder.isEmpty() && !n.folder.equals(folder)) continue;
+      String text =
+          n.title
+              + " "
+              + n.folder
+              + " "
+              + n.tags
+              + " "
+              + n.field("username")
+              + " "
+              + n.field("email");
+      if (!text.toLowerCase(Locale.ROOT).contains(q)) continue;
+      matches++;
+      LinearLayout card = h.column();
+      card.setPadding(h.dp(18), h.dp(18), h.dp(18), h.dp(18));
+      card.setBackground(h.shape(MainActivity.WHITE, MainActivity.LINE, 14));
+      card.addView(h.heading(n.title.isEmpty() ? "Untitled item" : n.title, 23));
+      h.gap(card, 8);
+      String preview = typeName(n.type);
+      if (n.type.equals("login")) preview += " · " + n.field("username");
+      if (n.type.equals("card")) {
+        String digits = n.field("cardnumber").replaceAll("[^0-9]", "");
+        if (digits.length() >= 4) preview += " · •••• " + digits.substring(digits.length() - 4);
+      }
+      card.addView(h.text(preview, 14, MainActivity.MUTED));
+      if (!n.folder.isEmpty()) card.addView(h.text(n.folder, 12, MainActivity.MUTED));
+      card.setFocusable(true);
+      card.setContentDescription(n.title + ", open item");
+      card.setOnClickListener(v -> details(n.id));
+      list.addView(card);
+      h.gap(list, 12);
+    }
+    if (matches == 0) {
+      list.addView(h.heading("No items here", 27));
+      h.gap(list, 12);
+      list.addView(h.text("Add an item or change the filters.", 15, MainActivity.MUTED));
+    }
+  }
+
+  private void chooseType() {
+    String[] labels = Arrays.stream(TYPES).map(this::typeName).toArray(String[]::new);
+    h.secureDialog(
+        new AlertDialog.Builder(h)
+            .setTitle("Add item")
+            .setItems(
+                labels,
+                (d, w) -> {
+                  Note n = new Note();
+                  n.type = TYPES[w];
+                  n.title = "";
+                  if (storeCandidate(n)) edit(n.id);
+                  else h.notice("Could not create item", "Check free storage and vault limits.");
+                })
+            .setNegativeButton("Cancel", null)
+            .create());
+  }
+
+  private List<String> folders() {
+    TreeSet<String> f = new TreeSet<>();
+    for (Note n : h.notes) {
+      if (n.type.equals("folder")) f.add(n.title);
+      if (!n.folder.isEmpty()) f.add(n.folder);
+    }
+    List<String> out = new ArrayList<>();
+    out.add("No folder");
+    out.addAll(f);
+    return out;
+  }
+
+  private String[] template(String type) {
+    switch (type) {
+      case "login":
+        return new String[] {"url", "username", "password", "totp"};
+      case "card":
+        return new String[] {"cardholdername", "cardnumber", "expirydate", "cvc", "pin", "zipcode"};
+      case "identity":
+        return new String[] {
+          "full_name",
+          "phone_number",
+          "email",
+          "address1",
+          "address2",
+          "city",
+          "state",
+          "zipcode",
+          "country",
+          "idnumber"
+        };
+      case "document":
+        return new String[] {"documenttype", "idnumber", "issuer", "documentexpiry"};
+      default:
+        return new String[0];
+    }
+  }
+
+  private void edit(String id) {
+    Note original = find(id);
+    if (original == null) return;
+    Note working = original.copy();
+    header("Edit " + typeName(original.type).toLowerCase(Locale.ROOT));
+    screen = 3;
+    detailId = id;
+    draft = working;
+    binding = true;
+    title = h.input("Title", false, 240);
+    title.setText(draft.title);
+    h.page.addView(title);
+    h.gap(h.page, 12);
+    title.addTextChangedListener(watcher);
+    saveStatus = h.text("Saved on this phone", 13, MainActivity.MUTED);
+    h.page.addView(saveStatus);
+    h.gap(h.page, 16);
+    LinkedHashSet<String> keys = new LinkedHashSet<>(Arrays.asList(template(draft.type)));
+    keys.addAll(draft.fields.keySet());
+    for (String k : keys) {
+      if (k.startsWith("android_")) continue;
+      h.page.addView(h.text(label(k), 13, MainActivity.MUTED));
+      EditText e = h.input(label(k), PasswordTools.secret(k), NoteCodec.MAX_FIELD);
+      e.setSingleLine(!k.equals("recoverycodes"));
+      e.setText(draft.field(k));
+      inputs.put(k, e);
+      h.page.addView(e);
+      h.gap(h.page, 12);
+      e.addTextChangedListener(watcher);
+    }
+    body = h.input("Notes", false, NoteCodec.MAX_BODY);
+    body.setMinLines(3);
+    body.setText(draft.body);
+    h.page.addView(body);
+    body.addTextChangedListener(watcher);
+    h.gap(h.page, 12);
+    tags = h.input("Tags", false, 1024);
+    tags.setText(draft.tags);
+    h.page.addView(tags);
+    tags.addTextChangedListener(watcher);
+    h.gap(h.page, 12);
+    List<String> folders = folders();
+    folderInput = new Spinner(h);
+    folderInput.setAdapter(
+        new ArrayAdapter<>(h, android.R.layout.simple_spinner_dropdown_item, folders));
+    folderInput.setSelection(Math.max(0, folders.indexOf(draft.folder)));
+    h.page.addView(folderInput);
+    folderInput.setOnItemSelectedListener(
+        new AdapterView.OnItemSelectedListener() {
+          public void onNothingSelected(AdapterView<?> p) {}
+
+          public void onItemSelected(AdapterView<?> p, View v, int pos, long x) {
+            if (!binding && draft != null) {
+              dirty = true;
+              handler.removeCallbacks(autosave);
+              handler.postDelayed(autosave, 600);
+            }
+          }
+        });
+    binding = false;
+    h.gap(h.page, 20);
+    h.fullButton(h.page, "Add custom field", false, () -> nav(() -> customField(id)));
+    h.fullButton(h.page, "Generate password / passphrase", false, () -> nav(this::generator));
+    h.fullButton(h.page, "Save and close", true, () -> nav(() -> details(id)));
+    h.fullButton(h.page, "Back", false, () -> nav(() -> details(id)));
+  }
+
+  private void customField(String id) {
+    LinearLayout panel = h.column();
+    panel.setPadding(h.dp(24), 0, h.dp(24), 0);
+    EditText name = h.input("Field label", false, 200),
+        value = h.input("Value", true, NoteCodec.MAX_FIELD);
+    CheckBox secret = new CheckBox(h);
+    secret.setText("Keep field hidden");
+    secret.setChecked(true);
+    panel.addView(name);
+    panel.addView(value);
+    panel.addView(secret);
+    AlertDialog dialog =
+        new AlertDialog.Builder(h)
+            .setTitle("Custom field")
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Add", null)
+            .create();
+    h.secureDialog(dialog);
+    dialog
+        .getButton(AlertDialog.BUTTON_POSITIVE)
+        .setOnClickListener(
+            v -> {
+              String label = name.getText().toString().trim();
+              Note n = find(id);
+              if (label.isEmpty() || n == null) return;
+              String k = (secret.isChecked() ? "secret:" : "text:") + label;
+              if (n.fields.containsKey(k) || n.fields.size() >= 64) {
+                h.notice(
+                    "Field already exists or item is full",
+                    "Choose another label or remove an unused value.");
+                return;
+              }
+              Note candidate = n.copy();
+              candidate.fields.put(k, value.getText().toString());
+              if (storeCandidate(candidate)) {
+                dialog.dismiss();
+                edit(id);
+              } else h.notice("Could not save field", "Check free storage.");
+            });
+  }
+
+  private void details(String id) {
+    Note n = find(id);
+    if (n == null) {
+      show();
+      return;
+    }
+    header(n.title.isEmpty() ? "Untitled item" : n.title);
+    screen = 2;
+    detailId = id;
+    h.page.addView(
+        h.text(
+            typeName(n.type) + (n.folder.isEmpty() ? "" : " · " + n.folder),
+            14,
+            MainActivity.MUTED));
+    h.gap(h.page, 18);
+    if (n.trashedAt != 0) {
+      h.page.addView(h.text("This item is in Trash.", 15, MainActivity.RED));
+      h.fullButton(
+          h.page,
+          "Restore item",
+          true,
+          () -> {
+            Note c = n.copy();
+            c.trashedAt = 0;
+            if (storeCandidate(c)) details(id);
+          });
+      h.fullButton(
+          h.page,
+          "Delete permanently",
+          false,
+          () ->
+              h.secureDialog(
+                  new AlertDialog.Builder(h)
+                      .setTitle("Delete permanently?")
+                      .setMessage("Older backups and transferred copies still retain this item.")
+                      .setNegativeButton("Cancel", null)
+                      .setPositiveButton(
+                          "Delete",
+                          (d, w) -> {
+                            if (transaction(all -> all.removeIf(x -> x.id.equals(id)))) show();
+                          })
+                      .create()));
+      h.fullButton(h.page, "Back", false, this::show);
+      return;
+    }
+    for (Map.Entry<String, String> e : n.fields.entrySet()) {
+      if (e.getKey().startsWith("android_") || e.getKey().equals("totp") || e.getValue().isEmpty())
+        continue;
+      field(h.page, label(e.getKey()), e.getValue(), PasswordTools.secret(e.getKey()));
+    }
+    if (!n.field("totp").isEmpty()) authenticator(n);
+    if (!n.body.isEmpty()) field(h.page, "Notes", n.body, false);
+    if (!n.tags.isEmpty()) h.page.addView(h.text("Tags: " + n.tags, 14, MainActivity.MUTED));
+    h.gap(h.page, 18);
+    h.fullButton(h.page, "Edit", true, () -> edit(id));
+    h.fullButton(
+        h.page,
+        n.pinned ? "Remove favourite" : "Add to favourites",
+        false,
+        () -> {
+          Note c = n.copy();
+          c.pinned = !c.pinned;
+          if (storeCandidate(c)) details(id);
+        });
+    if (n.type.equals("login")) {
+      h.fullButton(h.page, "Password history", false, () -> history(id));
+      if (!n.field("android_package").isEmpty()) {
+        h.page.addView(h.text("Linked app: " + n.field("android_package"), 13, MainActivity.MUTED));
+        h.fullButton(
+            h.page,
+            "Remove app link",
+            false,
+            () -> {
+              Note c = n.copy();
+              c.fields.remove("android_package");
+              c.fields.remove("android_signer");
+              if (storeCandidate(c)) details(id);
+            });
+      }
+    }
+    h.page.addView(h.heading("Attachments", 24));
+    h.gap(h.page, 12);
+    for (Note.Attachment a : n.attachments) {
+      h.page.addView(h.text(a.name + " · " + a.data.length + " bytes", 14, MainActivity.INK));
+      h.fullButton(
+          h.page,
+          "Save decrypted copy: " + a.name,
+          false,
+          () ->
+              h.verifyMaster(
+                  "Export decrypted attachment",
+                  () -> {
+                    pickingItem = id;
+                    pickingAttachment = a.id;
+                    pick(ATTACH_EXPORT, "application/octet-stream", a.name);
+                  }));
+      h.fullButton(
+          h.page,
+          "Remove attachment: " + a.name,
+          false,
+          () -> {
+            Note c = n.copy();
+            for (Iterator<Note.Attachment> i = c.attachments.iterator(); i.hasNext(); ) {
+              Note.Attachment x = i.next();
+              if (x.id.equals(a.id)) {
+                Arrays.fill(x.data, (byte) 0);
+                i.remove();
+              }
+            }
+            if (storeCandidate(c)) details(id);
+          });
+    }
+    if (n.attachments.size() < 8)
+      h.fullButton(
+          h.page,
+          "Add encrypted attachment",
+          false,
+          () -> {
+            pickingItem = id;
+            pick(ATTACH_IMPORT, "*/*", null);
+          });
+    h.fullButton(h.page, "Share an encrypted copy", false, () -> share(id));
+    h.fullButton(
+        h.page,
+        "Move to Trash",
+        false,
+        () -> {
+          Note c = n.copy();
+          c.trashedAt = System.currentTimeMillis();
+          if (storeCandidate(c)) show();
+        });
+    h.fullButton(h.page, "Back to passwords", false, this::show);
+  }
+
+  private void field(LinearLayout parent, String label, String value, boolean secret) {
+    parent.addView(h.text(label, 13, MainActivity.MUTED));
+    TextView display = h.text(secret ? "••••••••••••" : value, 18, MainActivity.INK);
+    parent.addView(display);
+    LinearLayout controls = h.row();
+    if (secret)
+      controls.addView(
+          h.button(
+              "Show",
+              false,
+              () -> {
+                display.setText(value);
+                int ticket = h.epoch();
+                handler.postDelayed(
+                    () -> {
+                      if (h.active(ticket)) display.setText("••••••••••••");
+                    },
+                    15000);
+              }));
+    controls.addView(h.button("Copy", false, () -> h.copySecret(value)));
+    parent.addView(controls);
+    h.gap(parent, 18);
+  }
+
+  private void authenticator(Note n) {
+    h.page.addView(h.heading("Authenticator", 24));
+    h.page.addView(
+        h.text(
+            "Stored with the password. A separate authenticator keeps the factors separate. Phone"
+                + " time must be correct.",
+            13,
+            MainActivity.MUTED));
+    TextView code = h.text("", 30, MainActivity.GREEN);
+    h.page.addView(code);
+    int ticket = h.epoch();
+    Runnable tick =
+        new Runnable() {
+          public void run() {
+            if (!h.active(ticket) || screen != 2) return;
+            try {
+              Totp t = new Totp(n.field("totp"));
+              long sec = System.currentTimeMillis() / 1000;
+              code.setText(t.code(sec) + "  ·  " + (t.period - sec % t.period) + "s");
+              handler.postDelayed(this, 1000);
+            } catch (IllegalArgumentException e) {
+              code.setText("Check authenticator settings");
+            }
+          }
+        };
+    tick.run();
+    h.fullButton(
+        h.page,
+        "Copy current code",
+        false,
+        () -> {
+          try {
+            h.copySecret(new Totp(n.field("totp")).code(System.currentTimeMillis() / 1000));
+          } catch (IllegalArgumentException ignored) {
+          }
+        });
+  }
+
+  private void history(String id) {
+    Note n = find(id);
+    if (n == null) return;
+    header("Password history");
+    screen = 4;
+    h.page.addView(
+        h.text(
+            "Up to ten previous versions. Restoring here does not change the password on a"
+                + " website.",
+            14,
+            MainActivity.MUTED));
+    for (Note.Revision r : n.history) {
+      h.gap(h.page, 16);
+      field(
+          h.page,
+          android.text.format.DateFormat.format("d MMM yyyy HH:mm", r.when).toString(),
+          r.value,
+          true);
+      h.fullButton(
+          h.page,
+          "Restore this stored password",
+          false,
+          () -> {
+            Note c = find(id).copy();
+            c.changePassword(r.value);
+            if (storeCandidate(c)) details(id);
+          });
+    }
+    if (n.history.isEmpty())
+      h.page.addView(h.text("No previous versions.", 16, MainActivity.MUTED));
+    h.fullButton(h.page, "Back", false, () -> details(id));
+  }
+
+  void tools() {
+    header("Tools");
+    screen = 4;
+    h.fullButton(h.page, "Password / passphrase / username generator", true, this::generator);
+    h.fullButton(h.page, "Password health", false, this::health);
+    h.fullButton(h.page, "Folders", false, this::folderTools);
+    h.fullButton(h.page, "Document due dates", false, this::dueDates);
+    h.fullButton(
+        h.page,
+        "Import NordPass / browser CSV",
+        false,
+        () ->
+            h.secureDialog(
+                new AlertDialog.Builder(h)
+                    .setTitle("Import plaintext CSV")
+                    .setMessage(
+                        "Choose a local file. It contains unencrypted secrets. Cairn will lock for"
+                            + " the picker, then show a preview after you unlock.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Choose file", (d, w) -> pick(CSV_IMPORT, "*/*", null))
+                    .create()));
+    h.fullButton(
+        h.page, "Import encrypted Cairn file", false, () -> pick(VAULT_IMPORT, "*/*", null));
+    h.fullButton(
+        h.page,
+        "Scan encrypted transfer codes",
+        false,
+        () -> {
+          try {
+            h.startActivityForResult(new Intent(h, ScanActivity.class), QR_IMPORT);
+          } catch (Exception e) {
+            h.notice("Scanner unavailable", "Use an encrypted file instead.");
+          }
+        });
+    h.fullButton(h.page, "Encrypted backup / transfer", false, h::showTransfer);
+    h.fullButton(
+        h.page,
+        "Export plaintext CSV",
+        false,
+        () ->
+            h.verifyMaster(
+                "Export plaintext secrets",
+                () ->
+                    h.secureDialog(
+                        new AlertDialog.Builder(h)
+                            .setTitle("Export unencrypted CSV?")
+                            .setMessage(
+                                "This exposes live text fields to the chosen destination."
+                                    + " Attachments and history are excluded. Use encrypted backup"
+                                    + " for a complete copy. Avoid opening untrusted CSV in a"
+                                    + " spreadsheet, which can interpret formulas.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton(
+                                "Choose destination",
+                                (d, w) -> pick(CSV_EXPORT, "text/csv", "Cairn-export.csv"))
+                            .create())));
+    h.fullButton(
+        h.page,
+        "Android autofill",
+        false,
+        () -> {
+          try {
+            h.startActivity(
+                new Intent(
+                    "android.settings.REQUEST_SET_AUTOFILL_SERVICE",
+                    Uri.parse("package:" + h.getPackageName())));
+          } catch (Exception e) {
+            h.notice(
+                "Open Android settings",
+                "Choose Cairn under Passwords and autofill. Native app logins only; every request"
+                    + " needs unlock and explicit selection.");
+          }
+        });
+    h.fullButton(h.page, "Back to passwords", false, this::show);
+  }
+
+  private void dueDates() {
+    header("Document due dates");
+    screen = 4;
+    h.page.addView(
+        h.text(
+            "Dates remain encrypted. This is an in-app review; no background notifications or"
+                + " exposed date index. Use YYYY-MM-DD in document expiry.",
+            14,
+            MainActivity.MUTED));
+    LocalDate now = LocalDate.now();
+    for (Note n : h.notes) {
+      if (n.trashedAt != 0 || !n.type.equals("document") || n.field("documentexpiry").isEmpty())
+        continue;
+      String status;
+      try {
+        LocalDate d = LocalDate.parse(n.field("documentexpiry"));
+        status =
+            d.isBefore(now)
+                ? "Expired"
+                : d.isAfter(now.plusDays(90)) ? "Later" : "Due within 90 days";
+      } catch (java.time.format.DateTimeParseException e) {
+        status = "Check date format";
+      }
+      h.fullButton(
+          h.page,
+          n.title + " · " + n.field("documentexpiry") + " · " + status,
+          false,
+          () -> details(n.id));
+    }
+    h.fullButton(h.page, "Back", false, this::tools);
+  }
+
+  private void health() {
+    header("Password health");
+    screen = 4;
+    h.page.addView(
+        h.text(
+            "Local review flags for reuse, short/common patterns and age. No breach monitoring,"
+                + " strength guarantee or cracking-time estimate.",
+            14,
+            MainActivity.MUTED));
+    Map<String, List<String>> flags = PasswordTools.review(h.notes);
+    for (Map.Entry<String, List<String>> e : flags.entrySet()) {
+      Note n = find(e.getKey());
+      h.fullButton(
+          h.page, n.title + " · " + String.join(", ", e.getValue()), false, () -> details(n.id));
+    }
+    if (flags.isEmpty())
+      h.page.addView(h.text("No passwords were flagged by these checks.", 16, MainActivity.MUTED));
+    h.fullButton(h.page, "Back", false, this::tools);
+  }
+
+  private void askText(String title, String hint, String initial, Consumer<String> accepted) {
+    LinearLayout panel = h.column();
+    panel.setPadding(h.dp(24), 0, h.dp(24), 0);
+    EditText input = h.input(hint, false, 240);
+    input.setText(initial);
+    panel.addView(input);
+    AlertDialog dialog =
+        new AlertDialog.Builder(h)
+            .setTitle(title)
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create();
+    h.secureDialog(dialog);
+    dialog
+        .getButton(AlertDialog.BUTTON_POSITIVE)
+        .setOnClickListener(
+            v -> {
+              String s = input.getText().toString().trim();
+              if (s.isEmpty()) return;
+              dialog.dismiss();
+              accepted.accept(s);
+            });
+  }
+
+  private void folderTools() {
+    header("Folders");
+    screen = 4;
+    h.fullButton(
+        h.page,
+        "Create folder",
+        true,
+        () ->
+            askText(
+                "Create folder",
+                "Folder name",
+                "",
+                name -> {
+                  Note n = new Note();
+                  n.type = "folder";
+                  n.title = name;
+                  if (storeCandidate(n)) folderTools();
+                }));
+    for (String name : folders()) {
+      if (name.equals("No folder")) continue;
+      h.fullButton(
+          h.page,
+          name,
+          false,
+          () -> {
+            folder = name;
+            show();
+          });
+      h.fullButton(
+          h.page,
+          "Rename " + name,
+          false,
+          () ->
+              askText(
+                  "Rename folder",
+                  "Folder name",
+                  name,
+                  next -> {
+                    if (transaction(
+                        all -> {
+                          for (Note n : all) {
+                            if (n.folder.equals(name)) n.folder = next;
+                            if (n.type.equals("folder") && n.title.equals(name)) n.title = next;
+                          }
+                        })) folderTools();
+                  }));
+      h.fullButton(
+          h.page,
+          "Remove folder: " + name,
+          false,
+          () -> {
+            if (transaction(
+                all -> {
+                  for (Note n : all) if (n.folder.equals(name)) n.folder = "";
+                  all.removeIf(n -> n.type.equals("folder") && n.title.equals(name));
+                })) folderTools();
+          });
+    }
+    h.fullButton(h.page, "Back", false, this::tools);
+  }
+
+  private List<String> wordList() throws IOException {
+    if (words == null) {
+      List<String> list = new ArrayList<>();
+      try (BufferedReader r =
+          new BufferedReader(
+              new InputStreamReader(
+                  h.getAssets().open("eff_large_wordlist.txt"), StandardCharsets.UTF_8))) {
+        String s;
+        while ((s = r.readLine()) != null) {
+          String[] p = s.trim().split("\\s+");
+          if (p.length == 2) list.add(p[1]);
+        }
+      }
+      if (list.size() != 7776) throw new IOException("Wordlist unavailable");
+      words = list;
+    }
+    return words;
+  }
+
+  private void generator() {
+    LinearLayout panel = h.column();
+    panel.setPadding(h.dp(24), h.dp(8), h.dp(24), h.dp(8));
+    Spinner mode = new Spinner(h);
+    mode.setAdapter(
+        new ArrayAdapter<>(
+            h,
+            android.R.layout.simple_spinner_dropdown_item,
+            new String[] {"Password", "Passphrase", "Username"}));
+    panel.addView(mode);
+    EditText length = h.input("Characters (12–128)", false, 3);
+    length.setInputType(InputType.TYPE_CLASS_NUMBER);
+    length.setText("24");
+    panel.addView(length);
+    LinearLayout options = h.column();
+    CheckBox[] groups = new CheckBox[5];
+    String[] labels = {
+      "Lowercase", "Uppercase", "Digits", "Symbols", "Exclude ambiguous characters"
+    };
+    for (int i = 0; i < 5; i++) {
+      groups[i] = new CheckBox(h);
+      groups[i].setText(labels[i]);
+      groups[i].setChecked(true);
+      options.addView(groups[i]);
+    }
+    panel.addView(options);
+    TextView output = h.text("", 21, MainActivity.INK);
+    panel.addView(output);
+    Runnable generate =
+        () -> {
+          try {
+            int m = mode.getSelectedItemPosition();
+            output.setText(
+                m == 0
+                    ? PasswordTools.password(
+                        Integer.parseInt(length.getText().toString()),
+                        groups[0].isChecked(),
+                        groups[1].isChecked(),
+                        groups[2].isChecked(),
+                        groups[3].isChecked(),
+                        groups[4].isChecked())
+                    : m == 1
+                        ? PasswordTools.passphrase(
+                            wordList(), Integer.parseInt(length.getText().toString()))
+                        : wordList().get(new java.security.SecureRandom().nextInt(7776))
+                            + new java.security.SecureRandom().nextInt(10000));
+          } catch (Exception e) {
+            output.setText("Check length and character choices.");
+          }
+        };
+    panel.addView(h.button("Generate", true, generate));
+    panel.addView(
+        h.button(
+            "Copy generated value",
+            false,
+            () -> {
+              if (!output.getText().toString().startsWith("Check"))
+                h.copySecret(output.getText().toString());
+            }));
+    mode.setOnItemSelectedListener(
+        new AdapterView.OnItemSelectedListener() {
+          public void onNothingSelected(AdapterView<?> p) {}
+
+          public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+            options.setVisibility(pos == 0 ? View.VISIBLE : View.GONE);
+            length.setVisibility(pos == 2 ? View.GONE : View.VISIBLE);
+            length.setHint(pos == 1 ? "Words (6–12)" : "Characters (12–128)");
+            length.setText(pos == 1 ? "6" : "24");
+            generate.run();
+          }
+        });
+    ScrollView scroll = new ScrollView(h);
+    scroll.addView(panel);
+    h.secureDialog(
+        new AlertDialog.Builder(h)
+            .setTitle("Generate locally")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .create());
+    generate.run();
+  }
+
+  private void pick(int request, String mime, String name) {
+    Intent intent =
+        new Intent(name == null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
+            .setType(mime)
+            .addCategory(Intent.CATEGORY_OPENABLE);
+    if (name != null) intent.putExtra(Intent.EXTRA_TITLE, name);
+    try {
+      h.startActivityForResult(intent, request);
+    } catch (Exception e) {
+      h.notice("File picker unavailable", "Choose a trusted local file provider.");
+    }
+  }
+
+  boolean onActivityResult(int request, int result, Intent data) {
+    if (request < CSV_IMPORT || request > QR_IMPORT) return false;
+    if (request == QR_IMPORT) {
+      File file = new File(h.getNoBackupFilesDir(), "scan.pending");
+      if (result == Activity.RESULT_OK) pending = new Pending(request, Uri.fromFile(file), "", "");
+      else file.delete();
+    } else if (result == Activity.RESULT_OK && data != null && data.getData() != null)
+      pending = new Pending(request, data.getData(), pickingItem, pickingAttachment);
+    pickingItem = "";
+    pickingAttachment = "";
+    if (pending != null)
+      h.notice("Unlock to continue", "Unlock your vault to finish the selected operation.");
+    return true;
+  }
+
+  private static final class WipeBuffer extends ByteArrayOutputStream {
+    void wipe() {
+      Arrays.fill(buf, (byte) 0);
+      reset();
+    }
+  }
+
+  private byte[] read(Uri uri, int limit) throws IOException {
+    try (InputStream in = h.getContentResolver().openInputStream(uri)) {
+      if (in == null) throw new IOException("File unavailable");
+      WipeBuffer out = new WipeBuffer();
+      byte[] buffer = new byte[8192];
+      try {
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+          if (out.size() + n > limit) throw new IOException("File exceeds the allowed size");
+          out.write(buffer, 0, n);
+        }
+        return out.toByteArray();
+      } finally {
+        Arrays.fill(buffer, (byte) 0);
+        out.wipe();
+      }
+    }
+  }
+
+  private String filename(Uri uri) {
+    String name = "attachment.bin";
+    try (Cursor c =
+        h.getContentResolver()
+            .query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+      if (c != null && c.moveToFirst()) name = c.getString(0);
+    } catch (RuntimeException ignored) {
+    }
+    name = name == null ? "attachment.bin" : name.replaceAll("[\\\\/\\p{Cntrl}]", "_");
+    return name.substring(0, Math.min(240, name.length()));
+  }
+
+  boolean resumePending() {
+    if (pending == null) return false;
+    Pending task = pending;
+    pending = null;
+    try {
+      if (task.kind == CSV_IMPORT) {
+        byte[] bytes = read(task.uri, 4 * 1024 * 1024);
+        List<Note> imported;
+        try {
+          String csv =
+              StandardCharsets.UTF_8
+                  .newDecoder()
+                  .onMalformedInput(CodingErrorAction.REPORT)
+                  .decode(java.nio.ByteBuffer.wrap(bytes))
+                  .toString();
+          imported = CsvVault.read(csv);
+        } finally {
+          Arrays.fill(bytes, (byte) 0);
+        }
+        show();
+        preview(imported);
+      } else if (task.kind == VAULT_IMPORT || task.kind == QR_IMPORT) {
+        byte[] sealed;
+        try {
+          sealed = read(task.uri, VaultCrypto.MAX_FILE);
+        } finally {
+          if (task.kind == QR_IMPORT) new File(h.getNoBackupFilesDir(), "scan.pending").delete();
+        }
+        VaultCrypto.validate(sealed);
+        show();
+        passwordPrompt("Open encrypted Cairn file", false, pass -> decryptImport(sealed, pass));
+      } else if (task.kind == ATTACH_IMPORT) {
+        Note n = find(task.item);
+        if (n == null || n.trashedAt != 0 || n.attachments.size() >= 8)
+          throw new IOException("Item unavailable or full");
+        byte[] bytes = read(task.uri, NoteCodec.MAX_ATTACHMENT);
+        Note c = n.copy();
+        c.attachments.add(
+            new Note.Attachment(
+                UUID.randomUUID().toString(),
+                filename(task.uri),
+                "application/octet-stream",
+                bytes));
+        if (!storeCandidate(c)) throw new IOException("Could not save attachment");
+        details(task.item);
+      } else if (task.kind == ATTACH_EXPORT) {
+        Note n = find(task.item);
+        if (n == null) throw new IOException("Item unavailable");
+        Note.Attachment found = null;
+        for (Note.Attachment a : n.attachments) if (a.id.equals(task.attachment)) found = a;
+        if (found == null) throw new IOException("Attachment unavailable");
+        write(task.uri, found.data);
+        details(task.item);
+        h.notice("Decrypted copy saved", "The destination file is not encrypted by Cairn.");
+      } else if (task.kind == CSV_EXPORT) {
+        byte[] bytes = CsvVault.write(h.notes).getBytes(StandardCharsets.UTF_8);
+        try {
+          write(task.uri, bytes);
+        } finally {
+          Arrays.fill(bytes, (byte) 0);
+        }
+        show();
+        h.notice(
+            "CSV exported",
+            "The file contains unencrypted secrets. The encrypted vault remains on this phone.");
+      }
+    } catch (Exception e) {
+      show();
+      h.notice(
+          "File operation failed",
+          "The operation did not finish. A destination may contain an incomplete file. "
+              + e.getMessage());
+    }
+    return true;
+  }
+
+  private void write(Uri uri, byte[] bytes) throws IOException {
+    try (OutputStream out = h.getContentResolver().openOutputStream(uri, "wt")) {
+      if (out == null) throw new IOException("Destination unavailable");
+      out.write(bytes);
+      out.flush();
+    }
+  }
+
+  private void decryptImport(byte[] sealed, char[] pass) {
+    int ticket = h.epoch();
+    worker.execute(
+        () -> {
+          byte[] derived = null, plain = null;
+          List<Note> items = null;
+          try {
+            derived = VaultCrypto.derive(pass, VaultCrypto.salt(sealed));
+            plain = VaultCrypto.decrypt(sealed, derived);
+            items = NoteCodec.decode(plain);
+          } catch (Exception ignored) {
+          } finally {
+            Arrays.fill(pass, '\0');
+            if (derived != null) Arrays.fill(derived, (byte) 0);
+            if (plain != null) Arrays.fill(plain, (byte) 0);
+          }
+          List<Note> result = items;
+          h.runOnUiThread(
+              () -> {
+                if (!h.active(ticket)) {
+                  if (result != null) result.forEach(Note::clear);
+                  return;
+                }
+                if (result == null)
+                  h.notice(
+                      "Could not open file", "Check its password and that the copy is complete.");
+                else preview(result);
+              });
+        });
+  }
+
+  private void preview(List<Note> items) {
+    clearPreview();
+    previewItems = items;
+    Set<String> ids = new HashSet<>();
+    for (Note n : h.notes) ids.add(n.id);
+    long duplicates = items.stream().filter(n -> ids.contains(n.id)).count();
+    AlertDialog d =
+        new AlertDialog.Builder(h)
+            .setTitle("Import these items?")
+            .setMessage(
+                items.size()
+                    + " items read. "
+                    + duplicates
+                    + " existing IDs will be skipped. Existing items will not be overwritten.")
+            .setNegativeButton("Cancel", (x, w) -> clearPreview())
+            .setPositiveButton(
+                "Import",
+                (x, w) -> {
+                  if (previewItems == null) return;
+                  List<Note> records = previewItems;
+                  boolean saved =
+                      transaction(
+                          all -> {
+                            Set<String> known = new HashSet<>();
+                            for (Note n : all) known.add(n.id);
+                            for (Note n : records) if (known.add(n.id)) all.add(n.copy());
+                          });
+                  clearPreview();
+                  if (saved) {
+                    show();
+                    h.notice("Import complete", "Imported items are encrypted in this vault.");
+                  }
+                })
+            .create();
+    h.secureDialog(d);
+    d.setOnCancelListener(x -> clearPreview());
+    d.setOnDismissListener(
+        x -> {
+          if (previewItems == items) clearPreview();
+        });
+  }
+
+  private void passwordPrompt(String heading, boolean confirm, Consumer<char[]> accepted) {
+    LinearLayout panel = h.column();
+    panel.setPadding(h.dp(24), 0, h.dp(24), 0);
+    EditText first = h.input(confirm ? "New transfer password" : "File password", true, 1024),
+        second = confirm ? h.input("Confirm transfer password", true, 1024) : null;
+    panel.addView(first);
+    if (second != null) panel.addView(second);
+    TextView status =
+        h.text(
+            confirm
+                ? "Use a separate password of 12+ characters. The recipient needs it."
+                : "Enter the original file password.",
+            13,
+            MainActivity.MUTED);
+    panel.addView(status);
+    AlertDialog d =
+        new AlertDialog.Builder(h)
+            .setTitle(heading)
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue", null)
+            .create();
+    h.secureDialog(d);
+    d.getButton(AlertDialog.BUTTON_POSITIVE)
+        .setOnClickListener(
+            v -> {
+              char[] a = new char[first.length()];
+              TextUtils.getChars(first.getText(), 0, a.length, a, 0);
+              if (confirm) {
+                char[] b = new char[second.length()];
+                TextUtils.getChars(second.getText(), 0, b.length, b, 0);
+                boolean ok = a.length >= 12 && Arrays.equals(a, b);
+                Arrays.fill(b, '\0');
+                if (!ok) {
+                  Arrays.fill(a, '\0');
+                  status.setText("Use 12+ characters and enter the same password twice.");
+                  return;
+                }
+              }
+              first.setText("");
+              if (second != null) second.setText("");
+              d.dismiss();
+              accepted.accept(a);
+            });
+  }
+
+  private void share(String id) {
+    passwordPrompt(
+        "Share an encrypted copy",
+        true,
+        pass -> {
+          int ticket = h.epoch();
+          worker.execute(
+              () -> {
+                byte[] salt = VaultCrypto.randomSalt(), derived = null;
+                try {
+                  derived = VaultCrypto.derive(pass, salt);
+                } catch (RuntimeException ignored) {
+                } finally {
+                  Arrays.fill(pass, '\0');
+                }
+                byte[] key = derived;
+                h.runOnUiThread(
+                    () -> {
+                      byte[] plain = null;
+                      try {
+                        if (!h.active(ticket) || key == null) return;
+                        Note n = find(id);
+                        if (n == null) return;
+                        plain = NoteCodec.encode(Collections.singletonList(n));
+                        byte[] sealed = VaultCrypto.encrypt(plain, key, salt);
+                        h.secureDialog(
+                            new AlertDialog.Builder(h)
+                                .setTitle("Share encrypted copy")
+                                .setMessage(
+                                    "The recipient needs the separate transfer password. Copies"
+                                        + " cannot be revoked or expired. QR transport has a size"
+                                        + " limit; use a file for attachments.")
+                                .setNegativeButton("Cancel", null)
+                                .setNeutralButton("Show QR codes", (d, w) -> h.showCodes(sealed))
+                                .setPositiveButton(
+                                    "Save encrypted file",
+                                    (d, w) -> h.showEncryptedTransfer(sealed, "Cairn-item.cairn"))
+                                .create());
+                      } catch (Exception e) {
+                        h.notice("Could not prepare copy", "Check the item and vault size.");
+                      } finally {
+                        if (key != null) Arrays.fill(key, (byte) 0);
+                        if (plain != null) Arrays.fill(plain, (byte) 0);
+                      }
+                    });
+              });
+        });
+  }
+}

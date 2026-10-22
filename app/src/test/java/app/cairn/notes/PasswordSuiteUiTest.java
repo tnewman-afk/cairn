@@ -1,0 +1,341 @@
+package app.cairn.notes;
+
+import static org.junit.Assert.*;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.net.Uri;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.lang.reflect.Field;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.*;
+import org.robolectric.shadows.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35, qualifiers = "w393dp-h852dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class PasswordSuiteUiTest {
+  private ActivityController<MainActivity> controller;
+  private MainActivity a;
+
+  @Before
+  public void setup() throws Exception {
+    Context c = RuntimeEnvironment.getApplication();
+    Shadows.shadowOf(RuntimeEnvironment.getApplication())
+        .grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS);
+    for (File f : Objects.requireNonNull(c.getNoBackupFilesDir().listFiles())) f.delete();
+    Note note = new Note();
+    note.title = "Weekend plans";
+    note.body = "Train at 9.30";
+    Note login = new Note();
+    login.type = "login";
+    login.title = "Example account";
+    login.fields.put("username", "person@example.test");
+    login.changePassword("Example!test-credential-42");
+    login.fields.put("totp", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    Note card = new Note();
+    card.type = "card";
+    card.title = "Everyday card";
+    card.fields.put("cardnumber", "4242424242424242");
+    card.fields.put("cvc", "123");
+    byte[] salt = VaultCrypto.randomSalt(),
+        key = VaultCrypto.derive("testing password with several words".toCharArray(), salt),
+        plain = NoteCodec.encode(Arrays.asList(note, login, card));
+    new VaultStore(c).write(VaultCrypto.encrypt(plain, key, salt));
+    Arrays.fill(key, (byte) 0);
+    Arrays.fill(plain, (byte) 0);
+    controller = Robolectric.buildActivity(MainActivity.class).setup();
+    a = controller.get();
+    unlock();
+  }
+
+  @After
+  public void teardown() {
+    if (controller != null) controller.pause().stop().destroy();
+  }
+
+  private View root() {
+    return a.findViewById(android.R.id.content);
+  }
+
+  private List<View> views(View v) {
+    List<View> out = new ArrayList<>();
+    out.add(v);
+    if (v instanceof ViewGroup) {
+      ViewGroup g = (ViewGroup) v;
+      for (int i = 0; i < g.getChildCount(); i++) out.addAll(views(g.getChildAt(i)));
+    }
+    return out;
+  }
+
+  private void click(String text) {
+    views(root()).stream()
+        .filter(v -> v instanceof Button && ((Button) v).getText().toString().equals(text))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("Missing button: " + text))
+        .performClick();
+  }
+
+  private boolean visible(String text) {
+    return views(root()).stream()
+        .anyMatch(v -> v instanceof TextView && ((TextView) v).getText().toString().contains(text));
+  }
+
+  private void unlock() throws Exception {
+    EditText p =
+        (EditText)
+            views(root()).stream().filter(v -> v instanceof EditText).findFirst().orElseThrow();
+    p.setText("testing password with several words");
+    click("Unlock notebook");
+    long until = System.currentTimeMillis() + 15000;
+    while (!a.isUnlocked() && System.currentTimeMillis() < until) {
+      Thread.sleep(30);
+      ShadowLooper.idleMainLooper();
+    }
+    assertTrue(a.isUnlocked());
+  }
+
+  private void suite() {
+    click("Passwords");
+    ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS);
+    assertTrue(visible("PASSWORD MANAGER"));
+  }
+
+  private void open(String title) {
+    View v =
+        views(root()).stream()
+            .filter(w -> w instanceof TextView && ((TextView) w).getText().toString().equals(title))
+            .findFirst()
+            .orElseThrow();
+    ((View) v.getParent()).performClick();
+  }
+
+  private void capture(String name) throws Exception {
+    View v = a.getWindow().getDecorView();
+    v.measure(
+        View.MeasureSpec.makeMeasureSpec(1179, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(2556, View.MeasureSpec.EXACTLY));
+    v.layout(0, 0, 1179, 2556);
+    Bitmap b = Bitmap.createBitmap(1179, 2556, Bitmap.Config.ARGB_8888);
+    v.draw(new Canvas(b));
+    File dir = new File("build/qa");
+    dir.mkdirs();
+    try (FileOutputStream o = new FileOutputStream(new File(dir, name + ".png"))) {
+      b.compress(Bitmap.CompressFormat.PNG, 100, o);
+    }
+    b.recycle();
+  }
+
+  @Test
+  public void singleLineSecretFieldsKeepPasswordMask() {
+    EditText p = a.input("Secret", true, 100);
+    p.setSingleLine(true);
+    p.setText("fixture-secret");
+    assertTrue(
+        p.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod);
+    assertFalse(
+        p.getTransformationMethod()
+            .getTransformation(p.getText(), p)
+            .toString()
+            .contains("fixture-secret"));
+    p.setSingleLine(false);
+    assertTrue(
+        p.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod);
+  }
+
+  @Test
+  public void defaultNotesAndAnimatedSwitcher() throws Exception {
+    assertTrue(visible("Weekend plans"));
+    assertFalse(visible("Everyday card"));
+    suite();
+    assertTrue(visible("Everyday card"));
+    assertFalse(visible("Example!test-credential-42"));
+    capture("password-suite");
+  }
+
+  @Test
+  public void cardDetailsMasked() throws Exception {
+    suite();
+    open("Everyday card");
+    assertFalse(visible("4242424242424242"));
+    assertFalse(visible("123"));
+    capture("card-details");
+  }
+
+  @Test
+  public void passwordAndAuthenticatorRenderThenRehide() throws Exception {
+    suite();
+    open("Example account");
+    assertFalse(visible("Example!test-credential-42"));
+    assertTrue(visible("Authenticator"));
+    capture("login-details");
+    click("Show");
+    assertTrue(visible("Example!test-credential-42"));
+    ShadowLooper.idleMainLooper(16, TimeUnit.SECONDS);
+    assertFalse(visible("Example!test-credential-42"));
+  }
+
+  @Test
+  public void editSavesBeforeLockAndPreservesHistory() throws Exception {
+    suite();
+    open("Example account");
+    click("Edit");
+    EditText field =
+        (EditText)
+            views(root()).stream()
+                .filter(
+                    v ->
+                        v instanceof EditText && "Password".contentEquals(((EditText) v).getHint()))
+                .findFirst()
+                .orElseThrow();
+    field.setText("Changed!long-test-password-77");
+    assertTrue(
+        field.getTransformationMethod()
+            instanceof android.text.method.PasswordTransformationMethod);
+    capture("login-edit");
+    controller.pause();
+    assertFalse(a.isUnlocked());
+    assertEquals("", field.getText().toString());
+    byte[] sealed = new VaultStore(a).read(),
+        key =
+            VaultCrypto.derive(
+                "testing password with several words".toCharArray(), VaultCrypto.salt(sealed)),
+        plain = VaultCrypto.decrypt(sealed, key);
+    Note n =
+        NoteCodec.decode(plain).stream()
+            .filter(x -> x.type.equals("login"))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("Changed!long-test-password-77", n.field("password"));
+    assertEquals("Example!test-credential-42", n.history.get(0).value);
+    Arrays.fill(key, (byte) 0);
+    Arrays.fill(plain, (byte) 0);
+    controller.resume();
+  }
+
+  @Test
+  public void toolsRender() throws Exception {
+    suite();
+    click("Tools");
+    for (String text :
+        Arrays.asList(
+            "Import NordPass / browser CSV", "Android autofill", "Folders", "Document due dates"))
+      assertTrue(visible(text));
+    capture("suite-tools");
+  }
+
+  @Test
+  public void backgroundScrubsSuiteAndKey() throws Exception {
+    suite();
+    open("Example account");
+    Field f = MainActivity.class.getDeclaredField("key");
+    f.setAccessible(true);
+    byte[] held = (byte[]) f.get(a);
+    controller.pause();
+    assertFalse(a.isUnlocked());
+    assertArrayEquals(new byte[32], held);
+    assertFalse(visible("person@example.test"));
+    assertFalse(visible("Example account"));
+    controller.resume();
+  }
+
+  @Test
+  public void csvWaitsForUnlockAndConfirmation() throws Exception {
+    byte[] before = new VaultStore(a).read();
+    File file = File.createTempFile("cairn-test", ".csv");
+    try {
+      try (FileOutputStream out = new FileOutputStream(file)) {
+        out.write(
+            "name,url,username,password\nImported account,https://example.test,user,Imported!long-test-password\n"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      }
+      controller.pause();
+      a.onActivityResult(31, Activity.RESULT_OK, new Intent().setData(Uri.fromFile(file)));
+      controller.resume();
+      assertArrayEquals(before, new VaultStore(a).read());
+      ShadowAlertDialog.getLatestAlertDialog()
+          .getButton(AlertDialog.BUTTON_POSITIVE)
+          .performClick();
+      ShadowLooper.idleMainLooper();
+      unlock();
+      assertArrayEquals(before, new VaultStore(a).read());
+      AlertDialog preview = ShadowAlertDialog.getLatestAlertDialog();
+      assertEquals("Import", preview.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+      preview.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+      ShadowLooper.idleMainLooper();
+      assertTrue(visible("Imported account"));
+      assertFalse(visible("Imported!long-test-password"));
+      assertTrue(
+          a.notes.stream()
+              .anyMatch(
+                  n ->
+                      n.title.equals("Imported account")
+                          && n.field("password").equals("Imported!long-test-password")));
+    } finally {
+      file.delete();
+    }
+  }
+
+  @Test
+  public void masterRotationPreservesItemsAndOldBackup() throws Exception {
+    byte[] old = new VaultStore(a).read();
+    Field f = MainActivity.class.getDeclaredField("key");
+    f.setAccessible(true);
+    byte[] held = (byte[]) f.get(a);
+    click("Security");
+    click("Change master password");
+    AlertDialog verify = ShadowAlertDialog.getLatestAlertDialog();
+    EditText p =
+        (EditText)
+            views(verify.getWindow().getDecorView()).stream()
+                .filter(v -> v instanceof EditText)
+                .findFirst()
+                .orElseThrow();
+    p.setText("testing password with several words");
+    verify.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    long until = System.currentTimeMillis() + 15000;
+    while (ShadowAlertDialog.getLatestAlertDialog() == verify
+        && System.currentTimeMillis() < until) {
+      Thread.sleep(30);
+      ShadowLooper.idleMainLooper();
+    }
+    AlertDialog change = ShadowAlertDialog.getLatestAlertDialog();
+    List<View> fields = views(change.getWindow().getDecorView());
+    for (View v : fields)
+      if (v instanceof EditText) ((EditText) v).setText("new testing password with several words");
+    change.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    until = System.currentTimeMillis() + 15000;
+    while (a.isUnlocked() && System.currentTimeMillis() < until) {
+      Thread.sleep(30);
+      ShadowLooper.idleMainLooper();
+    }
+    assertFalse(a.isUnlocked());
+    assertArrayEquals(new byte[32], held);
+    byte[] current = new VaultStore(a).read(),
+        newKey =
+            VaultCrypto.derive(
+                "new testing password with several words".toCharArray(), VaultCrypto.salt(current)),
+        oldKey =
+            VaultCrypto.derive(
+                "testing password with several words".toCharArray(), VaultCrypto.salt(old));
+    assertEquals(3, NoteCodec.decode(VaultCrypto.decrypt(current, newKey)).size());
+    assertEquals(3, NoteCodec.decode(VaultCrypto.decrypt(old, oldKey)).size());
+    byte[] wrong =
+        VaultCrypto.derive(
+            "testing password with several words".toCharArray(), VaultCrypto.salt(current));
+    assertThrows(Exception.class, () -> VaultCrypto.decrypt(current, wrong));
+    Arrays.fill(newKey, (byte) 0);
+    Arrays.fill(oldKey, (byte) 0);
+    Arrays.fill(wrong, (byte) 0);
+  }
+}
