@@ -1,0 +1,99 @@
+name: Android build
+
+on:
+  push:
+    paths-ignore:
+      - 'dist/**'
+      - 'validation/**'
+      - '**/*.md'
+  pull_request:
+    paths-ignore:
+      - 'dist/**'
+      - 'validation/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install pinned Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Create disposable CI signing key
+        shell: bash
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/ci-preview.keystore" \
+            -alias AndroidDebugKey -storepass android -keypass android \
+            -keyalg RSA -keysize 3072 -validity 2 -dname 'CN=Cairn CI'
+          echo "CAIRN_SIGNING_KEYSTORE=$RUNNER_TEMP/ci-preview.keystore" >> "$GITHUB_ENV"
+      - name: Test, lint and build
+        run: ./gradlew --no-daemon --max-workers=2 clean testDebugUnitTest lintDebug assembleDebug
+      - name: Summarize test and lint results
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          counts = {key: sum(int(s.get(key, 0)) for s in suites) for key in ['tests', 'failures', 'errors', 'skipped']}
+          issues = ET.parse('app/build/reports/lint-results-debug.xml').getroot().findall('issue')
+          errors = sum(i.get('severity') in ['Error', 'Fatal'] for i in issues)
+          warnings = sum(i.get('severity') == 'Warning' for i in issues)
+          summary = f"Tests: {counts}. Lint: {errors} errors, {warnings} warnings.\n"
+          print(summary)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write(summary)
+          assert counts['tests'] > counts['skipped'] and not counts['failures'] and not counts['errors'] and errors == 0
+          PY
+      - name: Verify APK security settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump permissions "$apk" | tee packaged-permissions.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > packaged-manifest.txt
+          ! grep -q 'android.permission.INTERNET' packaged-permissions.txt
+          ! grep -Eq 'android:(debuggable|testOnly)' packaged-manifest.txt
+          sha256sum "$apk" > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: apk-upload
+        continue-on-error: true
+        with:
+          name: Cairn-ci-preview
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            SHA256SUMS
+            packaged-permissions.txt
+            packaged-manifest.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: reports-upload
+        if: always()
+        continue-on-error: true
+        with:
+          name: validation-reports
+          path: |
+            app/build/test-results/
+            app/build/reports/
+      - name: Report unavailable artifact uploads
+        if: always() && (steps.apk-upload.outcome == 'failure' || steps.reports-upload.outcome == 'failure')
+        shell: bash
+        run: |
+          echo '::warning::Artifact upload failed. Check the upload step for storage quota or service errors; test and build results are reported separately.'
+          echo 'Artifact upload failed. Check the upload step for details. Use the retained preview in dist/ for installation.' >> "$GITHUB_STEP_SUMMARY"

@@ -4,6 +4,7 @@
     "tests": 9,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "customFieldVisibilityAndLiteralFormulasPreserved",
       "quotesNewlinesAndBomRoundTrip",
@@ -21,6 +22,7 @@
     "tests": 6,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "clipboardExpiresOwnCopyAndPreservesNewCopy",
       "autofillRequiresExactLiveLoginBinding",
@@ -35,6 +37,7 @@
     "tests": 8,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "malformedPayloadsFailWithoutAllocatingFromAttackerLength",
       "duplicateIdsRejected",
@@ -51,6 +54,7 @@
     "tests": 9,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "masterRotationPreservesItemsAndOldBackup",
       "singleLineSecretFieldsKeepPasswordMask",
@@ -68,6 +72,7 @@
     "tests": 8,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "sensitiveFieldsClassified",
       "digitsOnlyWorks",
@@ -84,6 +89,7 @@
     "tests": 9,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "attackerFrameCountRejected",
       "arbitraryQrRejected",
@@ -101,6 +107,7 @@
     "tests": 10,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "importedNotebookIsWrittenOnlyAfterAuthentication",
       "noInternetPermissionAndSecureWindow",
@@ -119,6 +126,7 @@
     "tests": 7,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "rejectsMalformedBase32",
       "sixDigitDefault",
@@ -134,6 +142,7 @@
     "tests": 8,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "argon2idMatchesIndependentImplementation",
       "hugeInputRejectedBeforeDecryption",
@@ -150,6 +159,7 @@
     "tests": 9,
     "failures": 0,
     "errors": 0,
+    "skipped": 0,
     "cases": [
       "rejectsUnknownType",
       "rejectsExcessiveFields",
