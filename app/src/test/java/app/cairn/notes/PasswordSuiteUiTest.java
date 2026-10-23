@@ -56,6 +56,7 @@ public class PasswordSuiteUiTest {
     Arrays.fill(plain, (byte) 0);
     controller = Robolectric.buildActivity(MainActivity.class).setup();
     a = controller.get();
+    a.getPreferences(Context.MODE_PRIVATE).edit().clear().commit();
     unlock();
   }
 
@@ -106,12 +107,26 @@ public class PasswordSuiteUiTest {
   }
 
   private void suite() {
-    click("Passwords");
+    click("Vault");
     ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS);
     assertTrue(visible("PASSWORD MANAGER"));
   }
 
   private void open(String title) {
+    if (!visible(title)) {
+      Note note = a.notes.stream().filter(n -> n.title.equals(title)).findFirst().orElseThrow();
+      String section =
+          note.type.equals("card")
+              ? "Cards"
+              : note.type.equals("login") ? "Passwords" : "Secure notes";
+      View sectionTitle =
+          views(root()).stream()
+              .filter(
+                  w -> w instanceof TextView && ((TextView) w).getText().toString().equals(section))
+              .findFirst()
+              .orElseThrow();
+      ((View) sectionTitle.getParent()).performClick();
+    }
     View v =
         views(root()).stream()
             .filter(w -> w instanceof TextView && ((TextView) w).getText().toString().equals(title))
@@ -158,7 +173,8 @@ public class PasswordSuiteUiTest {
     assertTrue(visible("Weekend plans"));
     assertFalse(visible("Everyday card"));
     suite();
-    assertTrue(visible("Everyday card"));
+    assertTrue(visible("Cards"));
+    assertFalse(visible("Everyday card"));
     assertFalse(visible("Example!test-credential-42"));
     capture("password-suite");
   }
@@ -181,8 +197,12 @@ public class PasswordSuiteUiTest {
     capture("login-details");
     click("Show");
     assertTrue(visible("Example!test-credential-42"));
+    click("Hide");
+    assertFalse(visible("Example!test-credential-42"));
+    click("Show");
     ShadowLooper.idleMainLooper(16, TimeUnit.SECONDS);
     assertFalse(visible("Example!test-credential-42"));
+    assertTrue(visible("Show"));
   }
 
   @Test
@@ -235,6 +255,114 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
+  public void backReturnsThroughCardsEditorDetailsAndSectionWithoutLocking() throws Exception {
+    suite();
+    open("Everyday card");
+    click("Edit");
+    a.onBackPressed();
+    assertTrue(a.isUnlocked());
+    assertTrue(visible("Everyday card"));
+    assertTrue(visible("Card number"));
+    a.onBackPressed();
+    assertTrue(a.isUnlocked());
+    assertTrue(visible("Add card"));
+    assertFalse(visible("Example account"));
+    capture("cards-section");
+    a.onBackPressed();
+    assertTrue(visible("Your vault"));
+    assertTrue(a.isUnlocked());
+    click("Tools");
+    click("Password health");
+    a.onBackPressed();
+    assertTrue(visible("Document due dates"));
+    a.onBackPressed();
+    assertTrue(visible("Your vault"));
+    click("Security");
+    a.onBackPressed();
+    assertTrue(visible("Your vault"));
+    a.onBackPressed();
+    assertTrue(visible("Weekend plans"));
+    assertTrue(a.isUnlocked());
+  }
+
+  @Test
+  public void backFromNotesSecurityAndTransferReturnsToNotes() {
+    click("Security");
+    a.onBackPressed();
+    assertTrue(a.isUnlocked());
+    assertTrue(visible("Weekend plans"));
+    click("Transfer");
+    a.onBackPressed();
+    assertTrue(a.isUnlocked());
+    assertTrue(visible("Weekend plans"));
+  }
+
+  @Test
+  public void defaultScreenPreferenceSurvivesLockAndCanBeChangedBack() throws Exception {
+    click("Security");
+    click("Open after unlock: Notes");
+    AlertDialog choice = ShadowAlertDialog.getLatestAlertDialog();
+    choice.getListView().performItemClick(null, 1, 1);
+    a.lockNow();
+    unlock();
+    assertTrue(visible("Your vault"));
+    assertFalse(visible("Weekend plans"));
+    click("Security");
+    capture("startup-preferences");
+    click("Open after unlock: Password manager");
+    choice = ShadowAlertDialog.getLatestAlertDialog();
+    choice.getListView().performItemClick(null, 0, 0);
+    a.lockNow();
+    unlock();
+    assertTrue(visible("Weekend plans"));
+    assertTrue(a.isUnlocked());
+  }
+
+  @Test
+  public void ownedFilePickerReturnsToToolsWithoutUnlockingAgain() throws Exception {
+    suite();
+    click("Tools");
+    click("Import encrypted Cairn file");
+    controller.pause();
+    a.onTopResumedActivityChanged(false);
+    assertTrue(a.isUnlocked());
+    assertEquals(View.INVISIBLE, a.root.getVisibility());
+    a.onActivityResult(32, Activity.RESULT_CANCELED, null);
+    controller.resume();
+    assertTrue(a.isUnlocked());
+    assertEquals(View.VISIBLE, a.root.getVisibility());
+    assertTrue(visible("Import encrypted Cairn file"));
+    a.onBackPressed();
+    assertTrue(visible("Your vault"));
+  }
+
+  @Test
+  public void filePickerTimeoutStillLocksAndScrubsTheVault() {
+    suite();
+    click("Tools");
+    click("Import encrypted Cairn file");
+    controller.pause();
+    assertTrue(a.isUnlocked());
+    ShadowLooper.idleMainLooper(61, TimeUnit.SECONDS);
+    assertFalse(a.isUnlocked());
+    assertFalse(visible("Example account"));
+    a.onActivityResult(32, Activity.RESULT_CANCELED, null);
+    controller.resume();
+    assertFalse(a.isUnlocked());
+  }
+
+  @Test
+  public void arbitraryExternalActivityCannotReceiveTheFilePickerGrace() {
+    try {
+      a.launchVaultActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.test")), 99);
+      fail("Unrelated activities cannot suppress background locking");
+    } catch (IllegalArgumentException expected) {
+      controller.pause();
+      assertFalse(a.isUnlocked());
+    }
+  }
+
+  @Test
   public void backgroundScrubsSuiteAndKey() throws Exception {
     suite();
     open("Example account");
@@ -273,6 +401,13 @@ public class PasswordSuiteUiTest {
       assertEquals("Import", preview.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
       preview.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
       ShadowLooper.idleMainLooper();
+      View passwords =
+          views(root()).stream()
+              .filter(
+                  v -> v instanceof TextView && "Passwords".contentEquals(((TextView) v).getText()))
+              .findFirst()
+              .orElseThrow();
+      ((View) passwords.getParent()).performClick();
       assertTrue(visible("Imported account"));
       assertFalse(visible("Imported!long-test-password"));
       assertTrue(

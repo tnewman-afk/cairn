@@ -1,0 +1,385 @@
+package app.cairn.notes;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Real-Android user-story checks. Refuses to seed or change data on physical devices. */
+public final class EmulatorChecks extends Instrumentation {
+  private static final String PASSWORD = "Emulator only testing password 123";
+  private MainActivity activity;
+  private int passed;
+  private final List<String> checks = new ArrayList<>();
+
+  @Override
+  public void onCreate(Bundle arguments) {
+    super.onCreate(arguments);
+    start();
+  }
+
+  @Override
+  public void onStart() {
+    Bundle result = new Bundle();
+    try {
+      if (!Build.HARDWARE.equals("ranchu") && !Build.HARDWARE.equals("goldfish"))
+        throw new IllegalStateException("These fixture-seeding checks are emulator-only");
+      seed();
+      activity =
+          (MainActivity)
+              startActivitySync(
+                  new Intent(getTargetContext(), MainActivity.class)
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      unlock();
+      require(visible("Emulator note"), "Notes opens by default");
+      click("Security");
+      back();
+      require(
+          unlocked() && visible("Emulator note"), "Back from Notes settings preserves the session");
+      click("Transfer");
+      back();
+      require(unlocked() && visible("Emulator note"), "Back from transfer returns to Notes");
+      click("Vault");
+      require(
+          visible("Your vault") && !visible("Daily debit card"),
+          "Vault home shows dedicated sections");
+      capture("vault-home");
+      click("Cards");
+      require(
+          visible("Daily debit card") && !visible("Email account"),
+          "Cards is separate from passwords");
+      require(visible("Add card"), "Card creation has its own action");
+      capture("cards");
+      click("Daily debit card");
+      click("Edit");
+      setInput("Cardholder", "Updated cardholder");
+      back();
+      require(
+          unlocked() && visible("Updated cardholder"),
+          "Editor Back saves and returns to card details");
+      back();
+      require(unlocked() && visible("Add card"), "Details Back returns to Cards");
+      gestureBack();
+      require(
+          unlocked() && visible("Your vault"), "Android edge Back gesture returns to vault home");
+      click("Passwords");
+      require(visible("Email account") && !visible("Daily debit card"), "Passwords excludes cards");
+      click("Email account");
+      click("Show");
+      require(visible("Emulator!login-secret-45"), "Show reveals the password");
+      click("Hide");
+      require(!visible("Emulator!login-secret-45"), "Hide immediately masks the password");
+      click("Show");
+      SystemClock.sleep(16000);
+      require(
+          !visible("Emulator!login-secret-45") && visible("Show"),
+          "Automatic masking resets the reveal button");
+      capture("password-details");
+      back();
+      back();
+      for (String section :
+          new String[] {
+            "Identities",
+            "Secure notes",
+            "Documents",
+            "Custom items",
+            "Authenticator",
+            "Favourites",
+            "Trash"
+          }) {
+        click(section);
+        require(unlocked() && visible(section), section + " opens as its own page");
+        back();
+        require(visible("Your vault"), section + " returns to vault home");
+      }
+      click("Tools");
+      click("Password health");
+      back();
+      require(unlocked() && visible("Document due dates"), "Back from a tool returns to Tools");
+      click("Import encrypted Cairn file");
+      waitFor(() -> !active(), "File picker did not open");
+      require(unlocked(), "Opening Cairn's file picker does not instantly lock the vault");
+      sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+      waitFor(this::active, "File picker did not return");
+      require(
+          unlocked() && visible("Import encrypted Cairn file"),
+          "Canceling the picker returns to the same Tools page");
+      back();
+      click("Security");
+      chooseStartup(1);
+      capture("preferences");
+      main(() -> activity.lockNow());
+      unlock();
+      require(visible("Your vault"), "Password manager startup preference is honored after unlock");
+      main(() -> activity.finish());
+      waitForIdleSync();
+      activity =
+          (MainActivity)
+              startActivitySync(
+                  new Intent(getTargetContext(), MainActivity.class)
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      unlock();
+      require(visible("Your vault"), "Startup preference survives activity restart");
+      click("Security");
+      chooseStartup(0);
+      main(() -> activity.lockNow());
+      unlock();
+      require(visible("Emulator note"), "Notes can be restored as the startup page");
+      // A normal Home/background transition must still lock; this is not the picker exception.
+      sendKeyDownUpSync(KeyEvent.KEYCODE_HOME);
+      waitFor(() -> !active(), "Home did not background Cairn");
+      require(!unlocked(), "Ordinary backgrounding still locks the vault");
+      result.putString(
+          "stream", "Cairn emulator checks passed: " + passed + "\n" + String.join("\n", checks));
+      result.putInt("passed", passed);
+      result.putString("status", "passed");
+      writeResults(result.getString("stream"));
+      finish(Activity.RESULT_OK, result);
+    } catch (Throwable failure) {
+      StringWriter trace = new StringWriter();
+      failure.printStackTrace(new PrintWriter(trace));
+      result.putString(
+          "stream",
+          "FAILED after " + passed + " checks\n" + String.join("\n", checks) + "\n" + trace);
+      result.putString("status", "failed");
+      try {
+        if (activity != null) capture("failure");
+        writeResults(result.getString("stream"));
+      } catch (Exception ignored) {
+      }
+      finish(Activity.RESULT_CANCELED, result);
+    }
+  }
+
+  private void seed() throws Exception {
+    Context context = getTargetContext();
+    for (File file : Objects.requireNonNull(context.getNoBackupFilesDir().listFiles())) {
+      if (!file.delete()) throw new IOException("Could not reset emulator fixture");
+    }
+    context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).edit().clear().commit();
+    List<Note> notes = new ArrayList<>();
+    String[] types = {"note", "login", "card", "identity", "document", "custom"};
+    String[] titles = {
+      "Emulator note",
+      "Email account",
+      "Daily debit card",
+      "Personal identity",
+      "Passport",
+      "Door code"
+    };
+    for (int i = 0; i < types.length; i++) {
+      Note n = new Note();
+      n.type = types[i];
+      n.title = titles[i];
+      if (n.type.equals("login")) {
+        n.fields.put("username", "tester@example.test");
+        n.changePassword("Emulator!login-secret-45");
+        n.fields.put("totp", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+      }
+      if (n.type.equals("card")) {
+        n.fields.put("cardholdername", "Test cardholder");
+        n.fields.put("cardnumber", "4242424242424242");
+      }
+      if (n.type.equals("custom")) n.fields.put("secret:Door code", "123456");
+      notes.add(n);
+    }
+    byte[] salt = VaultCrypto.randomSalt(),
+        key = VaultCrypto.derive(PASSWORD.toCharArray(), salt),
+        plain = NoteCodec.encode(notes);
+    try {
+      new VaultStore(context).write(VaultCrypto.encrypt(plain, key, salt));
+    } finally {
+      Arrays.fill(key, (byte) 0);
+      Arrays.fill(plain, (byte) 0);
+      notes.forEach(Note::clear);
+    }
+  }
+
+  private void unlock() throws Exception {
+    main(
+        () -> {
+          EditText password =
+              (EditText)
+                  views(activity.root).stream()
+                      .filter(v -> v instanceof EditText)
+                      .findFirst()
+                      .orElseThrow();
+          password.setText(PASSWORD);
+        });
+    click("Unlock notebook");
+    waitFor(this::unlocked, "Unlock did not complete");
+  }
+
+  private void chooseStartup(int index) throws Exception {
+    click(index == 1 ? "Open after unlock: Notes" : "Open after unlock: Password manager");
+    main(
+        () -> {
+          try {
+            java.lang.reflect.Field field = MainActivity.class.getDeclaredField("activeDialog");
+            field.setAccessible(true);
+            AlertDialog dialog = (AlertDialog) field.get(activity);
+            dialog.getListView().performItemClick(null, index, index);
+          } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+          }
+        });
+  }
+
+  private List<View> views(View view) {
+    List<View> out = new ArrayList<>();
+    out.add(view);
+    if (view instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup) view;
+      for (int i = 0; i < group.getChildCount(); i++) out.addAll(views(group.getChildAt(i)));
+    }
+    return out;
+  }
+
+  private void click(String text) throws Exception {
+    main(
+        () -> {
+          View found =
+              views(activity.root).stream()
+                  .filter(
+                      v -> v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+                  .findFirst()
+                  .orElseThrow(() -> new AssertionError("Missing control: " + text));
+          View target = found.isClickable() ? found : (View) found.getParent();
+          if (!target.performClick()) throw new AssertionError("Not clickable: " + text);
+        });
+    waitForIdleSync();
+  }
+
+  private void setInput(String hint, String value) {
+    main(
+        () ->
+            ((EditText)
+                    views(activity.root).stream()
+                        .filter(
+                            v ->
+                                v instanceof EditText
+                                    && hint.contentEquals(((EditText) v).getHint()))
+                        .findFirst()
+                        .orElseThrow())
+                .setText(value));
+  }
+
+  private boolean visible(String text) {
+    AtomicReference<Boolean> result = new AtomicReference<>(false);
+    main(
+        () ->
+            result.set(
+                views(activity.root).stream()
+                    .anyMatch(
+                        v ->
+                            v instanceof TextView
+                                && ((TextView) v).getText().toString().contains(text))));
+    return result.get();
+  }
+
+  private boolean unlocked() {
+    AtomicReference<Boolean> value = new AtomicReference<>();
+    main(() -> value.set(activity.isUnlocked()));
+    return value.get();
+  }
+
+  private boolean active() {
+    AtomicReference<Boolean> value = new AtomicReference<>();
+    main(() -> value.set(activity.hasWindowFocus()));
+    return value.get();
+  }
+
+  private void main(Runnable action) {
+    runOnMainSync(action);
+  }
+
+  private void back() throws Exception {
+    main(() -> activity.hideKeyboard());
+    waitForIdleSync();
+    SystemClock.sleep(200);
+    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+    waitForIdleSync();
+    SystemClock.sleep(200);
+  }
+
+  private void gestureBack() throws Exception {
+    main(() -> activity.hideKeyboard());
+    waitForIdleSync();
+    SystemClock.sleep(200);
+    AtomicReference<Integer> width = new AtomicReference<>(), height = new AtomicReference<>();
+    main(
+        () -> {
+          width.set(activity.root.getRootView().getWidth());
+          height.set(activity.root.getRootView().getHeight());
+        });
+    long down = SystemClock.uptimeMillis();
+    for (int i = 0; i <= 12; i++) {
+      int action =
+          i == 0
+              ? MotionEvent.ACTION_DOWN
+              : i == 12 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+      MotionEvent event =
+          MotionEvent.obtain(
+              down, down + i * 25, action, 1 + width.get() * .35f * i / 12, height.get() * .5f, 0);
+      event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+      getUiAutomation().injectInputEvent(event, true);
+      event.recycle();
+      SystemClock.sleep(25);
+    }
+    waitForIdleSync();
+    SystemClock.sleep(500);
+  }
+
+  private interface Check {
+    boolean get();
+  }
+
+  private void waitFor(Check check, String error) throws Exception {
+    long end = SystemClock.uptimeMillis() + 15000;
+    while (!check.get() && SystemClock.uptimeMillis() < end) SystemClock.sleep(100);
+    if (!check.get()) throw new AssertionError(error);
+    waitForIdleSync();
+  }
+
+  private void require(boolean condition, String label) {
+    if (!condition) throw new AssertionError(label);
+    checks.add("PASS " + label);
+    passed++;
+  }
+
+  private File reportDirectory() {
+    File directory = getTargetContext().getExternalFilesDir("ui-checks");
+    if (directory == null) throw new IllegalStateException("No report directory");
+    directory.mkdirs();
+    return directory;
+  }
+
+  private void capture(String name) throws Exception {
+    main(
+        () -> {
+          View decor = activity.getWindow().getDecorView();
+          Bitmap image =
+              Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
+          decor.draw(new Canvas(image));
+          try (OutputStream out =
+              new FileOutputStream(new File(reportDirectory(), name + ".png"))) {
+            image.compress(Bitmap.CompressFormat.PNG, 100, out);
+          } catch (IOException e) {
+            throw new RuntimeException(e);
+          } finally {
+            image.recycle();
+          }
+        });
+  }
+
+  private void writeResults(String text) throws IOException {
+    try (OutputStream out = new FileOutputStream(new File(reportDirectory(), "results.txt"))) {
+      out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+  }
+}

@@ -34,6 +34,11 @@ public class MainActivity extends Activity {
   private BiometricUnlock biometrics;
   private SensitiveClipboard clipboard;
   private boolean managerMode, clipboardWarned;
+  private final NavigationHistory navigation = new NavigationHistory();
+  private android.window.OnBackInvokedCallback systemBack;
+  private int externalRequest = -1;
+  private long externalDeadline;
+  private boolean externalReturned;
   private byte[] key, salt, importBytes, exportBytes;
   final List<Note> notes = new ArrayList<>();
   LinearLayout root, page, list;
@@ -65,6 +70,12 @@ public class MainActivity extends Activity {
     suite = new PasswordSuite(this);
     biometrics = new BiometricUnlock(this);
     clipboard = new SensitiveClipboard(this);
+    if (Build.VERSION.SDK_INT >= 33) {
+      systemBack = this::onBackPressed;
+      getOnBackInvokedDispatcher()
+          .registerOnBackInvokedCallback(
+              android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, systemBack);
+    }
     if (Build.VERSION.SDK_INT >= 33)
       registerReceiver(
           screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED);
@@ -81,6 +92,18 @@ public class MainActivity extends Activity {
   protected void onResume() {
     super.onResume();
     resumed = true;
+    if (externalRequest != -1) {
+      boolean continueSession = externalReturned && handoffActive() && key != null;
+      externalRequest = -1;
+      externalReturned = false;
+      externalDeadline = 0;
+      if (!continueSession && key != null) lock(true);
+      if (root != null) root.setVisibility(View.VISIBLE);
+      if (continueSession) {
+        restoreScreen(navigation.current(suite.navigationContext()));
+        suite.resumePending();
+      }
+    }
     armLock();
     if (lostEdits) showSaveWarning();
   }
@@ -88,13 +111,20 @@ public class MainActivity extends Activity {
   @Override
   protected void onPause() {
     resumed = false;
-    lock(true);
+    if (handoffActive()) {
+      biometrics.cancel();
+      suite.hideRevealed();
+      hideKeyboard();
+      if (root != null) root.setVisibility(View.INVISIBLE);
+    } else lock(true);
     super.onPause();
   }
 
   @Override
   protected void onDestroy() {
     resumed = false;
+    if (Build.VERSION.SDK_INT >= 33 && systemBack != null)
+      getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
     generation++;
     suite.destroy();
     biometrics.cancel();
@@ -113,7 +143,7 @@ public class MainActivity extends Activity {
   @Override
   public void onTopResumedActivityChanged(boolean top) {
     if (Build.VERSION.SDK_INT >= 29) super.onTopResumedActivityChanged(top);
-    if (!top && key != null) lock(true);
+    if (!top && key != null && !handoffActive()) lock(true);
   }
 
   @Override
@@ -176,6 +206,22 @@ public class MainActivity extends Activity {
   void gap(LinearLayout parent, int n) {
     View v = new View(this);
     parent.addView(v, new LinearLayout.LayoutParams(1, dp(n)));
+  }
+
+  void pageHeading(LinearLayout parent, String title, String caption) {
+    LinearLayout bar = row();
+    Button back = button("‹ Back", false, this::navigateBack);
+    back.setMinHeight(dp(40));
+    back.setMinimumHeight(dp(40));
+    back.setPadding(dp(12), dp(4), dp(12), dp(4));
+    bar.addView(back, new LinearLayout.LayoutParams(-2, dp(42)));
+    TextView context = text(caption, 13, MUTED);
+    context.setGravity(Gravity.END);
+    bar.addView(context, new LinearLayout.LayoutParams(0, -2, 1));
+    parent.addView(bar);
+    gap(parent, 20);
+    parent.addView(heading(title, 32));
+    gap(parent, 16);
   }
 
   void line(LinearLayout parent) {
@@ -243,7 +289,11 @@ public class MainActivity extends Activity {
     b.setMinHeight(dp(52));
     b.setPadding(dp(18), dp(8), dp(18), dp(8));
     b.setFilterTouchesWhenObscured(true);
-    b.setOnClickListener(v -> click.run());
+    b.setOnClickListener(
+        v -> {
+          armLock();
+          click.run();
+        });
     return b;
   }
 
@@ -296,6 +346,12 @@ public class MainActivity extends Activity {
     e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(max)});
     e.setCustomSelectionActionModeCallback(noClipboard);
     e.setCustomInsertionActionModeCallback(noClipboard);
+    e.addTextChangedListener(
+        new SimpleWatcher() {
+          public void afterTextChanged(Editable text) {
+            if (!binding && key != null && resumed) armLock();
+          }
+        });
     return e;
   }
 
@@ -544,6 +600,10 @@ public class MainActivity extends Activity {
   private void lock(boolean save) {
     boolean failed = save && (!saveEditor() | !suite.flush());
     suite.onLock();
+    navigation.clear();
+    externalRequest = -1;
+    externalReturned = false;
+    externalDeadline = 0;
     biometrics.cancel();
     if (root != null) root.animate().cancel();
     generation++;
@@ -631,6 +691,7 @@ public class MainActivity extends Activity {
       showGate();
       return;
     }
+    visit("notes", "");
     managerMode = false;
     editing = null;
     startPage();
@@ -753,6 +814,7 @@ public class MainActivity extends Activity {
   }
 
   private void showEditor(Note note) {
+    visit("note-editor", note.id);
     editing = note;
     dirty = false;
     startPage();
@@ -764,7 +826,7 @@ public class MainActivity extends Activity {
             () -> {
               if (saveEditor()) {
                 hideKeyboard();
-                showNotes();
+                navigateBack();
               }
             }),
         new LinearLayout.LayoutParams(-2, dp(48)));
@@ -867,7 +929,7 @@ public class MainActivity extends Activity {
             () -> {
               if (saveEditor()) {
                 hideKeyboard();
-                showNotes();
+                navigateBack();
               }
             }),
         new LinearLayout.LayoutParams(0, dp(50), 1));
@@ -876,10 +938,10 @@ public class MainActivity extends Activity {
 
   void showTransfer() {
     if (!saveEditor()) return;
+    visit("transfer", "");
     startPage();
     scrollPage();
-    brand(page, "OFFLINE TRANSFER");
-    page.addView(heading("Take your\nnotes with you", 36));
+    pageHeading(page, "Backup & transfer", "Offline files and QR codes");
     gap(page, 18);
     page.addView(
         text(
@@ -916,7 +978,7 @@ public class MainActivity extends Activity {
             13,
             MUTED));
     gap(page, 18);
-    fullButton(page, "Back to notes", false, this::showNotes);
+    fullButton(page, "Back", false, this::navigateBack);
   }
 
   private void showQr() {
@@ -1025,7 +1087,7 @@ public class MainActivity extends Activity {
               .putExtra(
                   Intent.EXTRA_TITLE,
                   "Cairn-" + DateFormat.format("yyyy-MM-dd", new Date()) + ".cairn");
-      startActivityForResult(intent, SAVE_FILE);
+      launchVaultActivity(intent, SAVE_FILE);
     } catch (Exception e) {
       exportBytes = null;
       notice(
@@ -1055,6 +1117,10 @@ public class MainActivity extends Activity {
   @Override
   protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
+    if (request == externalRequest) {
+      externalReturned = true;
+      if (!handoffActive() && key != null) lock(true);
+    }
     if (suite.onActivityResult(request, result, data)) return;
     if (request == SAVE_FILE) {
       byte[] snapshot = exportBytes;
@@ -1109,16 +1175,7 @@ public class MainActivity extends Activity {
       super.onBackPressed();
       return;
     }
-    if (managerMode) {
-      suite.back();
-      return;
-    }
-    if (editing != null) {
-      if (saveEditor()) {
-        hideKeyboard();
-        showNotes();
-      }
-    } else lock(true);
+    navigateBack();
   }
 
   boolean isUnlocked() {
@@ -1134,7 +1191,89 @@ public class MainActivity extends Activity {
   }
 
   protected void afterUnlock() {
-    if (!suite.resumePending()) showNotes();
+    navigation.clear();
+    if (getPreferences(MODE_PRIVATE).getBoolean("open_password_manager", false)) suite.show();
+    else showNotes();
+    suite.resumePending();
+  }
+
+  void visit(String page, String id) {
+    if (key != null) navigation.visit(page, id, suite.navigationContext());
+  }
+
+  void navigateBack() {
+    if (activeDialog != null && activeDialog.isShowing()) {
+      dismissDialog();
+      return;
+    }
+    if (key == null || !saveEditor() || !suite.flush()) return;
+    hideKeyboard();
+    NavigationHistory.Entry target = navigation.back();
+    if (target != null) restoreScreen(target);
+    else moveTaskToBack(true);
+  }
+
+  private void restoreScreen(NavigationHistory.Entry target) {
+    if (target == null || key == null) return;
+    navigation.restoring = true;
+    try {
+      suite.restoreContext(target);
+      switch (target.page) {
+        case "notes":
+          showNotes();
+          break;
+        case "note-editor":
+          Note note =
+              notes.stream()
+                  .filter(n -> n.id.equals(target.id) && n.trashedAt == 0)
+                  .findFirst()
+                  .orElse(null);
+          if (note == null) showNotes();
+          else showEditor(note);
+          break;
+        case "security":
+          showSecurity();
+          break;
+        case "transfer":
+          showTransfer();
+          break;
+        default:
+          suite.restoreScreen(target);
+          break;
+      }
+    } finally {
+      navigation.restoring = false;
+    }
+  }
+
+  private boolean handoffActive() {
+    return key != null && externalRequest != -1 && SystemClock.elapsedRealtime() < externalDeadline;
+  }
+
+  void launchVaultActivity(Intent intent, int request) {
+    String action = intent.getAction();
+    boolean document =
+        Intent.ACTION_OPEN_DOCUMENT.equals(action) || Intent.ACTION_CREATE_DOCUMENT.equals(action);
+    boolean scanner =
+        intent.getComponent() != null
+            && ScanActivity.class.getName().equals(intent.getComponent().getClassName())
+            && getPackageName().equals(intent.getComponent().getPackageName());
+    if (!document && !scanner) throw new IllegalArgumentException("Unsupported vault handoff");
+    if (key == null || !saveEditor() || !suite.flush()) return;
+    suite.hideRevealed();
+    externalRequest = request;
+    externalReturned = false;
+    externalDeadline = SystemClock.elapsedRealtime() + IDLE_MS;
+    handler.removeCallbacks(idleLock);
+    handler.postDelayed(idleLock, IDLE_MS);
+    try {
+      startActivityForResult(intent, request);
+    } catch (RuntimeException e) {
+      externalRequest = -1;
+      externalDeadline = 0;
+      if (root != null) root.setVisibility(View.VISIBLE);
+      throw e;
+    }
   }
 
   void managerMode() {
@@ -1142,8 +1281,7 @@ public class MainActivity extends Activity {
   }
 
   void returnHome() {
-    if (managerMode) suite.show();
-    else showNotes();
+    navigateBack();
   }
 
   void suiteSwitcher(boolean passwords) {
@@ -1154,7 +1292,7 @@ public class MainActivity extends Activity {
         button("Notes", !passwords, () -> switchSuite(false)),
         new LinearLayout.LayoutParams(0, dp(46), 1));
     bar.addView(
-        button("Passwords", passwords, () -> switchSuite(true)),
+        button("Vault", passwords, () -> switchSuite(true)),
         new LinearLayout.LayoutParams(0, dp(46), 1));
     root.addView(bar);
     gap(root, 20);
@@ -1229,10 +1367,32 @@ public class MainActivity extends Activity {
 
   void showSecurity() {
     if (key == null) return;
+    visit("security", "");
     startPage();
     scrollPage();
-    brand(page, "SECURITY");
-    page.addView(heading("Your vault", 38));
+    pageHeading(page, "Security & preferences", "Settings");
+    boolean openManager = getPreferences(MODE_PRIVATE).getBoolean("open_password_manager", false);
+    fullButton(
+        page,
+        "Open after unlock: " + (openManager ? "Password manager" : "Notes"),
+        false,
+        () ->
+            secureDialog(
+                new AlertDialog.Builder(this)
+                    .setTitle("Open after unlock")
+                    .setSingleChoiceItems(
+                        new String[] {"Notes", "Password manager"},
+                        openManager ? 1 : 0,
+                        (dialog, which) -> {
+                          getPreferences(MODE_PRIVATE)
+                              .edit()
+                              .putBoolean("open_password_manager", which == 1)
+                              .apply();
+                          dialog.dismiss();
+                          showSecurity();
+                        })
+                    .setNegativeButton("Cancel", null)
+                    .create()));
     gap(page, 18);
     page.addView(
         text(

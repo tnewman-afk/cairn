@@ -7,6 +7,12 @@ import android.view.autofill.*;
 import android.widget.*;
 
 public final class AutofillActivity extends MainActivity {
+  @Override
+  public void onBackPressed() {
+    setResult(RESULT_CANCELED);
+    finish();
+  }
+
   private String targetPackage, targetSigner;
   private AutofillId passwordId, usernameId;
 

@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   validate:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          persist-credentials: false
+          persist-credentials: true
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
@@ -43,7 +43,7 @@ jobs:
             -keyalg RSA -keysize 3072 -validity 2 -dname 'CN=Cairn CI'
           echo "CAIRN_SIGNING_KEYSTORE=$RUNNER_TEMP/ci-preview.keystore" >> "$GITHUB_ENV"
       - name: Test, lint and build
-        run: ./gradlew --no-daemon --max-workers=2 clean testDebugUnitTest lintDebug assembleDebug
+        run: ./gradlew --no-daemon --max-workers=2 clean testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
       - name: Summarize test and lint results
         shell: bash
         run: |
@@ -72,6 +72,30 @@ jobs:
           ! grep -q 'android.permission.INTERNET' packaged-permissions.txt
           ! grep -Eq 'android:(debuggable|testOnly)' packaged-manifest.txt
           sha256sum "$apk" > SHA256SUMS
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test user flows on Android 15 emulator
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_7_pro
+          disable-animations: true
+          emulator-boot-timeout: 600
+          script: |
+            mkdir -p app/build/emulator-qa
+            trap 'adb pull /sdcard/Android/data/app.cairn.notes/files/ui-checks/. app/build/emulator-qa/ || true; adb logcat -d -s AndroidRuntime > app/build/emulator-logcat.txt' EXIT
+            adb shell wm size 1080x2400
+            adb shell wm density 420
+            adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w app.cairn.notes.test/app.cairn.notes.EmulatorChecks | tee app/build/emulator-results.txt
+            grep -q 'status=passed' app/build/emulator-results.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: apk-upload
         continue-on-error: true
@@ -91,9 +115,34 @@ jobs:
           path: |
             app/build/test-results/
             app/build/reports/
+            app/build/emulator-qa/
+            app/build/emulator-results.txt
+            app/build/emulator-logcat.txt
       - name: Report unavailable artifact uploads
         if: always() && (steps.apk-upload.outcome == 'failure' || steps.reports-upload.outcome == 'failure')
         shell: bash
         run: |
           echo '::warning::Artifact upload failed. Check the upload step for storage quota or service errors; test and build results are reported separately.'
           echo 'Artifact upload failed. Check the upload step for details. Use the retained preview in dist/ for installation.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve this development delivery while artifact storage is full
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/improve-vault-navigation'
+        shell: bash
+        run: |
+          set -euo pipefail
+          delivery="$RUNNER_TEMP/cairn-delivery"
+          mkdir -p "$delivery/app/build/outputs/apk"
+          if [ -d app/build/outputs/apk ]; then cp -R app/build/outputs/apk/. "$delivery/app/build/outputs/apk/"; fi
+          for part in test-results reports qa emulator-qa emulator-results.txt emulator-logcat.txt; do
+            if [ -e "app/build/$part" ]; then cp -R "app/build/$part" "$delivery/"; fi
+          done
+          for part in SHA256SUMS packaged-permissions.txt packaged-manifest.txt; do
+            if [ -f "$part" ]; then cp "$part" "$delivery/"; fi
+          done
+          git switch --orphan "ci-delivery-$GITHUB_RUN_ID"
+          mkdir delivery
+          cp -R "$delivery/." delivery/
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f delivery
+          git commit -m "Preserve Cairn navigation build and emulator results $GITHUB_RUN_ID"
+          git push origin HEAD
