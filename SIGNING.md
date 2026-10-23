@@ -1,6 +1,6 @@
 # Development signing
 
-The completed `dist/Cairn-v0.2.0.apk` , `dist/Cairn-v0.2.1.apk` and `dist/Cairn-v0.3.0.apk` previews use this certificate SHA-256:
+The completed `dist/Cairn-v0.2.0.apk`, `dist/Cairn-v0.2.1.apk` and `dist/Cairn-v0.3.0.apk` previews use this certificate SHA-256:
 
 `27ba03c6d0773d4ced6b038c576946c9b99d91749ecbb50ade7e692ad42637ec`
 

@@ -1,0 +1,35 @@
+Cairn emulator checks passed: 34
+PASS Notes opens by default
+PASS Back from Notes settings preserves the session
+PASS Back from transfer returns to Notes
+PASS Vault home shows dedicated sections
+PASS Cards is separate from passwords
+PASS Card creation has its own action
+PASS Editor Back saves and returns to card details
+PASS Details Back returns to Cards
+PASS Android edge Back gesture returns to vault home
+PASS Passwords excludes cards
+PASS Show reveals the password
+PASS Hide immediately masks the password
+PASS Automatic masking resets the reveal button
+PASS Identities opens as its own page
+PASS Identities returns to vault home
+PASS Secure notes opens as its own page
+PASS Secure notes returns to vault home
+PASS Documents opens as its own page
+PASS Documents returns to vault home
+PASS Custom items opens as its own page
+PASS Custom items returns to vault home
+PASS Authenticator opens as its own page
+PASS Authenticator returns to vault home
+PASS Favourites opens as its own page
+PASS Favourites returns to vault home
+PASS Trash opens as its own page
+PASS Trash returns to vault home
+PASS Back from a tool returns to Tools
+PASS Opening Cairn's file picker does not instantly lock the vault
+PASS Canceling the picker returns to the same Tools page
+PASS Password manager startup preference is honored after unlock
+PASS Startup preference survives activity restart
+PASS Notes can be restored as the startup page
+PASS Ordinary backgrounding still locks the vault
