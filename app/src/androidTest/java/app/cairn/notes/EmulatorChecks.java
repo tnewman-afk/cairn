@@ -30,6 +30,8 @@ public final class EmulatorChecks extends Instrumentation {
       if (!Build.HARDWARE.equals("ranchu") && !Build.HARDWARE.equals("goldfish"))
         throw new IllegalStateException("These fixture-seeding checks are emulator-only");
       seed();
+      // Connect the input automation service before launching the app, not at the first Back.
+      getUiAutomation();
       activity =
           (MainActivity)
               startActivitySync(
@@ -201,6 +203,7 @@ public final class EmulatorChecks extends Instrumentation {
   }
 
   private void unlock() throws Exception {
+    waitFor(this::active, "Cairn did not receive window focus");
     main(
         () -> {
           EditText password =
@@ -347,9 +350,23 @@ public final class EmulatorChecks extends Instrumentation {
 
   private void systemKey(int code) {
     long now = SystemClock.uptimeMillis();
-    for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP})
-      if (!getUiAutomation().injectInputEvent(new KeyEvent(now, now, action, code, 0), true))
+    for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+      KeyEvent event =
+          new KeyEvent(
+              now,
+              SystemClock.uptimeMillis(),
+              action,
+              code,
+              0,
+              0,
+              KeyCharacterMap.VIRTUAL_KEYBOARD,
+              0,
+              KeyEvent.FLAG_FROM_SYSTEM,
+              InputDevice.SOURCE_KEYBOARD);
+      if (!getUiAutomation().injectInputEvent(event, true))
         throw new AssertionError("System key injection failed: " + code);
+      SystemClock.sleep(50);
+    }
   }
 
   private void gestureBack() throws Exception {
