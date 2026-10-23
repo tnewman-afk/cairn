@@ -1,14 +1,14 @@
 # Cairn
 
-Cairn is a native Android notes app and password manager with encrypted local storage and no internet permission. It opens in Notes after each unlock. Tap **Passwords** for the password suite; the switcher uses a short slide and fade and respects Android's animation setting.
+Cairn is a native Android notes app and password manager with encrypted local storage and no internet permission. Choose Notes or the password manager as the opening screen in **Security > Open after unlock**. Tap **Vault** for the password suite; the switcher uses a short slide and fade and respects Android's animation setting.
 
-Android 8.0 or later. Optional biometrics need Android 11 or later and supported hardware. Version 0.2.1 is a development preview without an independent security audit.
+Android 8.0 or later. Optional biometrics need Android 11 or later and supported hardware. Version 0.3.0 is a development preview without an independent security audit.
 
 ## Install
 
-Download [Cairn-v0.2.1.apk](dist/Cairn-v0.2.1.apk) and open it on your phone. Allow installation from the app used to open the file. Debugging is disabled; the APK uses a development signing key.
+Download [Cairn-v0.3.0.apk](dist/Cairn-v0.3.0.apk) and open it on your phone. Allow installation from the app used to open the file. Debugging is disabled; the APK uses a development signing key.
 
-**Updating from the completed 0.2.0 build:** install this APK over the existing app. The signing certificate is unchanged and your local vault is retained. Do not uninstall to update. Version 0.2.1 fixes biometric enrollment/unlock cipher ordering, removes platform button elevation shadows, and hides scrollbars and edge effects while preserving scrolling. After updating, unlock with your master password and enable biometrics in Security again if the earlier attempt failed.
+**Updating from the completed 0.2.0 or 0.2.1 build:** install this APK over the existing app. The signing certificate is unchanged and your local vault is retained. Do not uninstall to update. Version 0.3.0 adds navigation history, separate vault sections, immediate Show/Hide controls and an opening-screen preference. Short file-picker and QR-scanner operations preserve the session. It includes the biometric cipher, rounded-button and scrollbar fixes from 0.2.1. After updating, unlock with your master password and enable biometrics in Security again if the earlier attempt failed.
 
 **If you installed an earlier preview:** this completed build uses the retained signing certificate documented in [SIGNING.md](SIGNING.md). It differs from both the original 0.1.0 preview and the interrupted 0.2.0 build saved in ChatGPT's Library. Android cannot update either of those installations in place. First export an encrypted backup from the old app and verify that you have a complete, readable copy and its password. Only then uninstall, install this APK and choose **Open encrypted backup**. Uninstalling deletes local app data. The new app reads the original notes format. Saving uses the expanded format, which older versions cannot read.
 
@@ -16,11 +16,11 @@ Choose a unique master password of at least 12 characters. There is no account o
 
 ## Notes and password suite
 
-Notes retain the original editor, search and pinning. Passwords supports logins, payment cards, identities, secure notes, documents and custom items. Passwords, card numbers, CVCs, PINs, IDs and custom secrets are hidden by default. Reveal lasts up to 15 seconds.
+Notes retain the original editor, search and pinning. Passwords supports logins, payment cards, identities, secure notes, documents and custom items. Passwords, card numbers, CVCs, PINs, IDs and custom secrets are hidden by default. Tap Show to reveal and Hide to mask immediately; automatic masking still occurs after 15 seconds.
 
 The suite includes:
 
-- Type filters, search, folders, tags, favourites and recoverable Trash. Search uses titles, usernames, emails, folders and tags; it does not search secret fields.
+- Dedicated Passwords, Cards, Authenticator, Identities, Secure notes, Documents, Custom items, Favourites and Trash pages, plus search, folders and tags. Search uses titles, usernames, emails, folders and tags; it does not search secret fields.
 - Password, passphrase and username generators using `SecureRandom`. Passphrases use the bundled 7,776-word EFF list, with 6–12 words.
 - Ten previous password versions, with reveal, copy and restore. Restoring a stored value does not change a website's password.
 - Local review of reuse, short/common patterns and passwords over 90 days old. These are review flags, not breach detection or a strength guarantee.
@@ -29,6 +29,8 @@ The suite includes:
 - NordPass/browser CSV import with confirmation before merge, and explicit plaintext CSV export after master-password verification.
 - Encrypted backups, QR transfer and individual encrypted item copies using a separate transfer password.
 - Conservative native-app login autofill, with a fresh unlock and explicit selection for each request.
+
+Android Back returns to the previous page and saves valid edits. At the first page it leaves the app, which locks the vault.
 
 Edits save after a 600 ms typing pause, on Save/Back and before locking. Forced termination can lose the final unsaved keystrokes. Check the save status. A failed save during locking retains the last committed ciphertext and may lose the latest edit.
 
@@ -42,7 +44,7 @@ Biometrics add another local access route and extend trust to the phone's biomet
 
 ## Autofill and copying
 
-Open **Passwords > Tools > Android autofill** to select Cairn in Android settings. Each request opens the private authentication activity. Unlock and choose a login. First use requires confirming a link to the app's exact package name and signing certificate. A different certificate cannot silently inherit that link. Remove the link from the login details if it needs to change.
+Open **Vault > Tools > Android autofill** to select Cairn in Android settings. Each request opens the private authentication activity. Unlock and choose a login. First use requires confirming a link to the app's exact package name and signing certificate. A different certificate cannot silently inherit that link. Remove the link from the login details if it needs to change.
 
 Only native Android login forms are supported. Browser/WebView autofill, automatic credential capture, payment/address autofill and passkeys are not included. A credential-provider implementation and website-origin verification need separate review.
 
@@ -55,19 +57,19 @@ Copying is explicit. Cairn warns before the first copy, marks clipboard data sen
 3. Scan every frame or select the file, then enter the original master password.
 4. Check the restored contents before deleting the old copy.
 
-For an existing destination vault, use **Passwords > Tools > Import encrypted Cairn file** or **Scan encrypted transfer codes**. Unlock the destination, enter the source password and confirm the preview. Existing UUIDs are skipped; items are never overwritten. This is a manual copy/merge, without ongoing synchronization.
+For an existing destination vault, use **Vault > Tools > Import encrypted Cairn file** or **Scan encrypted transfer codes**. Unlock the destination, enter the source password and confirm the preview. Existing UUIDs are skipped; items are never overwritten. This is a manual copy/merge, without ongoing synchronization.
 
 For one item, choose **Share an encrypted copy**, set a separate transfer password, then save a file or show its QR frames. Recipients can retain copies permanently. Offline copies cannot be revoked or made to expire.
 
 QR codes carry ciphertext, public salt, nonce and format data. They contain no password or decryption key. Anyone who copies them can attempt offline password guesses. The limit is 128 frames of 600 ciphertext bytes each; use a file for larger vaults or attachments.
 
-Android's file picker locks Cairn. Imports and plaintext exports resume after another unlock. Use local or USB storage for offline operation: other file-provider apps have their own connections. CSV and attachment exports expose plaintext to the selected destination. CSV excludes Trash, history and attachments; encrypted backup preserves the whole vault.
+Cairn's file pickers and QR scanner retain the session for up to one minute. Returning within that window continues the operation without unlocking again. Screen-off, timeout or process death requires another unlock; imported encrypted files always need their original password. Background UI and revealed values are hidden during the handoff. Use local or USB storage for offline operation: other file-provider apps have their own connections. CSV and attachment exports expose plaintext to the selected destination. CSV excludes Trash, history and attachments; encrypted backup preserves the whole vault.
 
 ## Security and limits
 
 AES-256-GCM encrypts the whole vault, including titles and metadata. Argon2id v1.3 uses 65,536 KiB, 3 iterations, 1 lane and a 256-bit key. Each save has a fresh random 96-bit nonce. Creation and master-password changes use a fresh 16-byte salt. The header is authenticated.
 
-Cairn locks on backgrounding, screen-off, losing the top activity in multi-window mode and one idle minute. It restricts screenshots/overlays where supported, excludes Android backups, stores ciphertext in private `noBackupFilesDir` and clears session-key arrays and interface text on lock. Android, the keyboard, `String` and the garbage collector may retain copies. A compromised phone or keyboard can read an unlocked vault.
+Cairn locks on ordinary backgrounding, screen-off, losing the top activity in multi-window mode and one idle minute. Only file pickers and the Cairn scanner launched by the unlocked vault receive the bounded one-minute handoff described above. It restricts screenshots/overlays where supported, excludes Android backups, stores ciphertext in private `noBackupFilesDir` and clears session-key arrays and interface text on lock. Android, the keyboard, `String` and the garbage collector may retain copies. A compromised phone or keyboard can read an unlocked vault.
 
 There are no servers, accounts, analytics, ads or crash-reporting SDKs. Requested permissions are optional camera access, biometrics and hiding overlays. No internet, Bluetooth, Wi-Fi, broad storage or notification permission is requested. The autofill service requires Android's binding permission.
 
@@ -80,7 +82,7 @@ Read [SECURITY.md](SECURITY.md), [VALIDATION.md](VALIDATION.md) and the research
 Use JDK 17, Android SDK 35 and Build Tools 35.0.0. The project pins Android Gradle Plugin 8.10.1, Gradle 8.13 and the Gradle distribution checksum.
 
 ```sh
-./gradlew clean testDebugUnitTest lintDebug assembleDebug
+./gradlew clean testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 ```
 
 Use `gradlew.bat` on Windows. Initial dependency downloads require a connection; the installed app does not. Output: `app/build/outputs/apk/debug/app-debug.apk`. The checked-in APK and its checksum are in `dist/`.
@@ -89,7 +91,7 @@ Signing keys and local build settings are excluded. Use a controlled signing/upd
 
 For updates to the checked-in preview, set `CAIRN_SIGNING_KEYSTORE` to the absolute path of the separately delivered `Cairn-development-signing.keystore` before building. See [SIGNING.md](SIGNING.md) for credentials and optional environment overrides. Without this setting, Android generates or uses the machine's default debug key.
 
-The **Android build** GitHub Actions workflow runs the same tests, lint and package checks for code and build changes on pushes and pull requests. Its `Cairn-ci-preview` artifact uses a disposable CI signing key and is intended for validation; use `dist/Cairn-v0.2.1.apk` for a preview with a retained update identity. Full reports are attached when Actions storage is available. Upload failures are reported separately from test/build results, with a warning and run summary. Test totals and lint counts remain in the run summary even when artifact storage is full.
+The **Android build** GitHub Actions workflow runs the same tests, lint and package checks, plus user-flow checks on an Android 15 emulator for code and build changes on pushes and pull requests. Its `Cairn-ci-preview` artifact uses a disposable CI signing key and is intended for validation; use `dist/Cairn-v0.3.0.apk` for a preview with a retained update identity. Full reports are attached when Actions storage is available. Upload failures are reported separately from test/build results, with a warning and run summary. Test totals and lint counts remain in the run summary even when artifact storage is full.
 
 Bouncy Castle 1.86 and ZXing Core 3.5.4 provide runtime crypto/QR components. JUnit 4.13.2 and Robolectric 4.17 support tests. EFF's wordlist is under CC BY 4.0; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Licences are also available from the Security screen.
 

@@ -337,6 +337,30 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
+  public void selectedEncryptedFileContinuesWithoutUnlockingDestinationAgain() throws Exception {
+    File file = File.createTempFile("cairn-selected", ".cairn");
+    try {
+      try (FileOutputStream out = new FileOutputStream(file)) {
+        out.write(new VaultStore(a).read());
+      }
+      suite();
+      click("Tools");
+      click("Import encrypted Cairn file");
+      controller.pause();
+      a.onActivityResult(32, Activity.RESULT_OK, new Intent().setData(Uri.fromFile(file)));
+      controller.resume();
+      assertTrue(a.isUnlocked());
+      AlertDialog prompt = ShadowAlertDialog.getLatestAlertDialog();
+      assertEquals("Open encrypted Cairn file", Shadows.shadowOf(prompt).getTitle().toString());
+      assertTrue(visible("Import encrypted Cairn file"));
+      prompt.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+      assertTrue(a.isUnlocked());
+    } finally {
+      file.delete();
+    }
+  }
+
+  @Test
   public void filePickerTimeoutStillLocksAndScrubsTheVault() {
     suite();
     click("Tools");

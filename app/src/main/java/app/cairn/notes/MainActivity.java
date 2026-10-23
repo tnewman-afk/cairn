@@ -1402,7 +1402,8 @@ public class MainActivity extends Activity {
         text(
             "AES-256-GCM encrypts the whole vault. Argon2id uses 64 MiB and three passes. No"
                 + " internet permission, servers or account. Cairn locks on backgrounding,"
-                + " screen-off and after one idle minute.",
+                + " screen-off and after one idle minute. File pickers and Cairn's QR scanner keep"
+                + " the session for up to one minute; screen-off still locks it.",
             15,
             MUTED));
     gap(page, 24);
