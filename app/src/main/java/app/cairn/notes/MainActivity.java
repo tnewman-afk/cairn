@@ -123,6 +123,10 @@ public class MainActivity extends Activity {
   @Override
   protected void onDestroy() {
     resumed = false;
+    navigation.clear();
+    externalRequest = -1;
+    externalDeadline = 0;
+    externalReturned = false;
     if (Build.VERSION.SDK_INT >= 33 && systemBack != null)
       getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
     generation++;
@@ -1353,7 +1357,7 @@ public class MainActivity extends Activity {
   void showEncryptedTransfer(byte[] encrypted, String name) {
     exportBytes = encrypted;
     try {
-      startActivityForResult(
+      launchVaultActivity(
           new Intent(Intent.ACTION_CREATE_DOCUMENT)
               .setType("application/octet-stream")
               .addCategory(Intent.CATEGORY_OPENABLE)

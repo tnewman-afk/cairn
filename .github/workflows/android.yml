@@ -86,16 +86,7 @@ jobs:
           profile: pixel_7_pro
           disable-animations: true
           emulator-boot-timeout: 600
-          script: |
-            mkdir -p app/build/emulator-qa
-            trap 'adb pull /sdcard/Android/data/app.cairn.notes/files/ui-checks/. app/build/emulator-qa/ || true; adb logcat -d -s AndroidRuntime > app/build/emulator-logcat.txt' EXIT
-            adb shell wm size 1080x2400
-            adb shell wm density 420
-            adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w app.cairn.notes.test/app.cairn.notes.EmulatorChecks | tee app/build/emulator-results.txt
-            grep -q 'status=passed' app/build/emulator-results.txt
+          script: bash .github/scripts/emulator-checks.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: apk-upload
         continue-on-error: true

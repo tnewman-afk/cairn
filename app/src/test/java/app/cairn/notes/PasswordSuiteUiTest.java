@@ -352,6 +352,24 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
+  public void screenOffStillLocksDuringAnOwnedFilePicker() throws Exception {
+    suite();
+    click("Tools");
+    click("Import encrypted Cairn file");
+    controller.pause();
+    assertTrue(a.isUnlocked());
+    Field receiverField = MainActivity.class.getDeclaredField("screenOff");
+    receiverField.setAccessible(true);
+    BroadcastReceiver receiver = (BroadcastReceiver) receiverField.get(a);
+    receiver.onReceive(a, new Intent(Intent.ACTION_SCREEN_OFF));
+    assertFalse(a.isUnlocked());
+    assertFalse(visible("Example account"));
+    a.onActivityResult(32, Activity.RESULT_CANCELED, null);
+    controller.resume();
+    assertFalse(a.isUnlocked());
+  }
+
+  @Test
   public void arbitraryExternalActivityCannotReceiveTheFilePickerGrace() {
     try {
       a.launchVaultActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.test")), 99);
