@@ -317,12 +317,32 @@ public final class EmulatorChecks extends Instrumentation {
   }
 
   private void back() throws Exception {
+    hideIme();
+    AtomicReference<View> previous = new AtomicReference<>();
+    main(() -> previous.set(activity.root));
+    systemKey(KeyEvent.KEYCODE_BACK);
+    waitFor(() -> changedPage(previous.get()), "Back did not reach the previous page");
+  }
+
+  private boolean changedPage(View previous) {
+    AtomicReference<Boolean> result = new AtomicReference<>(false);
+    main(() -> result.set(activity.root != previous || activity.isFinishing()));
+    return result.get();
+  }
+
+  private void hideIme() throws Exception {
     main(() -> activity.hideKeyboard());
-    waitForIdleSync();
-    SystemClock.sleep(200);
-    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
-    waitForIdleSync();
-    SystemClock.sleep(200);
+    waitFor(
+        () -> {
+          AtomicReference<Boolean> hidden = new AtomicReference<>(false);
+          main(
+              () -> {
+                WindowInsets insets = activity.root.getRootWindowInsets();
+                hidden.set(insets != null && !insets.isVisible(WindowInsets.Type.ime()));
+              });
+          return hidden.get();
+        },
+        "Keyboard did not close before navigation");
   }
 
   private void systemKey(int code) {
@@ -333,9 +353,9 @@ public final class EmulatorChecks extends Instrumentation {
   }
 
   private void gestureBack() throws Exception {
-    main(() -> activity.hideKeyboard());
-    waitForIdleSync();
-    SystemClock.sleep(200);
+    hideIme();
+    AtomicReference<View> previous = new AtomicReference<>();
+    main(() -> previous.set(activity.root));
     AtomicReference<Integer> width = new AtomicReference<>(), height = new AtomicReference<>();
     main(
         () -> {
@@ -356,8 +376,7 @@ public final class EmulatorChecks extends Instrumentation {
       event.recycle();
       SystemClock.sleep(25);
     }
-    waitForIdleSync();
-    SystemClock.sleep(500);
+    waitFor(() -> changedPage(previous.get()), "Edge Back did not reach the previous page");
   }
 
   private interface Check {
