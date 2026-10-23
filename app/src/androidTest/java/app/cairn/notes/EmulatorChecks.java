@@ -104,7 +104,7 @@ public final class EmulatorChecks extends Instrumentation {
       click("Import encrypted Cairn file");
       waitFor(() -> !active(), "File picker did not open");
       require(unlocked(), "Opening Cairn's file picker does not instantly lock the vault");
-      sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+      systemKey(KeyEvent.KEYCODE_BACK);
       waitFor(this::active, "File picker did not return");
       require(
           unlocked() && visible("Import encrypted Cairn file"),
@@ -131,7 +131,7 @@ public final class EmulatorChecks extends Instrumentation {
       unlock();
       require(visible("Emulator note"), "Notes can be restored as the startup page");
       // A normal Home/background transition must still lock; this is not the picker exception.
-      sendKeyDownUpSync(KeyEvent.KEYCODE_HOME);
+      systemKey(KeyEvent.KEYCODE_HOME);
       waitFor(() -> !active(), "Home did not background Cairn");
       require(!unlocked(), "Ordinary backgrounding still locks the vault");
       result.putString(
@@ -323,6 +323,13 @@ public final class EmulatorChecks extends Instrumentation {
     sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
     waitForIdleSync();
     SystemClock.sleep(200);
+  }
+
+  private void systemKey(int code) {
+    long now = SystemClock.uptimeMillis();
+    for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP})
+      if (!getUiAutomation().injectInputEvent(new KeyEvent(now, now, action, code, 0), true))
+        throw new AssertionError("System key injection failed: " + code);
   }
 
   private void gestureBack() throws Exception {
