@@ -3,7 +3,7 @@ set -euo pipefail
 mkdir -p app/build/emulator-qa
 collect() {
   adb pull /sdcard/Android/data/app.cairn.notes/files/ui-checks/. app/build/emulator-qa/ || true
-  adb logcat -d -s AndroidRuntime > app/build/emulator-logcat.txt || true
+  adb logcat -d > app/build/emulator-logcat.txt || true
 }
 trap collect EXIT
 # This is a fresh AOSP test emulator containing only the fixtures in EmulatorChecks.

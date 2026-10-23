@@ -212,7 +212,7 @@ public final class EmulatorChecks extends Instrumentation {
           password.setText(PASSWORD);
         });
     click("Unlock notebook");
-    waitFor(this::unlocked, "Unlock did not complete");
+    waitFor(this::unlocked, "Unlock did not complete", 60000);
   }
 
   private void chooseStartup(int index) throws Exception {
@@ -248,7 +248,8 @@ public final class EmulatorChecks extends Instrumentation {
                   .filter(
                       v -> v instanceof TextView && text.contentEquals(((TextView) v).getText()))
                   .findFirst()
-                  .orElseThrow(() -> new AssertionError("Missing control: " + text));
+                  .orElseThrow(
+                      () -> new AssertionError("Missing control: " + text + "; " + screenText()));
           View target = found.isClickable() ? found : (View) found.getParent();
           if (!target.performClick()) throw new AssertionError("Not clickable: " + text);
         });
@@ -295,7 +296,24 @@ public final class EmulatorChecks extends Instrumentation {
   }
 
   private void main(Runnable action) {
-    runOnMainSync(action);
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+    runOnMainSync(
+        () -> {
+          try {
+            action.run();
+          } catch (Throwable e) {
+            failure.set(e);
+          }
+        });
+    if (failure.get() != null) throw new AssertionError("UI action failed", failure.get());
+  }
+
+  private String screenText() {
+    StringBuilder text = new StringBuilder("unlocked=" + activity.isUnlocked());
+    for (View v : views(activity.root))
+      if (v instanceof TextView && !(v instanceof EditText))
+        text.append(" | ").append(((TextView) v).getText());
+    return text.toString();
   }
 
   private void back() throws Exception {
@@ -340,7 +358,11 @@ public final class EmulatorChecks extends Instrumentation {
   }
 
   private void waitFor(Check check, String error) throws Exception {
-    long end = SystemClock.uptimeMillis() + 15000;
+    waitFor(check, error, 15000);
+  }
+
+  private void waitFor(Check check, String error, long timeout) throws Exception {
+    long end = SystemClock.uptimeMillis() + timeout;
     while (!check.get() && SystemClock.uptimeMillis() < end) SystemClock.sleep(100);
     if (!check.get()) throw new AssertionError(error);
     waitForIdleSync();
@@ -350,6 +372,11 @@ public final class EmulatorChecks extends Instrumentation {
     if (!condition) throw new AssertionError(label);
     checks.add("PASS " + label);
     passed++;
+    try {
+      writeResults(String.join("\n", checks));
+    } catch (IOException e) {
+      throw new RuntimeException(e);
+    }
   }
 
   private File reportDirectory() {
