@@ -1,11 +1,11 @@
 # Validation for Cairn 0.3.0
 
-Checked on 23 October 2026 against the source and APK in this branch. Built and tested in [GitHub Actions](https://github.com/tnewman-afk/cairn/actions/runs/39930111271), then signed locally with the retained development key. All 19 non-signature APK entries remained identical by SHA-256 after signing.
+Checked on 23 October 2026 against the source and APK in this branch. Built and tested in [GitHub Actions](https://github.com/tnewman-afk/cairn/actions/runs/39940439594), then signed locally with the retained development key. All 19 non-signature APK entries remained identical by SHA-256 after signing.
 
 | Check | Result |
 | --- | --- |
 | Clean Gradle build | Passed |
-| Unit/lifecycle tests | 96.0 passed; no failures, errors or skips |
+| Unit/lifecycle tests | 96 passed; no failures, errors or skips |
 | Android 15 emulator | 34 user-flow assertions passed |
 | Android lint | 0 errors; 54 warnings |
 | Signature | v2 and v3 verified; ZIP alignment verified |
@@ -39,7 +39,7 @@ Lint warnings remain for English/text concatenation, API annotations, scanner or
 
 ## Artifact identity
 
-APK SHA-256: `dcca2106894e0f7e895b299bef9fd9c60af76862c106d8d4db4586eabceaa7fa`
+APK SHA-256: `3d930c75616053360f9774d454f67bf263fc15a379d016a2c3452177a0bce02d`
 
 Development certificate SHA-256: `27ba03c6d0773d4ced6b038c576946c9b99d91749ecbb50ade7e692ad42637ec`
 

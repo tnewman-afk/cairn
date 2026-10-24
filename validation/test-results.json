@@ -115,13 +115,13 @@
     "cases": [
       "attackerFrameCountRejected",
       "arbitraryQrRejected",
-      "qrEncoderDecoderRoundTrip",
       "hugeVaultUsesBackupInstead",
       "incompleteTransferDoesNotProduceVault",
       "transportHashNeverReplacesAuthentication",
       "modifiedChunkFailsChecksum",
       "multiFrameOutOfOrderAndDuplicates",
-      "mixedTransfersRejected"
+      "mixedTransfersRejected",
+      "pureQrEncoderDecoderRoundTrip"
     ]
   },
   {
