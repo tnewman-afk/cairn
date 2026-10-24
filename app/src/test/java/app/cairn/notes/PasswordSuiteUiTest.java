@@ -530,6 +530,30 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
+  public void changingLayoutWidthPreservesEditorAndSession() {
+    suite();
+    open("Example account");
+    click("Edit");
+    EditText name =
+        (EditText)
+            views(root()).stream()
+                .filter(
+                    v -> v instanceof EditText && "Title".contentEquals(((EditText) v).getHint()))
+                .findFirst()
+                .orElseThrow();
+    name.setText("Saved through resize");
+    android.content.res.Configuration configuration =
+        new android.content.res.Configuration(a.getResources().getConfiguration());
+    configuration.screenWidthDp = 800;
+    a.getResources().updateConfiguration(configuration, a.getResources().getDisplayMetrics());
+    a.onConfigurationChanged(configuration);
+    assertTrue(a.isUnlocked());
+    assertNotNull(a.windowRoot.findViewWithTag("navigation-rail"));
+    a.onBackPressed();
+    assertTrue(visible("Saved through resize"));
+  }
+
+  @Test
   public void lockingRemovesGlobalNavigation() {
     a.lockNow();
     assertNull(a.windowRoot.findViewWithTag("bottom-navigation"));

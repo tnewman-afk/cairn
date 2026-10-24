@@ -14,6 +14,7 @@ final class AppNavigation {
     LinearLayout shell = h.column();
     shell.setBackgroundColor(MainActivity.PAPER);
     shell.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+    shell.setTag(wide ? "app-shell-wide" : "app-shell-phone");
     content.setFitsSystemWindows(false);
     content.setOnApplyWindowInsetsListener(null);
     content.setPadding(h.dp(20), h.dp(12), h.dp(20), h.dp(12));
@@ -21,7 +22,7 @@ final class AppNavigation {
     nav.setTag(wide ? "navigation-rail" : "bottom-navigation");
     nav.setBackgroundColor(MainActivity.WHITE);
     nav.setPadding(h.dp(4), h.dp(8), h.dp(4), h.dp(6));
-    if (wide) {
+    if (wide && h.getResources().getConfiguration().screenHeightDp >= 480) {
       TextView mark = h.heading("c", 32);
       mark.setGravity(Gravity.CENTER);
       nav.addView(mark, new LinearLayout.LayoutParams(-1, h.dp(64)));
@@ -54,9 +55,8 @@ final class AppNavigation {
             }
           });
       LinearLayout.LayoutParams p =
-          wide
-              ? new LinearLayout.LayoutParams(-1, h.dp(68))
-              : new LinearLayout.LayoutParams(0, h.dp(58), 1);
+          wide ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
+      if (wide) item.setMinimumHeight(h.dp(68));
       nav.addView(item, p);
     }
     if (wide) {

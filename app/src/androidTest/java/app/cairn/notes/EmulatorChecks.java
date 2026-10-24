@@ -176,6 +176,23 @@ public final class EmulatorChecks extends Instrumentation {
       main(() -> activity.lockNow());
       unlock();
       require(visible("Emulator note"), "Notes can be restored as the startup page");
+      main(
+          () ->
+              activity.setRequestedOrientation(
+                  android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+      waitFor(
+          () -> activity.windowRoot.findViewWithTag("navigation-rail") != null,
+          "Landscape did not adapt to the navigation rail");
+      require(unlocked() && visible("Emulator note"), "Rotation preserves the page and session");
+      capture("landscape-rail");
+      main(
+          () ->
+              activity.setRequestedOrientation(
+                  android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+      waitFor(
+          () -> activity.windowRoot.findViewWithTag("bottom-navigation") != null,
+          "Portrait did not restore bottom navigation");
+      require(unlocked(), "Portrait restores the bottom bar without locking");
       // A normal Home/background transition must still lock; this is not the picker exception.
       systemKey(KeyEvent.KEYCODE_HOME);
       waitFor(() -> !active(), "Home did not background Cairn");

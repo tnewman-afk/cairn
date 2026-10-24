@@ -147,6 +147,18 @@ public class MainActivity extends Activity {
   }
 
   @Override
+  public void onConfigurationChanged(android.content.res.Configuration configuration) {
+    super.onConfigurationChanged(configuration);
+    if (key == null || !resumed || externalRequest != -1 || windowRoot == root) return;
+    boolean wide = configuration.screenWidthDp >= 600;
+    boolean wasWide = "app-shell-wide".equals(windowRoot.getTag());
+    if (wide != wasWide && saveEditor() && suite.flush()) {
+      hideKeyboard();
+      restoreScreen(navigation.current(suite.navigationContext()));
+    }
+  }
+
+  @Override
   public void onTopResumedActivityChanged(boolean top) {
     if (Build.VERSION.SDK_INT >= 29) super.onTopResumedActivityChanged(top);
     if (!top && key != null && !handoffActive()) lock(true);
@@ -217,10 +229,10 @@ public class MainActivity extends Activity {
   void pageHeading(LinearLayout parent, String title, String caption) {
     LinearLayout bar = row();
     Button back = button("‹ Back", false, this::navigateBack);
-    back.setMinHeight(dp(40));
-    back.setMinimumHeight(dp(40));
+    back.setMinHeight(dp(44));
+    back.setMinimumHeight(dp(44));
     back.setPadding(dp(12), dp(4), dp(12), dp(4));
-    bar.addView(back, new LinearLayout.LayoutParams(-2, dp(42)));
+    bar.addView(back, new LinearLayout.LayoutParams(-2, dp(44)));
     TextView context = text(caption, 13, MUTED);
     context.setGravity(Gravity.END);
     bar.addView(context, new LinearLayout.LayoutParams(0, -2, 1));

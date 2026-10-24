@@ -1,6 +1,6 @@
 # Development signing
 
-The completed `dist/Cairn-v0.2.0.apk`, `dist/Cairn-v0.2.1.apk` and `dist/Cairn-v0.3.0.apk` previews use this certificate SHA-256:
+The completed `dist/Cairn-v0.2.0.apk`, `dist/Cairn-v0.2.1.apk` , `dist/Cairn-v0.3.0.apk` and `dist/Cairn-v0.4.0.apk` previews use this certificate SHA-256:
 
 `27ba03c6d0773d4ced6b038c576946c9b99d91749ecbb50ade7e692ad42637ec`
 
@@ -19,7 +19,7 @@ The output is `app/build/outputs/apk/debug/app-debug.apk`, with application debu
 
 The completed APK was built and tested in GitHub Actions, then signed locally with the retained key. APK payload entries were checked against the CI artifact after signing.
 
-Version 0.3.0 has version code 4 and the same certificate as the completed 0.2.0 (2) and 0.2.1 (3) builds. Android can update that installation in place; keep the installed app and open the newer APK. No vault format or master-password change is required.
+Version 0.4.0 has version code 5 and the same certificate as the completed 0.2.0 (2), 0.2.1 (3) and 0.3.0 (4) builds. Android can update that installation in place; keep the installed app and open the newer APK. No vault format or master-password change is required.
 
 ## Earlier previews
 

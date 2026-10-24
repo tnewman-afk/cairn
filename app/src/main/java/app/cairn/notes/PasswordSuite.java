@@ -378,9 +378,10 @@ final class PasswordSuite {
     String[] kinds = {
       "login", "card", "identity", "document", "note", "custom", "favourites", "trash"
     };
-    for (int r = 0; r < 2; r++) {
+    int columns = h.getResources().getConfiguration().screenWidthDp >= 800 ? 8 : 4;
+    for (int r = 0; r < kinds.length / columns; r++) {
       LinearLayout row = h.row();
-      for (int j = r * 4; j < r * 4 + 4; j++) {
+      for (int j = r * columns; j < r * columns + columns; j++) {
         String section = kinds[j];
         Button tab =
             h.button(sectionTitle(section), filter.equals(section), () -> showSection(section));
@@ -391,8 +392,8 @@ final class PasswordSuite {
         tab.setMinHeight(h.dp(44));
         tab.setMinimumHeight(h.dp(44));
         tab.setSelected(filter.equals(section));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, h.dp(46), 1);
-        if (j % 4 != 3) params.rightMargin = h.dp(4);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        if (j % columns != columns - 1) params.rightMargin = h.dp(4);
         row.addView(tab, params);
       }
       h.root.addView(row);
