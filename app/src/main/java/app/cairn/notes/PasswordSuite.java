@@ -585,7 +585,8 @@ final class PasswordSuite {
       }
       if (filter.equals("authenticator")) codePreview(card, n);
       else card.addView(h.text(preview, 14, MainActivity.MUTED));
-      if (!n.folder.isEmpty()) card.addView(h.text(n.folder, 12, MainActivity.MUTED));
+      if (!filter.equals("folder") && !n.folder.isEmpty())
+        card.addView(h.text(n.folder, 12, MainActivity.MUTED));
       card.setFocusable(true);
       card.setContentDescription(n.title + ", open item");
       card.setOnClickListener(v -> details(n.id));
@@ -1407,6 +1408,7 @@ final class PasswordSuite {
     if (!name.isEmpty())
       heading.addView(h.button("Folder options", false, () -> folderOptions(name)));
     h.page.addView(heading);
+    h.gap(h.page, 8);
     EditText search = h.input("Search in " + folderLabel(name), false, 240);
     search.setSingleLine(true);
     search.setText(query);
