@@ -26,6 +26,8 @@ On phones the five destinations use a bottom bar. At 600 dp and wider, the same 
 - Selected destinations use colour, background and accessible selected state. Icons are accompanied by text.
 - Controls have at least 44 dp touch targets. Global navigation remains visible on item pages and retreats while the keyboard is open on Android 11+.
 - Main-tab switches save valid edits, dismiss transient dialogs and mask revealed fields. Invalid edits keep the user in the editor with its existing error.
+- Vault remembers the last item type within the unlocked session. Locking clears this context; password-manager startup begins with Passwords.
+- Rotation switches between bar and rail without locking or losing valid edits. Wide layouts place all item tabs on one row when space permits.
 - Android Back follows actual page history. Back from Generator returns to Tools; Back from an editor saves and returns to the item.
 - Lock is available in top-level headers. Navigation disappears at the password gate. File-picker handoffs hide the entire app shell and retain the bounded timeout from 0.3.0.
 - Authentication and autofill gates do not acquire the main navigation shell.

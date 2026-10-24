@@ -21,6 +21,7 @@ final class PasswordSuite {
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private String filter = "login", folder = "", query = "", detailId = "";
+  private String vaultSection = "login";
   private int screen = 1;
   private LinearLayout list;
   private Note draft;
@@ -82,6 +83,7 @@ final class PasswordSuite {
     query = "";
     folder = "";
     filter = "login";
+    vaultSection = "login";
     detailId = "";
   }
 
@@ -371,7 +373,7 @@ final class PasswordSuite {
   }
 
   void show() {
-    showSection("login");
+    showSection(vaultSection);
   }
 
   private void sectionNavigation() {
@@ -410,6 +412,7 @@ final class PasswordSuite {
       query = "";
     }
     filter = section;
+    if (!section.equals("authenticator") && !section.equals("all")) vaultSection = section;
     h.managerMode();
     h.startPage();
     screen = 1;

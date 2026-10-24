@@ -115,11 +115,19 @@ final class AppNavigation {
         for (int y = 7; y <= 17; y += 7)
           for (int x = 5; x <= 19; x += 7) c.drawCircle(x, y, 1.5f, paint);
       } else if (kind == 3) {
-        c.drawCircle(12, 12, 7, paint);
-        c.drawLine(12, 2, 12, 6, paint);
-        c.drawLine(12, 18, 12, 22, paint);
-        c.drawLine(2, 12, 6, 12, paint);
-        c.drawLine(18, 12, 22, 12, paint);
+        Path wrench = new Path();
+        wrench.moveTo(18, 3);
+        wrench.lineTo(15, 6);
+        wrench.lineTo(18, 9);
+        wrench.lineTo(21, 6);
+        wrench.cubicTo(23, 11, 18, 15, 14, 12);
+        wrench.lineTo(7, 20);
+        wrench.quadTo(4, 22, 3, 19);
+        wrench.quadTo(3, 18, 4, 17);
+        wrench.lineTo(12, 9);
+        wrench.cubicTo(9, 4, 14, 1, 18, 3);
+        wrench.close();
+        c.drawPath(wrench, paint);
       } else {
         c.drawCircle(12, 12, 3, paint);
         c.drawCircle(12, 12, 8, paint);

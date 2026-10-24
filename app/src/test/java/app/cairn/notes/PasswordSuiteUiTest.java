@@ -530,6 +530,21 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
+  public void vaultTabRemembersItemTypeWithinSession() {
+    suite();
+    click("Cards");
+    click("Notes");
+    click("Vault");
+    assertTrue(visible("Everyday card"));
+    assertFalse(visible("Example account"));
+    assertTrue(visible("Add card"));
+    click("Codes");
+    click("Vault");
+    assertTrue(visible("Add card"));
+    assertTrue(a.isUnlocked());
+  }
+
+  @Test
   public void changingLayoutWidthPreservesEditorAndSession() {
     suite();
     open("Example account");
