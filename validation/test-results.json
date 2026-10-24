@@ -65,28 +65,36 @@
   },
   {
     "suite": "app.cairn.notes.PasswordSuiteUiTest",
-    "tests": 17,
+    "tests": 25,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "cases": [
+      "generatorIsAPageWithPersistentNavigation",
+      "codesAreVisibleWithoutOpeningAccountDetails",
+      "changingMainTabsSavesTheOpenEditor",
       "masterRotationPreservesItemsAndOldBackup",
       "singleLineSecretFieldsKeepPasswordMask",
       "selectedEncryptedFileContinuesWithoutUnlockingDestinationAgain",
+      "lockingRemovesGlobalNavigation",
+      "bottomNavigationIsAvailableFromItemDetailsAndMasksOnSwitch",
       "arbitraryExternalActivityCannotReceiveTheFilePickerGrace",
       "ownedFilePickerReturnsToToolsWithoutUnlockingAgain",
       "toolsRender",
       "backgroundScrubsSuiteAndKey",
       "defaultNotesAndAnimatedSwitcher",
+      "changingLayoutWidthPreservesEditorAndSession",
       "filePickerTimeoutStillLocksAndScrubsTheVault",
       "backFromNotesSecurityAndTransferReturnsToNotes",
       "passwordAndAuthenticatorRenderThenRehide",
       "defaultScreenPreferenceSurvivesLockAndCanBeChangedBack",
       "screenOffStillLocksDuringAnOwnedFilePicker",
       "csvWaitsForUnlockAndConfirmation",
+      "wideScreensUseAPersistentRail",
       "cardDetailsMasked",
       "editSavesBeforeLockAndPreservesHistory",
-      "backReturnsThroughCardsEditorDetailsAndSectionWithoutLocking"
+      "backReturnsThroughCardsEditorDetailsAndSectionWithoutLocking",
+      "vaultTabRemembersItemTypeWithinSession"
     ]
   },
   {

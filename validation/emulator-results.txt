@@ -1,11 +1,19 @@
-Cairn emulator checks passed: 34
+Cairn emulator checks passed: 46
 PASS Notes opens by default
 PASS Back from Notes settings preserves the session
-PASS Back from transfer returns to Notes
-PASS Vault home shows dedicated sections
+PASS Back from transfer returns to Tools
+PASS Vault opens directly to saved passwords
+PASS Phone has a persistent bottom navigation bar
+PASS Vault is directly accessible
+PASS Notes is directly accessible
+PASS Codes is directly accessible
+PASS Tools is directly accessible
+PASS Settings is directly accessible
 PASS Cards is separate from passwords
 PASS Card creation has its own action
+PASS Bottom bar makes room for the editor keyboard
 PASS Editor Back saves and returns to card details
+PASS Bottom navigation returns after keyboard dismissal
 PASS Details Back returns to Cards
 PASS Android edge Back gesture returns to vault home
 PASS Passwords excludes cards
@@ -18,18 +26,22 @@ PASS Secure notes opens as its own page
 PASS Secure notes returns to vault home
 PASS Documents opens as its own page
 PASS Documents returns to vault home
-PASS Custom items opens as its own page
-PASS Custom items returns to vault home
-PASS Authenticator opens as its own page
-PASS Authenticator returns to vault home
+PASS Custom opens as its own page
+PASS Custom returns to vault home
+PASS Codes opens as its own page
+PASS Codes returns to vault home
 PASS Favourites opens as its own page
 PASS Favourites returns to vault home
 PASS Trash opens as its own page
 PASS Trash returns to vault home
+PASS Codes appear without opening details
+PASS Generator is a dedicated page with navigation
 PASS Back from a tool returns to Tools
 PASS Opening Cairn's file picker does not instantly lock the vault
 PASS Canceling the picker returns to the same Tools page
 PASS Password manager startup preference is honored after unlock
 PASS Startup preference survives activity restart
 PASS Notes can be restored as the startup page
+PASS Rotation preserves the page and session
+PASS Portrait restores the bottom bar without locking
 PASS Ordinary backgrounding still locks the vault
