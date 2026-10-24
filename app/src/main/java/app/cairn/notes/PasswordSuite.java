@@ -543,8 +543,11 @@ final class PasswordSuite {
     TextView code = h.text("", 29, MainActivity.GREEN);
     code.setTypeface(android.graphics.Typeface.MONOSPACE);
     TextView remaining = h.text("", 12, MainActivity.MUTED);
-    card.addView(code);
-    card.addView(remaining);
+    LinearLayout values = h.column();
+    values.addView(code);
+    values.addView(remaining);
+    LinearLayout line = h.row();
+    line.addView(values, new LinearLayout.LayoutParams(0, -2, 1));
     secretMasks.add(
         () -> {
           code.setText("••• •••");
@@ -570,17 +573,23 @@ final class PasswordSuite {
         };
     codeTicks.add(tick);
     tick.run();
-    h.gap(card, 8);
-    h.actionRow(
-        card,
-        "Copy code",
-        "Copy the current verification code",
-        () -> {
-          try {
-            h.copySecret(new Totp(note.field("totp")).code(System.currentTimeMillis() / 1000));
-          } catch (IllegalArgumentException ignored) {
-          }
-        });
+    Button copy =
+        h.button(
+            "Copy code",
+            false,
+            () -> {
+              try {
+                h.copySecret(new Totp(note.field("totp")).code(System.currentTimeMillis() / 1000));
+              } catch (IllegalArgumentException ignored) {
+              }
+            });
+    copy.setTextSize(12);
+    copy.setPadding(h.dp(10), h.dp(4), h.dp(10), h.dp(4));
+    copy.setMinHeight(h.dp(44));
+    copy.setMinimumHeight(h.dp(44));
+    copy.setContentDescription("Copy code for " + note.title);
+    line.addView(copy, new LinearLayout.LayoutParams(-2, h.dp(44)));
+    card.addView(line);
   }
 
   private void chooseType() {

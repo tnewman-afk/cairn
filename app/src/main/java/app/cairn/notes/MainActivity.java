@@ -1349,7 +1349,7 @@ public class MainActivity extends Activity {
           armLock();
           action.run();
         });
-    // The title is independently actionable for accessibility and exact-label test selectors.
+    // The title shares the row's action; the row supplies the accessible label.
     title.setOnClickListener(
         v -> {
           armLock();

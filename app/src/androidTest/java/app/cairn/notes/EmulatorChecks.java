@@ -66,10 +66,43 @@ public final class EmulatorChecks extends Instrumentation {
       click("Daily debit card");
       click("Edit");
       setInput("Cardholder", "Updated cardholder");
+      main(
+          () -> {
+            EditText field =
+                (EditText)
+                    views(activity.root).stream()
+                        .filter(
+                            v ->
+                                v instanceof EditText
+                                    && "Cardholder".contentEquals(((EditText) v).getHint()))
+                        .findFirst()
+                        .orElseThrow();
+            field.requestFocus();
+            ((android.view.inputmethod.InputMethodManager)
+                    activity.getSystemService(Context.INPUT_METHOD_SERVICE))
+                .showSoftInput(field, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+          });
+      waitFor(
+          () -> {
+            AtomicReference<Boolean> visible = new AtomicReference<>(false);
+            main(
+                () ->
+                    visible.set(
+                        activity.root.getRootWindowInsets().isVisible(WindowInsets.Type.ime())));
+            return visible.get();
+          },
+          "Editor keyboard did not open");
+      require(
+          activity.windowRoot.findViewWithTag("bottom-navigation").getVisibility() == View.GONE,
+          "Bottom bar makes room for the editor keyboard");
+      capture("editor-keyboard");
       back();
       require(
           unlocked() && visible("Updated cardholder"),
           "Editor Back saves and returns to card details");
+      require(
+          activity.windowRoot.findViewWithTag("bottom-navigation").getVisibility() == View.VISIBLE,
+          "Bottom navigation returns after keyboard dismissal");
       back();
       require(unlocked() && visible("Add card"), "Details Back returns to Cards");
       gestureBack();

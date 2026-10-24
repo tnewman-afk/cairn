@@ -18,6 +18,7 @@ done
 test "$(adb shell id -u | tr -d '\r')" = 0
 adb shell wm size 1080x2400
 adb shell wm density 420
+adb shell settings put secure show_ime_with_hard_keyboard 1
 adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
 # First-boot overlay/resource updates arrive asynchronously and recreate activities.
 # Let the emulator configuration settle before starting the user-flow session.
