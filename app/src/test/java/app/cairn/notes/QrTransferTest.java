@@ -80,23 +80,39 @@ public class QrTransferTest {
   }
 
   @Test
-  public void qrEncoderDecoderRoundTrip() throws Exception {
+  public void pureQrEncoderDecoderRoundTrip() throws Exception {
     String frame = QrTransfer.split(encrypted(800)).get(0);
+    Map<com.google.zxing.EncodeHintType, Object> encodeHints =
+        new EnumMap<>(com.google.zxing.EncodeHintType.class);
+    encodeHints.put(
+        com.google.zxing.EncodeHintType.ERROR_CORRECTION,
+        com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M);
+    encodeHints.put(com.google.zxing.EncodeHintType.MARGIN, 4);
     com.google.zxing.common.BitMatrix matrix =
         new com.google.zxing.MultiFormatWriter()
-            .encode(frame, com.google.zxing.BarcodeFormat.QR_CODE, 900, 900);
+            .encode(frame, com.google.zxing.BarcodeFormat.QR_CODE, 900, 900, encodeHints);
     int[] pixels = new int[900 * 900];
     for (int y = 0; y < 900; y++)
       for (int x = 0; x < 900; x++)
         pixels[y * 900 + x] = matrix.get(x, y) ? 0xff000000 : 0xffffffff;
     com.google.zxing.RGBLuminanceSource source =
         new com.google.zxing.RGBLuminanceSource(900, 900, pixels);
+    // This is a pixel-perfect generated image: test the QR data path using ZXing's pure mode.
+    // Camera finder/perspective behaviour is separate and needs physical transfer checks.
+    Map<com.google.zxing.DecodeHintType, Object> decodeHints =
+        new EnumMap<>(com.google.zxing.DecodeHintType.class);
+    decodeHints.put(
+        com.google.zxing.DecodeHintType.POSSIBLE_FORMATS,
+        Collections.singletonList(com.google.zxing.BarcodeFormat.QR_CODE));
+    decodeHints.put(com.google.zxing.DecodeHintType.TRY_HARDER, Boolean.TRUE);
+    decodeHints.put(com.google.zxing.DecodeHintType.PURE_BARCODE, Boolean.TRUE);
     assertEquals(
         frame,
         new com.google.zxing.MultiFormatReader()
             .decode(
                 new com.google.zxing.BinaryBitmap(
-                    new com.google.zxing.common.HybridBinarizer(source)))
+                    new com.google.zxing.common.HybridBinarizer(source)),
+                decodeHints)
             .getText());
   }
 }

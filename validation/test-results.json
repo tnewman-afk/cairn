@@ -65,20 +65,28 @@
   },
   {
     "suite": "app.cairn.notes.PasswordSuiteUiTest",
-    "tests": 9,
+    "tests": 17,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "cases": [
       "masterRotationPreservesItemsAndOldBackup",
       "singleLineSecretFieldsKeepPasswordMask",
+      "selectedEncryptedFileContinuesWithoutUnlockingDestinationAgain",
+      "arbitraryExternalActivityCannotReceiveTheFilePickerGrace",
+      "ownedFilePickerReturnsToToolsWithoutUnlockingAgain",
       "toolsRender",
       "backgroundScrubsSuiteAndKey",
       "defaultNotesAndAnimatedSwitcher",
+      "filePickerTimeoutStillLocksAndScrubsTheVault",
+      "backFromNotesSecurityAndTransferReturnsToNotes",
       "passwordAndAuthenticatorRenderThenRehide",
+      "defaultScreenPreferenceSurvivesLockAndCanBeChangedBack",
+      "screenOffStillLocksDuringAnOwnedFilePicker",
       "csvWaitsForUnlockAndConfirmation",
       "cardDetailsMasked",
-      "editSavesBeforeLockAndPreservesHistory"
+      "editSavesBeforeLockAndPreservesHistory",
+      "backReturnsThroughCardsEditorDetailsAndSectionWithoutLocking"
     ]
   },
   {
@@ -107,13 +115,13 @@
     "cases": [
       "attackerFrameCountRejected",
       "arbitraryQrRejected",
-      "qrEncoderDecoderRoundTrip",
       "hugeVaultUsesBackupInstead",
       "incompleteTransferDoesNotProduceVault",
       "transportHashNeverReplacesAuthentication",
       "modifiedChunkFailsChecksum",
       "multiFrameOutOfOrderAndDuplicates",
-      "mixedTransfersRejected"
+      "mixedTransfersRejected",
+      "pureQrEncoderDecoderRoundTrip"
     ]
   },
   {

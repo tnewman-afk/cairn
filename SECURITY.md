@@ -1,6 +1,6 @@
 # Security model
 
-Cairn 0.2.1 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn 0.3.0 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 
@@ -35,7 +35,7 @@ Biometrics add an access route and extend trust to the biometric/Keystore implem
 
 ## Session, UI and persistence
 
-The app locks on pause, screen-off, top-activity loss in multi-window mode or 60 idle seconds. Pending edits are flushed first. Session epochs discard late password/biometric/import results. Owned key/password/plaintext/attachment arrays are overwritten where practical; model references and interface text are cleared. `String`, Android, `Editable`, `Cipher`, keyboard and GC can retain other copies. Complete RAM erasure is not promised. An already-running KDF may finish after lock, then its result is wiped.
+The app locks on ordinary pause, screen-off, top-activity loss in multi-window mode or 60 idle seconds. A file picker or the internal QR scanner launched by the unlocked vault receives a bounded 60-second session handoff. Pending edits are saved, revealed fields masked and the background interface hidden before leaving. The one-minute timer and screen-off receiver remain active. Unrelated external activities cannot receive this exception. If the process dies or the handoff expires, results wait for another unlock. While an owned picker is open, Android does not reliably distinguish switching to another app from continuing in that picker; the session can remain in memory until the deadline or screen-off. Navigation history contains only destinations and search context, is never persisted, and is cleared on lock/destroy. Session epochs discard late password/biometric/import results. Owned key/password/plaintext/attachment arrays are overwritten where practical; model references and interface text are cleared. `String`, Android, `Editable`, `Cipher`, keyboard and GC can retain other copies. Complete RAM erasure is not promised. An already-running KDF may finish after lock, then its result is wiped.
 
 Secrets are excluded from saved state, logs, notifications, analytics and Android backups. Ciphertext is stored in private `noBackupFilesDir`. Inputs disable content capture/autofill where supported, implicit copy/cut/share and personalised keyboard learning. Explicit password-suite copy remains available.
 
@@ -45,7 +45,7 @@ AtomicFile writes, descriptor sync and committed-byte readback detect applicatio
 
 Explicit clipboard copying has a first-copy warning, sensitive flag and 30-second in-process expiry. It clears only Cairn's own unchanged clip, preserving later copies. The clip intentionally survives a vault lock briefly for pasting. Force-stop, process death or background restrictions can prevent clearing; other apps/keyboards can read it under Android's rules.
 
-Plaintext CSV/attachment exports require master-password verification before the picker and another unlock afterwards. No decrypted temporary file is written. Only the selected URI receives plaintext. An incomplete destination may remain after failure. Providers may have their own network connection. CSV excludes Trash/history/attachments; it is not a full backup. Literal CSV text can be interpreted as formulas by spreadsheet apps.
+Plaintext CSV/attachment exports require master-password verification before the picker. They resume within a valid bounded handoff; an expired/locked session requires another unlock. No decrypted temporary file is written. Only the selected URI receives plaintext. An incomplete destination may remain after failure. Providers may have their own network connection. CSV excludes Trash/history/attachments; it is not a full backup. Literal CSV text can be interpreted as formulas by spreadsheet apps.
 
 ## Autofill
 

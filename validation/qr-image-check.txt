@@ -1,0 +1,12 @@
+23 October 2026 — local supplementary check
+
+100 randomized pure-image QR round trips passed with Cairn's display settings.
+
+Ran QrTransferTest.pureQrEncoderDecoderRoundTrip() 100 times in one JVM with
+JDK 21, Bouncy Castle 1.86, ZXing 3.5.4 and JUnit 4.13.2. Each iteration used
+a fresh encrypted envelope and decoded the complete rendered pixel image.
+This checks generated QR data and encoding; it does not validate physical
+camera detection or perspective handling.
+
+ZXing's PURE_BARCODE path is intended for unrotated, unskewed generated images:
+https://github.com/zxing/zxing/blob/master/core/src/main/java/com/google/zxing/qrcode/QRCodeReader.java
