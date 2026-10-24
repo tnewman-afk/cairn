@@ -277,6 +277,7 @@ public class PasswordSuiteUiTest {
     input.setText(name);
     dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
     ShadowLooper.idleMainLooper();
+    ShadowLooper.idleMainLooper();
   }
 
   private void createFolder(String name) {
@@ -350,9 +351,11 @@ public class PasswordSuiteUiTest {
     click("Folders");
     assertTrue(dialog().isShowing());
     dialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+    ShadowLooper.idleMainLooper();
     assertEquals("Pending password!42", inputByHint("Password").getText().toString());
     a.onBackPressed();
     dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
     assertTrue(visible("Edit"));
     assertEquals("Example!test-credential-42", login().field("password"));
     assertTrue(login().history.isEmpty());
@@ -360,6 +363,7 @@ public class PasswordSuiteUiTest {
     inputByHint("Password").setText("Saved using prompt!42");
     click("Folders");
     dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
     assertTrue(visible("Search folders") || inputByHint("Search folders") != null);
     assertEquals("Saved using prompt!42", login().field("password"));
     assertEquals(1, login().history.size());
@@ -389,9 +393,14 @@ public class PasswordSuiteUiTest {
     assertTrue(visible("No items here"));
     click("Add existing items");
     ListView items = dialog().getListView();
-    for (int i = 0; i < items.getCount(); i++)
-      items.performItemClick(items.getChildAt(i), i, items.getItemIdAtPosition(i));
+    for (int i = 0; i < items.getCount(); i++) {
+      items.setItemChecked(i, true);
+      items
+          .getOnItemClickListener()
+          .onItemClick(items, items.getChildAt(i), i, items.getItemIdAtPosition(i));
+    }
     dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
     assertTrue(visible("Example account"));
     assertTrue(visible("Everyday card"));
     assertTrue(visible("Weekend plans"));
@@ -417,9 +426,14 @@ public class PasswordSuiteUiTest {
     createFolder("Travel");
     click("Add existing items");
     ListView items = dialog().getListView();
-    for (int i = 0; i < items.getCount(); i++)
-      items.performItemClick(items.getChildAt(i), i, items.getItemIdAtPosition(i));
+    for (int i = 0; i < items.getCount(); i++) {
+      items.setItemChecked(i, true);
+      items
+          .getOnItemClickListener()
+          .onItemClick(items, items.getChildAt(i), i, items.getItemIdAtPosition(i));
+    }
     dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
     click("Folder options");
     dialog().getListView().performItemClick(null, 0, 0);
     folderName("Trips");
@@ -433,11 +447,13 @@ public class PasswordSuiteUiTest {
     assertTrue(dialog().isShowing());
     assertEquals(1, a.notes.stream().filter(n -> n.type.equals("folder")).count());
     dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
     click("Trips");
     click("Folder options");
     dialog().getListView().performItemClick(null, 1, 1);
     assertTrue(dialog().isShowing());
     dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
     assertEquals(3, a.notes.size());
     assertTrue(a.notes.stream().allMatch(n -> n.folder.isEmpty()));
     click("Unfiled");

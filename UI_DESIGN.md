@@ -1,37 +1,35 @@
-# Navigation redesign
+# Cairn navigation and folders
 
-The primary task is finding and using saved information. Opening the password manager should show saved passwords immediately. Frequently used destinations should be visible while viewing or editing an item.
+The primary jobs are finding saved information and saving intentional changes. Navigation should expose the collections people use, and typing should never manufacture password revisions.
 
-## Layouts considered
+## Chosen layout
 
-| Layout | Strength | Cost | Decision |
-| --- | --- | --- | --- |
-| Dashboard of large menu cards | Explains every category on first use | Each task starts with another menu choice; navigation disappears on deeper screens | Replace |
-| Phone drawer / hamburger sidebar | Can hold many destinations | Hides the available pages and takes an extra tap; difficult to use one-handed | Avoid on phones |
-| Visible bottom navigation, with a rail on wide screens | Five stable destinations, selected-state feedback, direct switching from details | Needs careful division between primary destinations and item types | Use |
+Phones have five visible bottom destinations: **Vault, Folders, Notes, Codes and Tools**. At 600 dp and wider, these become a persistent 88 dp rail. Settings moves to a labelled header control on top-level pages. This gives folders a permanent place without squeezing six destinations into a phone bar. Tools stays directly accessible for generators, import and backup.
 
-## Structure
+Vault opens saved passwords, with visible tabs for Passwords, Cards, Identities, Documents, Secure notes, Custom, Favourites and Trash. Notes has a focused list/editor. Codes shows live values with Copy code. Generator remains a full page.
 
-- **Vault:** opens saved passwords. Eight compact, labelled page tabs keep Passwords, Cards, Identities, Documents, Secure notes, Custom, Favourites and Trash visible. Each item type has its own list, search and contextual Add action; Trash exposes recovery and deletion.
-- **Notes:** writing-focused list and editor, with one clear New note action.
-- **Codes:** live verification codes and Copy code are visible on the list itself.
-- **Tools:** labelled groups for everyday tools, organization, import and backup. Rows carry short explanations. Generator is a full page with Back and persistent navigation.
-- **Settings:** opening-screen preference, biometric unlock, master-password change and licences. Short explanations replace large introductory paragraphs.
+## Folder browsing
 
-On phones the five destinations use a bottom bar. At 600 dp and wider, the same destinations move to a persistent 88 dp rail. This is a layout adaptation, without adding a hidden drawer or changing destination meanings.
+- Folder home shows a searchable list of names and item counts, plus Unfiled. There is one New folder action.
+- Opening a folder shows its actual items across types, a search field, Add existing items and New item. Item rows identify their type. Back from an item returns to the same folder.
+- Add existing items uses a checked selection. Selected items move into this folder; deselected members move to Unfiled. Unselected items in other folders stay where they are.
+- Items created here inherit the folder. Existing item details have Move to folder; the editor uses the same labelled chooser, with New folder available inside it.
+- Rename and Delete appear once under Folder options, instead of repeating a management button stack for every folder. Delete confirms that items will move to Unfiled and preserves them.
+- Names are trimmed, length-bounded and checked for case-insensitive duplicates. Rename updates every reference atomically. Existing vault folder names remain readable; no format migration is needed.
 
-## Interaction and visual rules
+## Password saves and history
 
-- Keep the existing warm paper, green accent and serif headings, with a smaller header so content gets more room.
-- Selected destinations use colour, background and accessible selected state. Icons are accompanied by text.
-- Navigation controls have at least 44 dp touch targets. Global navigation remains visible on item pages and retreats while the keyboard is open on Android 11+.
-- Main-tab switches save valid edits, dismiss transient dialogs and mask revealed fields. Invalid edits keep the user in the editor with its existing error.
-- Vault remembers the last item type within the unlocked session. Locking clears this context; password-manager startup begins with Passwords.
-- Rotation switches between bar and rail without locking or losing valid edits. Wide layouts place all item tabs on one row when space permits.
-- Android Back follows actual page history. Back from Generator returns to Tools; Back from an editor saves and returns to the item.
-- Lock is available in top-level headers. Navigation disappears at the password gate. File-picker handoffs hide the entire app shell and retain the bounded timeout from 0.3.0.
-- Authentication and autofill gates do not acquire the main navigation shell.
+Other editor fields keep the 600 ms autosave. Password input stays in memory, with a visible Save changes action and pending-save status. Save changes, Save and close and explicit history restore are deliberate commits. Only a changed committed password adds the previous saved value to history and updates its age; identical saves do nothing.
+
+Back or a main-tab change with a pending password offers Save changes, Discard password or Keep editing. Locking scrubs unsaved password input and retains the committed password. Width changes preserve the draft in memory without committing it. The UI states these rules next to the save control. Existing history is retained.
+
+## Interaction rules
+
+- Keep the warm paper, green accent and serif headings. Use labels alongside navigation icons and an accessible selected state.
+- Touch targets remain at least 44 dp. The phone bar retreats while the keyboard is open on Android 11+.
+- Main navigation masks revealed fields. Ordinary backgrounding, idle timeout and screen-off still lock; file-picker handoffs retain the bounded session policy.
+- Navigation is absent from locked and autofill gates. Navigation history contains destinations and search context, never passwords.
 
 ## Validation
 
-Check the actual Android phone layout, keyboard behaviour, code list, selected tabs, nested Back, generator page, picker return and startup preference. Capture wide-screen rail and phone layouts. Verify that tab changes save drafts and mask revealed secrets, locking removes navigation, and the existing cryptography/lifecycle suite still passes.
+Exercise folders with passwords, cards and notes; count, search, move, rename, delete, duplicate-name rejection, inherited folder on creation and Back context. Type several password fragments with autosave pauses, save once, save again, discard, lock and rotate. Check committed storage and history as well as the visible UI. Retain the existing cryptography, lifecycle, keyboard, file-picker and navigation checks.
