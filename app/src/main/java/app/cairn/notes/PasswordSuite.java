@@ -25,6 +25,7 @@ final class PasswordSuite {
   private LinearLayout list;
   private Note draft;
   private final List<Runnable> secretMasks = new ArrayList<>();
+  private final List<Runnable> codeTicks = new ArrayList<>();
   private final Map<String, EditText> inputs = new LinkedHashMap<>();
   private EditText title, body, tags;
   private Spinner folderInput;
@@ -63,6 +64,7 @@ final class PasswordSuite {
     hideRevealed();
     secretMasks.clear();
     handler.removeCallbacksAndMessages(null);
+    codeTicks.clear();
     if (draft != null) {
       binding = true;
       scrubEditor();
@@ -308,6 +310,9 @@ final class PasswordSuite {
       case "history":
         history(entry.id);
         break;
+      case "generator":
+        generator();
+        break;
       case "tools":
         tools();
         break;
@@ -343,7 +348,7 @@ final class PasswordSuite {
       case "document":
         return "Documents";
       case "custom":
-        return "Custom items";
+        return "Custom";
       case "authenticator":
         return "Authenticator";
       case "favourites":
@@ -366,71 +371,34 @@ final class PasswordSuite {
   }
 
   void show() {
-    if (!h.isUnlocked() || !flush()) return;
-    h.visit("suite", "");
-    h.managerMode();
-    h.startPage();
-    h.brand(h.root, "PASSWORD MANAGER");
-    h.suiteSwitcher(true);
-    h.root.addView(h.heading("Your vault", 34));
-    h.root.addView(h.text("Choose a section", 15, MainActivity.MUTED));
-    h.gap(h.root, 16);
-    ScrollView scroll = UiStyle.scrollArea(new ScrollView(h));
-    LinearLayout sections = h.column();
+    showSection("login");
+  }
+
+  private void sectionNavigation() {
     String[] kinds = {
-      "login", "card", "authenticator", "identity", "note", "document", "custom", "favourites"
+      "login", "card", "identity", "document", "note", "custom", "favourites", "trash"
     };
-    String[] descriptions = {
-      "Saved logins",
-      "Debit & credit cards",
-      "Verification codes",
-      "People & addresses",
-      "Private text",
-      "Files & expiry dates",
-      "Your own fields",
-      "Pinned items"
-    };
-    for (int i = 0; i < kinds.length; i += 2) {
+    for (int r = 0; r < 2; r++) {
       LinearLayout row = h.row();
-      for (int j = i; j < i + 2; j++) {
+      for (int j = r * 4; j < r * 4 + 4; j++) {
         String section = kinds[j];
-        long count = h.notes.stream().filter(n -> inSection(n, section)).count();
-        LinearLayout tile = h.column();
-        tile.setBackground(h.shape(MainActivity.WHITE, MainActivity.LINE, 16));
-        tile.setPadding(h.dp(14), h.dp(14), h.dp(14), h.dp(14));
-        tile.setMinimumHeight(h.dp(104));
-        TextView title = h.text(sectionTitle(section), 18, MainActivity.INK);
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
-        tile.addView(title);
-        tile.addView(h.text(count + (count == 1 ? " item" : " items"), 13, MainActivity.GREEN));
-        tile.addView(h.text(descriptions[j], 12, MainActivity.MUTED));
-        tile.setFocusable(true);
-        tile.setFilterTouchesWhenObscured(true);
-        tile.setContentDescription(sectionTitle(section) + ", " + count + " items");
-        tile.setOnClickListener(v -> showSection(section));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
-        if (j == i) params.rightMargin = h.dp(10);
-        row.addView(tile, params);
+        Button tab =
+            h.button(sectionTitle(section), filter.equals(section), () -> showSection(section));
+        tab.setTextSize(11);
+        tab.setPadding(h.dp(2), h.dp(4), h.dp(2), h.dp(4));
+        tab.setMinWidth(0);
+        tab.setMinimumWidth(0);
+        tab.setMinHeight(h.dp(44));
+        tab.setMinimumHeight(h.dp(44));
+        tab.setSelected(filter.equals(section));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, h.dp(46), 1);
+        if (j % 4 != 3) params.rightMargin = h.dp(4);
+        row.addView(tab, params);
       }
-      sections.addView(row, new LinearLayout.LayoutParams(-1, -2));
-      h.gap(sections, 10);
+      h.root.addView(row);
+      h.gap(h.root, 4);
     }
-    h.fullButton(sections, "Trash", false, () -> showSection("trash"));
-    scroll.addView(sections);
-    h.root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     h.gap(h.root, 12);
-    LinearLayout actions = h.row();
-    actions.addView(
-        h.button("Tools", false, this::tools), new LinearLayout.LayoutParams(0, h.dp(48), 1));
-    View space = new View(h);
-    actions.addView(space, new LinearLayout.LayoutParams(h.dp(10), 1));
-    actions.addView(
-        h.button("Security", false, h::showSecurity),
-        new LinearLayout.LayoutParams(0, h.dp(48), 1));
-    h.root.addView(actions);
-    h.gap(h.root, 8);
-    h.root.addView(
-        h.button("Lock vault", false, h::lockNow), new LinearLayout.LayoutParams(-1, -2));
   }
 
   void showSection(String section) {
@@ -444,14 +412,22 @@ final class PasswordSuite {
     h.managerMode();
     h.startPage();
     screen = 1;
-    h.pageHeading(h.root, sectionTitle(section), "Vault");
+    boolean codes = section.equals("authenticator");
+    h.appHeader(
+        h.root,
+        codes ? "Authenticator" : "Vault",
+        codes ? "Verification codes, ready to copy" : "Everything important, easy to find");
+    if (!codes) {
+      sectionNavigation();
+      h.root.addView(h.heading(sectionTitle(section), 25));
+    }
     long count = h.notes.stream().filter(n -> inSection(n, section)).count();
     h.root.addView(
         h.text(
             count + (count == 1 ? " item" : " items") + " · encrypted on this phone",
-            14,
+            12,
             MainActivity.MUTED));
-    h.gap(h.root, 14);
+    h.gap(h.root, 10);
     EditText search =
         h.input("Search " + sectionTitle(section).toLowerCase(Locale.ROOT), false, 240);
     search.setSingleLine(true);
@@ -507,6 +483,10 @@ final class PasswordSuite {
 
   private void render() {
     if (list == null || !h.isUnlocked()) return;
+    for (Runnable tick : codeTicks) handler.removeCallbacks(tick);
+    codeTicks.clear();
+    hideRevealed();
+    secretMasks.clear();
     list.removeAllViews();
     List<Note> items = new ArrayList<>(h.notes);
     items.sort(
@@ -541,7 +521,8 @@ final class PasswordSuite {
         String digits = n.field("cardnumber").replaceAll("[^0-9]", "");
         if (digits.length() >= 4) preview += " · •••• " + digits.substring(digits.length() - 4);
       }
-      card.addView(h.text(preview, 14, MainActivity.MUTED));
+      if (filter.equals("authenticator")) codePreview(card, n);
+      else card.addView(h.text(preview, 14, MainActivity.MUTED));
       if (!n.folder.isEmpty()) card.addView(h.text(n.folder, 12, MainActivity.MUTED));
       card.setFocusable(true);
       card.setContentDescription(n.title + ", open item");
@@ -556,6 +537,50 @@ final class PasswordSuite {
           h.text(
               "No matching items in this section. Use Add to create one.", 15, MainActivity.MUTED));
     }
+  }
+
+  private void codePreview(LinearLayout card, Note note) {
+    TextView code = h.text("", 29, MainActivity.GREEN);
+    code.setTypeface(android.graphics.Typeface.MONOSPACE);
+    TextView remaining = h.text("", 12, MainActivity.MUTED);
+    card.addView(code);
+    card.addView(remaining);
+    secretMasks.add(
+        () -> {
+          code.setText("••• •••");
+          remaining.setText("");
+        });
+    int ticket = h.epoch();
+    Runnable tick =
+        new Runnable() {
+          public void run() {
+            if (!h.active(ticket) || !filter.equals("authenticator")) return;
+            try {
+              Totp totp = new Totp(note.field("totp"));
+              long seconds = System.currentTimeMillis() / 1000;
+              String value = totp.code(seconds);
+              int split = value.length() / 2;
+              code.setText(value.substring(0, split) + " " + value.substring(split));
+              remaining.setText("New code in " + (totp.period - seconds % totp.period) + "s");
+              handler.postDelayed(this, 1000);
+            } catch (IllegalArgumentException invalid) {
+              code.setText("Check setup");
+            }
+          }
+        };
+    codeTicks.add(tick);
+    tick.run();
+    h.gap(card, 8);
+    h.actionRow(
+        card,
+        "Copy code",
+        "Copy the current verification code",
+        () -> {
+          try {
+            h.copySecret(new Totp(note.field("totp")).code(System.currentTimeMillis() / 1000));
+          } catch (IllegalArgumentException ignored) {
+          }
+        });
   }
 
   private void chooseType() {
@@ -966,32 +991,40 @@ final class PasswordSuite {
 
   void tools() {
     h.visit("tools", "");
-    header("Tools");
+    h.managerMode();
+    h.startPage();
+    h.scrollPage();
+    h.appHeader(h.page, "Tools", "Create, organize and move your data");
     screen = 4;
-    h.fullButton(h.page, "Password / passphrase / username generator", true, this::generator);
-    h.fullButton(h.page, "Password health", false, this::health);
-    h.fullButton(h.page, "Folders", false, this::folderTools);
-    h.fullButton(h.page, "Document due dates", false, this::dueDates);
-    h.fullButton(
+    h.sectionLabel(h.page, "EVERYDAY TOOLS");
+    h.actionRow(h.page, "Generator", "Passwords, passphrases and usernames", this::generator);
+    h.actionRow(h.page, "Password health", "Review reused and older passwords", this::health);
+    h.actionRow(h.page, "Folders", "Organize your saved items", this::folderTools);
+    h.actionRow(h.page, "Document due dates", "Review upcoming expiries", this::dueDates);
+    h.sectionLabel(h.page, "IMPORT & BACKUP");
+    h.actionRow(
         h.page,
         "Import NordPass / browser CSV",
-        false,
+        "Preview before importing",
         () ->
             h.secureDialog(
                 new AlertDialog.Builder(h)
                     .setTitle("Import plaintext CSV")
                     .setMessage(
-                        "Choose a local file. It contains unencrypted secrets. Cairn will lock for"
-                            + " the picker, then show a preview after you unlock.")
+                        "Choose a trusted local file. It contains unencrypted secrets. Review the"
+                            + " preview before importing.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Choose file", (d, w) -> pick(CSV_IMPORT, "*/*", null))
                     .create()));
-    h.fullButton(
-        h.page, "Import encrypted Cairn file", false, () -> pick(VAULT_IMPORT, "*/*", null));
-    h.fullButton(
+    h.actionRow(
+        h.page,
+        "Import encrypted Cairn file",
+        "Merge an encrypted backup",
+        () -> pick(VAULT_IMPORT, "*/*", null));
+    h.actionRow(
         h.page,
         "Scan encrypted transfer codes",
-        false,
+        "Copy from another device using its camera codes",
         () -> {
           try {
             h.launchVaultActivity(new Intent(h, ScanActivity.class), QR_IMPORT);
@@ -999,11 +1032,15 @@ final class PasswordSuite {
             h.notice("Scanner unavailable", "Use an encrypted file instead.");
           }
         });
-    h.fullButton(h.page, "Encrypted backup / transfer", false, h::showTransfer);
-    h.fullButton(
+    h.actionRow(
+        h.page,
+        "Encrypted backup / transfer",
+        "Save a full backup or show transfer codes",
+        h::showTransfer);
+    h.actionRow(
         h.page,
         "Export plaintext CSV",
-        false,
+        "Export unencrypted text after verification",
         () ->
             h.verifyMaster(
                 "Export plaintext secrets",
@@ -1021,10 +1058,10 @@ final class PasswordSuite {
                                 "Choose destination",
                                 (d, w) -> pick(CSV_EXPORT, "text/csv", "Cairn-export.csv"))
                             .create())));
-    h.fullButton(
+    h.actionRow(
         h.page,
         "Android autofill",
-        false,
+        "Choose Cairn in Android settings",
         () -> {
           try {
             h.startActivity(
@@ -1038,7 +1075,6 @@ final class PasswordSuite {
                     + " needs unlock and explicit selection.");
           }
         });
-    h.fullButton(h.page, "Back", false, h::navigateBack);
   }
 
   private void dueDates() {
@@ -1203,8 +1239,9 @@ final class PasswordSuite {
   }
 
   private void generator() {
+    h.visit("generator", "");
+    header("Generator");
     LinearLayout panel = h.column();
-    panel.setPadding(h.dp(24), h.dp(8), h.dp(24), h.dp(8));
     Spinner mode = new Spinner(h);
     mode.setAdapter(
         new ArrayAdapter<>(
@@ -1273,14 +1310,7 @@ final class PasswordSuite {
             generate.run();
           }
         });
-    ScrollView scroll = UiStyle.scrollArea(new ScrollView(h));
-    scroll.addView(panel);
-    h.secureDialog(
-        new AlertDialog.Builder(h)
-            .setTitle("Generate locally")
-            .setView(scroll)
-            .setPositiveButton("Close", null)
-            .create());
+    h.page.addView(panel);
     generate.run();
   }
 

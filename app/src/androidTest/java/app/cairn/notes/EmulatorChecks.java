@@ -39,18 +39,24 @@ public final class EmulatorChecks extends Instrumentation {
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       unlock();
       require(visible("Emulator note"), "Notes opens by default");
-      click("Security");
+      click("Settings");
       back();
       require(
           unlocked() && visible("Emulator note"), "Back from Notes settings preserves the session");
-      click("Transfer");
+      click("Tools");
+      click("Encrypted backup / transfer");
       back();
-      require(unlocked() && visible("Emulator note"), "Back from transfer returns to Notes");
+      require(unlocked() && visible("Generator"), "Back from transfer returns to Tools");
       click("Vault");
       require(
-          visible("Your vault") && !visible("Daily debit card"),
-          "Vault home shows dedicated sections");
+          visible("Add login") && !visible("Daily debit card"),
+          "Vault opens directly to saved passwords");
       capture("vault-home");
+      require(
+          activity.windowRoot.findViewWithTag("bottom-navigation") != null,
+          "Phone has a persistent bottom navigation bar");
+      for (String label : AppNavigation.LABELS)
+        require(visible(label), label + " is directly accessible");
       click("Cards");
       require(
           visible("Daily debit card") && !visible("Email account"),
@@ -68,7 +74,7 @@ public final class EmulatorChecks extends Instrumentation {
       require(unlocked() && visible("Add card"), "Details Back returns to Cards");
       gestureBack();
       require(
-          unlocked() && visible("Your vault"), "Android edge Back gesture returns to vault home");
+          unlocked() && visible("Add login"), "Android edge Back gesture returns to vault home");
       click("Passwords");
       require(visible("Email account") && !visible("Daily debit card"), "Passwords excludes cards");
       click("Email account");
@@ -83,22 +89,27 @@ public final class EmulatorChecks extends Instrumentation {
           "Automatic masking resets the reveal button");
       capture("password-details");
       back();
-      back();
       for (String section :
           new String[] {
-            "Identities",
-            "Secure notes",
-            "Documents",
-            "Custom items",
-            "Authenticator",
-            "Favourites",
-            "Trash"
+            "Identities", "Secure notes", "Documents", "Custom", "Codes", "Favourites", "Trash"
           }) {
         click(section);
         require(unlocked() && visible(section), section + " opens as its own page");
         back();
-        require(visible("Your vault"), section + " returns to vault home");
+        require(visible("Add login"), section + " returns to vault home");
       }
+      click("Codes");
+      require(
+          visible("Copy code") && visible("New code in"), "Codes appear without opening details");
+      capture("codes");
+      click("Tools");
+      click("Generator");
+      require(
+          visible("Generate") && activity.windowRoot.findViewWithTag("bottom-navigation") != null,
+          "Generator is a dedicated page with navigation");
+      capture("generator");
+      back();
+      capture("tools");
       click("Tools");
       click("Password health");
       back();
@@ -112,12 +123,12 @@ public final class EmulatorChecks extends Instrumentation {
           unlocked() && visible("Import encrypted Cairn file"),
           "Canceling the picker returns to the same Tools page");
       back();
-      click("Security");
+      click("Settings");
       chooseStartup(1);
       capture("preferences");
       main(() -> activity.lockNow());
       unlock();
-      require(visible("Your vault"), "Password manager startup preference is honored after unlock");
+      require(visible("Add login"), "Password manager startup preference is honored after unlock");
       main(() -> activity.finish());
       waitForIdleSync();
       activity =
@@ -126,8 +137,8 @@ public final class EmulatorChecks extends Instrumentation {
                   new Intent(getTargetContext(), MainActivity.class)
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       unlock();
-      require(visible("Your vault"), "Startup preference survives activity restart");
-      click("Security");
+      require(visible("Add login"), "Startup preference survives activity restart");
+      click("Settings");
       chooseStartup(0);
       main(() -> activity.lockNow());
       unlock();
@@ -208,7 +219,7 @@ public final class EmulatorChecks extends Instrumentation {
         () -> {
           EditText password =
               (EditText)
-                  views(activity.root).stream()
+                  views(activity.windowRoot).stream()
                       .filter(v -> v instanceof EditText)
                       .findFirst()
                       .orElseThrow();
@@ -247,9 +258,14 @@ public final class EmulatorChecks extends Instrumentation {
     main(
         () -> {
           View found =
-              views(activity.root).stream()
+              views(activity.windowRoot).stream()
                   .filter(
                       v -> v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+                  .filter(
+                      v ->
+                          v.isClickable()
+                              || v.getParent() instanceof View
+                                  && ((View) v.getParent()).isClickable())
                   .findFirst()
                   .orElseThrow(
                       () -> new AssertionError("Missing control: " + text + "; " + screenText()));
@@ -263,7 +279,7 @@ public final class EmulatorChecks extends Instrumentation {
     main(
         () ->
             ((EditText)
-                    views(activity.root).stream()
+                    views(activity.windowRoot).stream()
                         .filter(
                             v ->
                                 v instanceof EditText
@@ -278,7 +294,7 @@ public final class EmulatorChecks extends Instrumentation {
     main(
         () ->
             result.set(
-                views(activity.root).stream()
+                views(activity.windowRoot).stream()
                     .anyMatch(
                         v ->
                             v instanceof TextView
@@ -313,7 +329,7 @@ public final class EmulatorChecks extends Instrumentation {
 
   private String screenText() {
     StringBuilder text = new StringBuilder("unlocked=" + activity.isUnlocked());
-    for (View v : views(activity.root))
+    for (View v : views(activity.windowRoot))
       if (v instanceof TextView && !(v instanceof EditText))
         text.append(" | ").append(((TextView) v).getText());
     return text.toString();

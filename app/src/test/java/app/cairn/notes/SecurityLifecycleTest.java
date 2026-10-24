@@ -280,7 +280,7 @@ public class SecurityLifecycleTest {
   @Test
   public void transferPageExplainsPasswordRequirement() throws Exception {
     unlock();
-    click("Transfer");
+    activity.showTransfer();
     assertTrue(visible("current notebook password"));
     capture("transfer");
   }

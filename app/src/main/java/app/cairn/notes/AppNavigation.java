@@ -1,0 +1,136 @@
+package app.cairn.notes;
+
+import android.graphics.*;
+import android.os.Build;
+import android.view.*;
+import android.widget.*;
+
+/** Shared, visible navigation. Contains no item contents or saved session state. */
+final class AppNavigation {
+  static final String[] LABELS = {"Vault", "Notes", "Codes", "Tools", "Settings"};
+
+  static LinearLayout mount(MainActivity h, LinearLayout content, String selected) {
+    boolean wide = h.getResources().getConfiguration().screenWidthDp >= 600;
+    LinearLayout shell = h.column();
+    shell.setBackgroundColor(MainActivity.PAPER);
+    shell.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+    content.setFitsSystemWindows(false);
+    content.setOnApplyWindowInsetsListener(null);
+    content.setPadding(h.dp(20), h.dp(12), h.dp(20), h.dp(12));
+    LinearLayout nav = wide ? h.column() : h.row();
+    nav.setTag(wide ? "navigation-rail" : "bottom-navigation");
+    nav.setBackgroundColor(MainActivity.WHITE);
+    nav.setPadding(h.dp(4), h.dp(8), h.dp(4), h.dp(6));
+    if (wide) {
+      TextView mark = h.heading("c", 32);
+      mark.setGravity(Gravity.CENTER);
+      nav.addView(mark, new LinearLayout.LayoutParams(-1, h.dp(64)));
+    }
+    for (int i = 0; i < LABELS.length; i++) {
+      String label = LABELS[i];
+      boolean active = label.equals(selected);
+      LinearLayout item = h.column();
+      item.setGravity(Gravity.CENTER);
+      item.setMinimumHeight(h.dp(58));
+      item.setFocusable(true);
+      item.setSelected(active);
+      item.setContentDescription(label + (active ? ", selected" : ""));
+      item.setFilterTouchesWhenObscured(true);
+      item.setBackground(h.shape(active ? 0xffe2ecdf : MainActivity.WHITE, 0, 18));
+      item.addView(new Icon(h, i, active), new LinearLayout.LayoutParams(h.dp(26), h.dp(26)));
+      TextView text = h.text(label, 11, active ? MainActivity.GREEN : MainActivity.MUTED);
+      text.setGravity(Gravity.CENTER);
+      text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+      if (active) text.setTypeface(null, Typeface.BOLD);
+      item.addView(text);
+      item.setOnClickListener(v -> h.openDestination(label));
+      item.setAccessibilityDelegate(
+          new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(
+                View host, android.view.accessibility.AccessibilityNodeInfo info) {
+              super.onInitializeAccessibilityNodeInfo(host, info);
+              info.setClassName(Button.class.getName());
+            }
+          });
+      LinearLayout.LayoutParams p =
+          wide
+              ? new LinearLayout.LayoutParams(-1, h.dp(68))
+              : new LinearLayout.LayoutParams(0, h.dp(58), 1);
+      nav.addView(item, p);
+    }
+    if (wide) {
+      shell.addView(nav, new LinearLayout.LayoutParams(h.dp(88), -1));
+      shell.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
+    } else {
+      shell.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+      shell.addView(nav, new LinearLayout.LayoutParams(-1, -2));
+    }
+    shell.setOnApplyWindowInsetsListener(
+        (view, insets) -> {
+          shell.setPadding(
+              insets.getSystemWindowInsetLeft(),
+              insets.getSystemWindowInsetTop(),
+              insets.getSystemWindowInsetRight(),
+              insets.getSystemWindowInsetBottom());
+          if (Build.VERSION.SDK_INT >= 30)
+            nav.setVisibility(
+                !wide && insets.isVisible(WindowInsets.Type.ime()) ? View.GONE : View.VISIBLE);
+          return insets;
+        });
+    return shell;
+  }
+
+  private static final class Icon extends View {
+    private final int kind, colour;
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    Icon(MainActivity h, int kind, boolean selected) {
+      super(h);
+      this.kind = kind;
+      colour = selected ? MainActivity.GREEN : MainActivity.MUTED;
+      setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+      super.onDraw(c);
+      c.save();
+      c.scale(getWidth() / 24f, getHeight() / 24f);
+      paint.setColor(colour);
+      paint.setStyle(Paint.Style.STROKE);
+      paint.setStrokeWidth(1.7f);
+      paint.setStrokeCap(Paint.Cap.ROUND);
+      paint.setStrokeJoin(Paint.Join.ROUND);
+      if (kind == 0) {
+        c.drawRoundRect(4, 4, 20, 20, 4, 4, paint);
+        c.drawCircle(12, 11, 2, paint);
+        c.drawLine(12, 13, 12, 16, paint);
+      } else if (kind == 1) {
+        c.drawRoundRect(5, 3, 19, 21, 2, 2, paint);
+        c.drawLine(8, 8, 16, 8, paint);
+        c.drawLine(8, 12, 16, 12, paint);
+        c.drawLine(8, 16, 13, 16, paint);
+      } else if (kind == 2) {
+        for (int y = 7; y <= 17; y += 7)
+          for (int x = 5; x <= 19; x += 7) c.drawCircle(x, y, 1.5f, paint);
+      } else if (kind == 3) {
+        c.drawCircle(12, 12, 7, paint);
+        c.drawLine(12, 2, 12, 6, paint);
+        c.drawLine(12, 18, 12, 22, paint);
+        c.drawLine(2, 12, 6, 12, paint);
+        c.drawLine(18, 12, 22, 12, paint);
+      } else {
+        c.drawCircle(12, 12, 3, paint);
+        c.drawCircle(12, 12, 8, paint);
+        for (int n = 0; n < 8; n++) {
+          c.save();
+          c.rotate(n * 45, 12, 12);
+          c.drawLine(12, 1, 12, 5, paint);
+          c.restore();
+        }
+      }
+      c.restore();
+    }
+  }
+}
