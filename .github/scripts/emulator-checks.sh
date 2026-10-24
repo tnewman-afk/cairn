@@ -25,5 +25,7 @@ adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.
 sleep 20
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+# Clear any first-boot Launcher3 ANR before the app takes focus.
+adb shell am force-stop com.android.launcher3
 adb shell am instrument -w -r app.cairn.notes.test/app.cairn.notes.EmulatorChecks | tee app/build/emulator-results.txt
 grep -q 'status=passed' app/build/emulator-results.txt

@@ -7,7 +7,7 @@ import android.widget.*;
 
 /** Shared, visible navigation. Contains no item contents or saved session state. */
 final class AppNavigation {
-  static final String[] LABELS = {"Vault", "Notes", "Codes", "Tools", "Settings"};
+  static final String[] LABELS = {"Vault", "Folders", "Notes", "Codes", "Tools"};
 
   static LinearLayout mount(MainActivity h, LinearLayout content, String selected) {
     boolean wide = h.getResources().getConfiguration().screenWidthDp >= 600;
@@ -91,7 +91,7 @@ final class AppNavigation {
       this.kind = kind;
       colour = selected ? MainActivity.GREEN : MainActivity.MUTED;
       setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-      if (kind == 3) {
+      if (kind == 4) {
         wrench.moveTo(18, 3);
         wrench.lineTo(15, 6);
         wrench.lineTo(18, 9);
@@ -121,14 +121,19 @@ final class AppNavigation {
         c.drawCircle(12, 11, 2, paint);
         c.drawLine(12, 13, 12, 16, paint);
       } else if (kind == 1) {
+        c.drawRoundRect(2, 7, 22, 20, 2, 2, paint);
+        c.drawLine(3, 7, 3, 4, paint);
+        c.drawLine(3, 4, 10, 4, paint);
+        c.drawLine(10, 4, 13, 7, paint);
+      } else if (kind == 2) {
         c.drawRoundRect(5, 3, 19, 21, 2, 2, paint);
         c.drawLine(8, 8, 16, 8, paint);
         c.drawLine(8, 12, 16, 12, paint);
         c.drawLine(8, 16, 13, 16, paint);
-      } else if (kind == 2) {
+      } else if (kind == 3) {
         for (int y = 7; y <= 17; y += 7)
           for (int x = 5; x <= 19; x += 7) c.drawCircle(x, y, 1.5f, paint);
-      } else if (kind == 3) {
+      } else if (kind == 4) {
         c.drawPath(wrench, paint);
       } else {
         c.drawCircle(12, 12, 3, paint);

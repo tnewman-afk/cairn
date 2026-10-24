@@ -29,7 +29,8 @@ final class PasswordSuite {
   private final List<Runnable> codeTicks = new ArrayList<>();
   private final Map<String, EditText> inputs = new LinkedHashMap<>();
   private EditText title, body, tags;
-  private Spinner folderInput;
+  private Button folderInput;
+  private String folderQuery = "";
   private TextView saveStatus;
   private boolean binding, dirty;
   private List<Note> previewItems;
@@ -81,6 +82,7 @@ final class PasswordSuite {
     onPageChange();
     clearPreview();
     query = "";
+    folderQuery = "";
     folder = "";
     filter = "login";
     vaultSection = "login";
@@ -182,11 +184,11 @@ final class PasswordSuite {
     h.managerMode();
     h.startPage();
     h.scrollPage();
-    h.pageHeading(h.page, title, "Password manager");
+    h.pageHeading(h.page, title, filter.equals("folder") ? "Folders" : "Password manager");
   }
 
   private void nav(Runnable action) {
-    if (flush()) action.run();
+    if (!confirmPasswordBeforeLeaving(() -> nav(action)) && flush()) action.run();
   }
 
   private boolean storeCandidate(Note candidate) {
@@ -234,18 +236,64 @@ final class PasswordSuite {
   }
 
   boolean flush() {
-    if (draft == null || !dirty || !h.isUnlocked()) return true;
+    return saveChanges(false);
+  }
+
+  String pendingPassword() {
+    EditText input = inputs.get("password");
+    if (draft == null || input == null) return null;
+    String value = input.getText().toString();
+    return value.equals(draft.field("password")) ? null : value;
+  }
+
+  void restorePendingPassword(String value) {
+    if (value != null && draft != null && inputs.containsKey("password"))
+      inputs.get("password").setText(value);
+  }
+
+  boolean confirmPasswordBeforeLeaving(Runnable action) {
+    if (pendingPassword() == null) return false;
+    h.secureDialog(
+        new AlertDialog.Builder(h)
+            .setTitle("Save password changes?")
+            .setMessage(
+                "Your password has not been changed yet. Save it now, or discard this password"
+                    + " edit. Other fields save automatically.")
+            .setNeutralButton("Keep editing", null)
+            .setNegativeButton(
+                "Discard password",
+                (d, w) -> {
+                  d.dismiss();
+                  if (!h.isUnlocked() || draft == null) return;
+                  binding = true;
+                  inputs.get("password").setText(draft.field("password"));
+                  binding = false;
+                  action.run();
+                })
+            .setPositiveButton(
+                "Save changes",
+                (d, w) -> {
+                  d.dismiss();
+                  if (saveChanges(true)) action.run();
+                })
+            .create());
+    return true;
+  }
+
+  private boolean saveChanges(boolean explicit) {
+    if (draft == null || !h.isUnlocked()) return true;
+    if (!dirty && !(explicit && pendingPassword() != null)) return true;
     handler.removeCallbacks(autosave);
     Note n = draft.copy();
     n.title = title.getText().toString();
     n.body = body.getText().toString();
     n.tags = tags.getText().toString();
-    n.folder = folderInput == null ? draft.folder : folderInput.getSelectedItem().toString();
-    if (n.folder.equals("No folder")) n.folder = "";
+    n.folder = draft.folder;
     for (Map.Entry<String, EditText> e : inputs.entrySet()) {
       String value = e.getValue().getText().toString();
-      if (e.getKey().equals("password")) n.changePassword(value);
-      else n.fields.put(e.getKey(), value);
+      if (e.getKey().equals("password")) {
+        if (explicit) n.changePassword(value);
+      } else n.fields.put(e.getKey(), value);
     }
     String totp = n.field("totp");
     if (!totp.isEmpty())
@@ -262,7 +310,11 @@ final class PasswordSuite {
       draft.clear();
       draft = n.copy();
       dirty = false;
-      if (saveStatus != null) saveStatus.setText("Saved on this phone");
+      if (saveStatus != null)
+        saveStatus.setText(
+            pendingPassword() == null
+                ? "Saved on this phone"
+                : "Password not saved · tap Save changes");
       return true;
     }
     if (saveStatus != null) saveStatus.setText("Not saved. Check storage or shorten this item.");
@@ -275,7 +327,9 @@ final class PasswordSuite {
         public void afterTextChanged(Editable e) {
           if (binding || draft == null) return;
           dirty = true;
-          if (saveStatus != null) saveStatus.setText("Saving…");
+          if (saveStatus != null)
+            saveStatus.setText(
+                pendingPassword() == null ? "Saving…" : "Password not saved · tap Save changes");
           handler.removeCallbacks(autosave);
           handler.postDelayed(autosave, 600);
         }
@@ -322,7 +376,10 @@ final class PasswordSuite {
         health();
         break;
       case "folders":
-        folderTools();
+        showFolders();
+        break;
+      case "folder":
+        showFolder(entry.id);
         break;
       case "due-dates":
         dueDates();
@@ -369,7 +426,7 @@ final class PasswordSuite {
     if (section.equals("favourites")) return note.pinned;
     if (section.equals("authenticator"))
       return note.type.equals("login") && !note.field("totp").isEmpty();
-    return section.equals("all") || note.type.equals(section);
+    return section.equals("all") || section.equals("folder") || note.type.equals(section);
   }
 
   void show() {
@@ -481,6 +538,7 @@ final class PasswordSuite {
   private void createItem(String type) {
     Note note = new Note();
     note.type = type;
+    if (filter.equals("folder")) note.folder = folder;
     if (storeCandidate(note)) edit(note.id);
     else h.notice("Could not create item", "Check free storage and vault limits.");
   }
@@ -501,7 +559,7 @@ final class PasswordSuite {
     for (Note n : items) {
       if (n.type.equals("folder")) continue;
       if (!inSection(n, filter)) continue;
-      if (!folder.isEmpty() && !n.folder.equals(folder)) continue;
+      if ((filter.equals("folder") || !folder.isEmpty()) && !n.folder.equals(folder)) continue;
       String text =
           n.title
               + " "
@@ -607,6 +665,7 @@ final class PasswordSuite {
                   Note n = new Note();
                   n.type = TYPES[w];
                   n.title = "";
+                  if (filter.equals("folder")) n.folder = folder;
                   if (storeCandidate(n)) edit(n.id);
                   else h.notice("Could not create item", "Check free storage and vault limits.");
                 })
@@ -669,6 +728,16 @@ final class PasswordSuite {
     title.addTextChangedListener(watcher);
     saveStatus = h.text("Saved on this phone", 13, MainActivity.MUTED);
     h.page.addView(saveStatus);
+    h.gap(h.page, 8);
+    h.fullButton(h.page, "Save changes", true, () -> saveChanges(true));
+    if (Arrays.asList(template(draft.type)).contains("password")
+        || draft.fields.containsKey("password"))
+      h.page.addView(
+          h.text(
+              "Passwords change only when you tap Save changes. Other edits save automatically."
+                  + " Unsaved passwords are discarded when Cairn locks.",
+              12,
+              MainActivity.MUTED));
     h.gap(h.page, 16);
     LinkedHashSet<String> keys = new LinkedHashSet<>(Arrays.asList(template(draft.type)));
     keys.addAll(draft.fields.keySet());
@@ -694,29 +763,33 @@ final class PasswordSuite {
     h.page.addView(tags);
     tags.addTextChangedListener(watcher);
     h.gap(h.page, 12);
-    List<String> folders = folders();
-    folderInput = new Spinner(h);
-    folderInput.setAdapter(
-        new ArrayAdapter<>(h, android.R.layout.simple_spinner_dropdown_item, folders));
-    folderInput.setSelection(Math.max(0, folders.indexOf(draft.folder)));
+    h.page.addView(h.text("Folder", 13, MainActivity.MUTED));
+    folderInput =
+        h.button(
+            folderLabel(draft.folder),
+            false,
+            () ->
+                selectFolder(
+                    draft.folder,
+                    name -> {
+                      if (draft == null) return;
+                      draft.folder = name;
+                      folderInput.setText(folderLabel(name));
+                      dirty = true;
+                      flush();
+                    }));
     h.page.addView(folderInput);
-    folderInput.setOnItemSelectedListener(
-        new AdapterView.OnItemSelectedListener() {
-          public void onNothingSelected(AdapterView<?> p) {}
-
-          public void onItemSelected(AdapterView<?> p, View v, int pos, long x) {
-            if (!binding && draft != null) {
-              dirty = true;
-              handler.removeCallbacks(autosave);
-              handler.postDelayed(autosave, 600);
-            }
-          }
-        });
     binding = false;
     h.gap(h.page, 20);
     h.fullButton(h.page, "Add custom field", false, () -> nav(() -> customField(id)));
     h.fullButton(h.page, "Generate password / passphrase", false, () -> nav(this::generator));
-    h.fullButton(h.page, "Save and close", true, () -> nav(h::navigateBack));
+    h.fullButton(
+        h.page,
+        "Save and close",
+        true,
+        () -> {
+          if (saveChanges(true)) h.navigateBack();
+        });
     h.fullButton(h.page, "Back", false, () -> nav(h::navigateBack));
   }
 
@@ -818,6 +891,18 @@ final class PasswordSuite {
     if (!n.tags.isEmpty()) h.page.addView(h.text("Tags: " + n.tags, 14, MainActivity.MUTED));
     h.gap(h.page, 18);
     h.fullButton(h.page, "Edit", true, () -> edit(id));
+    h.actionRow(
+        h.page,
+        "Move to folder",
+        folderLabel(n.folder),
+        () ->
+            selectFolder(
+                n.folder,
+                name -> {
+                  Note candidate = find(id).copy();
+                  candidate.folder = name;
+                  if (storeCandidate(candidate)) details(id);
+                }));
     h.fullButton(
         h.page,
         n.pinned ? "Remove favourite" : "Add to favourites",
@@ -1012,7 +1097,6 @@ final class PasswordSuite {
     h.sectionLabel(h.page, "EVERYDAY TOOLS");
     h.actionRow(h.page, "Generator", "Passwords, passphrases and usernames", this::generator);
     h.actionRow(h.page, "Password health", "Review reused and older passwords", this::health);
-    h.actionRow(h.page, "Folders", "Organize your saved items", this::folderTools);
     h.actionRow(h.page, "Document due dates", "Review upcoming expiries", this::dueDates);
     h.sectionLabel(h.page, "IMPORT & BACKUP");
     h.actionRow(
@@ -1169,67 +1253,254 @@ final class PasswordSuite {
             });
   }
 
-  private void folderTools() {
-    h.visit("folders", "");
-    header("Folders");
-    screen = 4;
-    h.fullButton(
-        h.page,
-        "Create folder",
-        true,
-        () ->
-            askText(
-                "Create folder",
-                "Folder name",
-                "",
-                name -> {
-                  Note n = new Note();
-                  n.type = "folder";
-                  n.title = name;
-                  if (storeCandidate(n)) folderTools();
-                }));
-    for (String name : folders()) {
-      if (name.equals("No folder")) continue;
-      h.fullButton(
-          h.page,
-          name,
-          false,
-          () -> {
-            showSection("all");
-            folder = name;
-            showSection("all");
-          });
-      h.fullButton(
-          h.page,
-          "Rename " + name,
-          false,
-          () ->
-              askText(
-                  "Rename folder",
-                  "Folder name",
-                  name,
-                  next -> {
-                    if (transaction(
+  private String folderLabel(String name) {
+    return name.isEmpty() ? "Unfiled" : name;
+  }
+
+  private boolean hasFolder(String name) {
+    for (String existing : folders())
+      if (!existing.equals("No folder") && existing.equalsIgnoreCase(name)) return true;
+    return false;
+  }
+
+  private void folderName(String old, Consumer<String> accepted) {
+    LinearLayout panel = h.column();
+    panel.setPadding(h.dp(24), 0, h.dp(24), 0);
+    EditText input = h.input("Folder name", false, 240);
+    input.setText(old);
+    panel.addView(input);
+    AlertDialog dialog =
+        new AlertDialog.Builder(h)
+            .setTitle(old.isEmpty() ? "New folder" : "Rename folder")
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create();
+    h.secureDialog(dialog);
+    dialog
+        .getButton(AlertDialog.BUTTON_POSITIVE)
+        .setOnClickListener(
+            v -> {
+              String name = input.getText().toString().trim();
+              if (name.isEmpty()
+                  || name.equalsIgnoreCase("No folder")
+                  || name.equalsIgnoreCase("Unfiled")) {
+                input.setError("Choose a folder name");
+                return;
+              }
+              if (!name.equalsIgnoreCase(old) && hasFolder(name)) {
+                input.setError("A folder with this name already exists");
+                return;
+              }
+              boolean saved;
+              if (old.isEmpty()) {
+                Note marker = new Note();
+                marker.type = "folder";
+                marker.title = name;
+                saved = storeCandidate(marker);
+              } else {
+                saved =
+                    transaction(
                         all -> {
-                          for (Note n : all) {
-                            if (n.folder.equals(name)) n.folder = next;
-                            if (n.type.equals("folder") && n.title.equals(name)) n.title = next;
+                          for (Note item : all) {
+                            if (item.folder.equals(old)) item.folder = name;
+                            if (item.type.equals("folder") && item.title.equals(old))
+                              item.title = name;
                           }
-                        })) folderTools();
-                  }));
-      h.fullButton(
-          h.page,
-          "Remove folder: " + name,
-          false,
-          () -> {
-            if (transaction(
-                all -> {
-                  for (Note n : all) if (n.folder.equals(name)) n.folder = "";
-                  all.removeIf(n -> n.type.equals("folder") && n.title.equals(name));
-                })) folderTools();
-          });
+                        });
+              }
+              if (saved) {
+                dialog.dismiss();
+                accepted.accept(name);
+              } else input.setError("Could not save folder. Check storage.");
+            });
+  }
+
+  private void selectFolder(String current, Consumer<String> accepted) {
+    List<String> names = folders();
+    names.set(0, "Unfiled");
+    String[] labels = names.toArray(new String[0]);
+    h.secureDialog(
+        new AlertDialog.Builder(h)
+            .setTitle("Move to folder")
+            .setSingleChoiceItems(
+                labels,
+                current.isEmpty() ? 0 : names.indexOf(current),
+                (d, which) -> {
+                  d.dismiss();
+                  accepted.accept(which == 0 ? "" : names.get(which));
+                })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("New folder", (d, w) -> folderName("", accepted))
+            .create());
+  }
+
+  void showFolders() {
+    h.visit("folders", "");
+    h.managerMode();
+    h.startPage();
+    screen = 4;
+    h.appHeader(h.root, "Folders", "Keep related items together");
+    EditText search = h.input("Search folders", false, 240);
+    search.setSingleLine(true);
+    search.setText(folderQuery);
+    h.root.addView(search);
+    h.gap(h.root, 12);
+    ScrollView scroll = UiStyle.scrollArea(new ScrollView(h));
+    LinearLayout rows = h.column();
+    scroll.addView(rows);
+    h.root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    Runnable renderFolders =
+        () -> {
+          rows.removeAllViews();
+          String searchTerm = folderQuery.toLowerCase(Locale.ROOT);
+          int matches = 0;
+          for (String name : folders()) {
+            boolean unfiled = name.equals("No folder");
+            String actual = unfiled ? "" : name;
+            String display = folderLabel(actual);
+            if (!display.toLowerCase(Locale.ROOT).contains(searchTerm)) continue;
+            long count =
+                h.notes.stream()
+                    .filter(
+                        n ->
+                            !n.type.equals("folder") && n.trashedAt == 0 && n.folder.equals(actual))
+                    .count();
+            h.actionRow(
+                rows, display, count + (count == 1 ? " item" : " items"), () -> showFolder(actual));
+            matches++;
+          }
+          if (matches == 0) rows.addView(h.text("No matching folders", 16, MainActivity.MUTED));
+        };
+    renderFolders.run();
+    search.addTextChangedListener(
+        new MainActivity.SimpleWatcher() {
+          public void afterTextChanged(Editable value) {
+            folderQuery = value.toString();
+            renderFolders.run();
+          }
+        });
+    h.gap(h.root, 12);
+    h.fullButton(h.root, "New folder", true, () -> folderName("", this::showFolder));
+  }
+
+  private void showFolder(String name) {
+    if (!name.isEmpty() && !hasFolder(name)) {
+      showFolders();
+      return;
     }
-    h.fullButton(h.page, "Back", false, h::navigateBack);
+    h.visit("folder", name);
+    if (!filter.equals("folder") || !folder.equals(name)) query = "";
+    filter = "folder";
+    folder = name;
+    header(folderLabel(name));
+    screen = 1;
+    // Folder lists use the same item rows as Vault, without another category menu.
+    LinearLayout heading = h.row();
+    long count =
+        h.notes.stream()
+            .filter(n -> !n.type.equals("folder") && n.trashedAt == 0 && n.folder.equals(name))
+            .count();
+    heading.addView(
+        h.text(count + (count == 1 ? " item" : " items"), 13, MainActivity.MUTED),
+        new LinearLayout.LayoutParams(0, -2, 1));
+    if (!name.isEmpty())
+      heading.addView(h.button("Folder options", false, () -> folderOptions(name)));
+    h.page.addView(heading);
+    EditText search = h.input("Search in " + folderLabel(name), false, 240);
+    search.setSingleLine(true);
+    search.setText(query);
+    h.page.addView(search);
+    h.gap(h.page, 12);
+    list = h.column();
+    h.page.addView(list);
+    render();
+    search.addTextChangedListener(
+        new MainActivity.SimpleWatcher() {
+          public void afterTextChanged(Editable value) {
+            query = value.toString();
+            render();
+          }
+        });
+    h.gap(h.page, 16);
+    if (!name.isEmpty())
+      h.fullButton(h.page, "Add existing items", false, () -> chooseFolderItems(name));
+    h.fullButton(h.page, "New item", true, this::chooseType);
+  }
+
+  private void folderOptions(String name) {
+    h.secureDialog(
+        new AlertDialog.Builder(h)
+            .setTitle(name)
+            .setItems(
+                new String[] {"Rename folder", "Delete folder"},
+                (d, which) -> {
+                  d.dismiss();
+                  if (which == 0) folderName(name, this::showFolder);
+                  else
+                    h.secureDialog(
+                        new AlertDialog.Builder(h)
+                            .setTitle("Delete folder?")
+                            .setMessage(
+                                "Items in this folder will move to Unfiled. Your saved items will"
+                                    + " not be deleted.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton(
+                                "Delete folder",
+                                (confirmation, button) -> {
+                                  if (transaction(
+                                      all -> {
+                                        for (Note n : all) if (n.folder.equals(name)) n.folder = "";
+                                        all.removeIf(
+                                            n -> n.type.equals("folder") && n.title.equals(name));
+                                      })) showFolders();
+                                })
+                            .create());
+                })
+            .setNegativeButton("Cancel", null)
+            .create());
+  }
+
+  private void chooseFolderItems(String name) {
+    List<Note> items = new ArrayList<>();
+    for (Note n : h.notes) if (!n.type.equals("folder") && n.trashedAt == 0) items.add(n);
+    items.sort(Comparator.comparing(n -> n.title.toLowerCase(Locale.ROOT)));
+    if (items.isEmpty()) {
+      h.notice("No saved items", "Create an item to add to this folder.");
+      return;
+    }
+    boolean[] selected = new boolean[items.size()];
+    String[] labels = new String[items.size()];
+    for (int i = 0; i < items.size(); i++) {
+      Note n = items.get(i);
+      selected[i] = n.folder.equals(name);
+      labels[i] =
+          (n.title.isEmpty() ? "Untitled item" : n.title)
+              + " · "
+              + typeName(n.type)
+              + (n.folder.isEmpty() || n.folder.equals(name) ? "" : " · " + n.folder);
+    }
+    h.secureDialog(
+        new AlertDialog.Builder(h)
+            .setTitle("Items in " + name)
+            .setMultiChoiceItems(labels, selected, (d, which, checked) -> selected[which] = checked)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton(
+                "Save selection",
+                (d, w) -> {
+                  Map<String, Boolean> selection = new HashMap<>();
+                  for (int i = 0; i < items.size(); i++)
+                    selection.put(items.get(i).id, selected[i]);
+                  if (transaction(
+                      all -> {
+                        for (Note n : all) {
+                          if (Boolean.TRUE.equals(selection.get(n.id))) n.folder = name;
+                          else if (selection.containsKey(n.id) && n.folder.equals(name))
+                            n.folder = "";
+                        }
+                      })) showFolder(name);
+                })
+            .create());
   }
 
   private List<String> wordList() throws IOException {

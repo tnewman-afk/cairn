@@ -153,8 +153,10 @@ public class MainActivity extends Activity {
     boolean wide = configuration.screenWidthDp >= 600;
     boolean wasWide = "app-shell-wide".equals(windowRoot.getTag());
     if (wide != wasWide && saveEditor() && suite.flush()) {
+      String passwordEdit = suite.pendingPassword();
       hideKeyboard();
       restoreScreen(navigation.current(suite.navigationContext()));
+      suite.restorePendingPassword(passwordEdit);
     }
   }
 
@@ -1206,6 +1208,7 @@ public class MainActivity extends Activity {
       dismissDialog();
       return;
     }
+    if (suite.confirmPasswordBeforeLeaving(this::navigateBack)) return;
     if (key == null || !saveEditor() || !suite.flush()) return;
     hideKeyboard();
     NavigationHistory.Entry target = navigation.back();
@@ -1292,17 +1295,25 @@ public class MainActivity extends Activity {
     if (current.page.equals("security")) return "Settings";
     if (current.page.equals("section"))
       return current.id.equals("authenticator") ? "Codes" : "Vault";
-    if (Arrays.asList("tools", "health", "folders", "due-dates", "transfer", "generator")
+    if (current.page.equals("folders")
+        || current.page.equals("folder")
+        || (Arrays.asList("details", "item-editor", "history").contains(current.page)
+            && current.section.equals("folder"))) return "Folders";
+    if (Arrays.asList("tools", "health", "due-dates", "transfer", "generator")
         .contains(current.page)) return "Tools";
     return current.section.equals("authenticator") ? "Codes" : "Vault";
   }
 
   void openDestination(String destination) {
+    if (suite.confirmPasswordBeforeLeaving(() -> openDestination(destination))) return;
     if (key == null || !saveEditor() || !suite.flush()) return;
     armLock();
     hideKeyboard();
     dismissDialog();
     switch (destination) {
+      case "Folders":
+        suite.showFolders();
+        break;
       case "Notes":
         showNotes();
         break;
@@ -1324,6 +1335,16 @@ public class MainActivity extends Activity {
   void appHeader(LinearLayout parent, String title, String subtitle) {
     LinearLayout header = row();
     header.addView(heading(title, 30), new LinearLayout.LayoutParams(0, -2, 1));
+    if (!title.equals("Settings")) {
+      Button settings = button("Settings", false, () -> openDestination("Settings"));
+      settings.setTextSize(12);
+      settings.setPadding(dp(8), dp(4), dp(8), dp(4));
+      settings.setMinWidth(0);
+      settings.setMinimumWidth(0);
+      settings.setMinHeight(dp(44));
+      settings.setMinimumHeight(dp(44));
+      header.addView(settings, new LinearLayout.LayoutParams(-2, dp(44)));
+    }
     Button lock = button("Lock", false, this::lockNow);
     lock.setTextSize(13);
     lock.setMinHeight(dp(44));

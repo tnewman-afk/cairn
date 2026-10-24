@@ -122,6 +122,70 @@ public final class EmulatorChecks extends Instrumentation {
           "Automatic masking resets the reveal button");
       capture("password-details");
       back();
+      // Deliberate saves, not typing pauses, define password history.
+      click("Email account");
+      click("Edit");
+      setInput("Password", "Partial");
+      SystemClock.sleep(900);
+      setInput("Password", "Completed emulator password!46");
+      SystemClock.sleep(900);
+      require(
+          loginNote().history.isEmpty()
+              && loginNote().field("password").equals("Emulator!login-secret-45"),
+          "Typing pauses do not commit passwords or history");
+      capture("password-save");
+      click("Save changes");
+      require(
+          loginNote().history.size() == 1
+              && loginNote().history.get(0).value.equals("Emulator!login-secret-45"),
+          "Explicit Save records exactly one previous password");
+      click("Save changes");
+      require(loginNote().history.size() == 1, "Repeated Save does not duplicate history");
+      setInput("Password", "Unfinished next password");
+      click("Folders");
+      main(() -> (activeDialog()).getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
+      require(
+          loginNote().field("password").equals("Completed emulator password!46")
+              && loginNote().history.size() == 1,
+          "Discard leaves saved password and history intact");
+      click("New folder");
+      main(
+          () -> {
+            AlertDialog dialog = activeDialog();
+            EditText name =
+                (EditText)
+                    views(dialog.getWindow().getDecorView()).stream()
+                        .filter(v -> v instanceof EditText)
+                        .findFirst()
+                        .orElseThrow();
+            name.setText("Travel");
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+          });
+      require(visible("Add existing items"), "New folder opens its own contents page");
+      click("Add existing items");
+      main(
+          () -> {
+            AlertDialog dialog = activeDialog();
+            ListView list = dialog.getListView();
+            for (int i = 0; i < list.getCount(); i++)
+              if (list.getItemAtPosition(i).toString().startsWith("Email account")
+                  || list.getItemAtPosition(i).toString().startsWith("Daily debit card"))
+                list.performItemClick(list.getChildAt(i), i, list.getItemIdAtPosition(i));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+          });
+      require(
+          visible("Email account") && visible("Daily debit card") && !visible("Passport"),
+          "Folders show assigned passwords and cards together");
+      capture("folder-contents");
+      click("Daily debit card");
+      back();
+      require(
+          visible("Add existing items") && visible("Email account"),
+          "Item Back preserves the folder context");
+      back();
+      require(visible("Travel") && visible("2 items"), "Folder home shows membership counts");
+      capture("folders-home");
+      click("Vault");
       for (String section :
           new String[] {
             "Identities", "Secure notes", "Documents", "Custom", "Codes", "Favourites", "Trash"
@@ -216,6 +280,20 @@ public final class EmulatorChecks extends Instrumentation {
       } catch (Exception ignored) {
       }
       finish(Activity.RESULT_CANCELED, result);
+    }
+  }
+
+  private Note loginNote() {
+    return activity.notes.stream().filter(n -> n.type.equals("login")).findFirst().orElseThrow();
+  }
+
+  private AlertDialog activeDialog() {
+    try {
+      java.lang.reflect.Field field = MainActivity.class.getDeclaredField("activeDialog");
+      field.setAccessible(true);
+      return (AlertDialog) field.get(activity);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
     }
   }
 

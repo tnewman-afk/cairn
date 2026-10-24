@@ -213,7 +213,7 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
-  public void editSavesBeforeLockAndPreservesHistory() throws Exception {
+  public void explicitPasswordSaveSurvivesLockAndPreservesHistory() throws Exception {
     suite();
     open("Example account");
     click("Edit");
@@ -230,6 +230,7 @@ public class PasswordSuiteUiTest {
         field.getTransformationMethod()
             instanceof android.text.method.PasswordTransformationMethod);
     capture("login-edit");
+    click("Save changes");
     controller.pause();
     assertFalse(a.isUnlocked());
     assertEquals("", field.getText().toString());
@@ -248,6 +249,227 @@ public class PasswordSuiteUiTest {
     Arrays.fill(key, (byte) 0);
     Arrays.fill(plain, (byte) 0);
     controller.resume();
+  }
+
+  private EditText inputByHint(String hint) {
+    return (EditText)
+        views(root()).stream()
+            .filter(v -> v instanceof EditText && hint.contentEquals(((EditText) v).getHint()))
+            .findFirst()
+            .orElseThrow();
+  }
+
+  private Note login() {
+    return a.notes.stream().filter(n -> n.type.equals("login")).findFirst().orElseThrow();
+  }
+
+  private AlertDialog dialog() {
+    return ShadowAlertDialog.getLatestAlertDialog();
+  }
+
+  private void folderName(String name) {
+    EditText input =
+        (EditText)
+            views(dialog().getWindow().getDecorView()).stream()
+                .filter(v -> v instanceof EditText)
+                .findFirst()
+                .orElseThrow();
+    input.setText(name);
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+  }
+
+  private void createFolder(String name) {
+    click("Folders");
+    click("New folder");
+    folderName(name);
+  }
+
+  @Test
+  public void passwordHistoryOnlyRecordsDeliberateSaves() {
+    suite();
+    open("Example account");
+    click("Edit");
+    String original = login().field("password");
+    long changed = login().passwordChanged;
+    EditText password = inputByHint("Password");
+    for (String partial : new String[] {"N", "New incomplete", "New complete password!42"}) {
+      password.setText(partial);
+      ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+      assertEquals(original, login().field("password"));
+      assertEquals(changed, login().passwordChanged);
+      assertTrue(login().history.isEmpty());
+    }
+    inputByHint("Title").setText("Renamed while typing");
+    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+    assertEquals("Renamed while typing", login().title);
+    click("Save changes");
+    assertEquals("New complete password!42", login().field("password"));
+    assertEquals(1, login().history.size());
+    assertEquals(original, login().history.get(0).value);
+    click("Save changes");
+    assertEquals(1, login().history.size());
+    password.setText("Second completed password!43");
+    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+    click("Save and close");
+    assertEquals(2, login().history.size());
+    assertEquals("New complete password!42", login().history.get(0).value);
+  }
+
+  @Test
+  public void unsavedPasswordCannotLeakIntoDiskOrHistoryOnLock() throws Exception {
+    suite();
+    open("Example account");
+    click("Edit");
+    inputByHint("Password").setText("Half typed");
+    inputByHint("Title").setText("Other fields still autosave");
+    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+    a.lockNow();
+    byte[] sealed = new VaultStore(a).read();
+    byte[] key =
+        VaultCrypto.derive(
+            "testing password with several words".toCharArray(), VaultCrypto.salt(sealed));
+    byte[] plain = VaultCrypto.decrypt(sealed, key);
+    List<Note> saved = NoteCodec.decode(plain);
+    Note n = saved.stream().filter(x -> x.type.equals("login")).findFirst().orElseThrow();
+    assertEquals("Example!test-credential-42", n.field("password"));
+    assertEquals("Other fields still autosave", n.title);
+    assertTrue(n.history.isEmpty());
+    assertFalse(new String(plain, java.nio.charset.StandardCharsets.UTF_8).contains("Half typed"));
+    saved.forEach(Note::clear);
+    Arrays.fill(key, (byte) 0);
+    Arrays.fill(plain, (byte) 0);
+  }
+
+  @Test
+  public void leavingPasswordEditOffersSaveDiscardAndKeepEditing() {
+    suite();
+    open("Example account");
+    click("Edit");
+    inputByHint("Password").setText("Pending password!42");
+    click("Folders");
+    assertTrue(dialog().isShowing());
+    dialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+    assertEquals("Pending password!42", inputByHint("Password").getText().toString());
+    a.onBackPressed();
+    dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+    assertTrue(visible("Edit"));
+    assertEquals("Example!test-credential-42", login().field("password"));
+    assertTrue(login().history.isEmpty());
+    click("Edit");
+    inputByHint("Password").setText("Saved using prompt!42");
+    click("Folders");
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    assertTrue(visible("Search folders") || inputByHint("Search folders") != null);
+    assertEquals("Saved using prompt!42", login().field("password"));
+    assertEquals(1, login().history.size());
+  }
+
+  @Test
+  public void resizingPreservesUnsavedPasswordWithoutCreatingHistory() {
+    suite();
+    open("Example account");
+    click("Edit");
+    inputByHint("Password").setText("Still typing!42");
+    android.content.res.Configuration c =
+        new android.content.res.Configuration(a.getResources().getConfiguration());
+    c.screenWidthDp = 800;
+    a.getResources().updateConfiguration(c, a.getResources().getDisplayMetrics());
+    a.onConfigurationChanged(c);
+    assertEquals("Still typing!42", inputByHint("Password").getText().toString());
+    assertTrue(login().history.isEmpty());
+    assertEquals("Example!test-credential-42", login().field("password"));
+    click("Save changes");
+    assertEquals(1, login().history.size());
+  }
+
+  @Test
+  public void folderTabShowsCountsAndMixedItemTypes() throws Exception {
+    createFolder("Travel");
+    assertTrue(visible("No items here"));
+    click("Add existing items");
+    ListView items = dialog().getListView();
+    for (int i = 0; i < items.getCount(); i++)
+      items.performItemClick(items.getChildAt(i), i, items.getItemIdAtPosition(i));
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    assertTrue(visible("Example account"));
+    assertTrue(visible("Everyday card"));
+    assertTrue(visible("Weekend plans"));
+    assertTrue(
+        a.notes.stream()
+            .filter(n -> !n.type.equals("folder"))
+            .allMatch(n -> n.folder.equals("Travel")));
+    capture("folder-contents");
+    open("Example account");
+    a.onBackPressed();
+    assertTrue(visible("Add existing items"));
+    a.onBackPressed();
+    assertTrue(visible("Travel"));
+    assertTrue(visible("3 items"));
+    capture("folders-home");
+    inputByHint("Search folders").setText("does not exist");
+    assertFalse(visible("Travel"));
+    assertTrue(visible("No matching folders"));
+  }
+
+  @Test
+  public void folderRenameRejectsDuplicateAndDeleteKeepsItems() {
+    createFolder("Travel");
+    click("Add existing items");
+    ListView items = dialog().getListView();
+    for (int i = 0; i < items.getCount(); i++)
+      items.performItemClick(items.getChildAt(i), i, items.getItemIdAtPosition(i));
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    click("Folder options");
+    dialog().getListView().performItemClick(null, 0, 0);
+    folderName("Trips");
+    assertTrue(
+        a.notes.stream()
+            .filter(n -> !n.type.equals("folder"))
+            .allMatch(n -> n.folder.equals("Trips")));
+    click("Folders");
+    click("New folder");
+    folderName("trips");
+    assertTrue(dialog().isShowing());
+    assertEquals(1, a.notes.stream().filter(n -> n.type.equals("folder")).count());
+    dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+    click("Trips");
+    click("Folder options");
+    dialog().getListView().performItemClick(null, 1, 1);
+    assertTrue(dialog().isShowing());
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    assertEquals(3, a.notes.size());
+    assertTrue(a.notes.stream().allMatch(n -> n.folder.isEmpty()));
+    click("Unfiled");
+    assertTrue(visible("Example account"));
+    assertTrue(visible("Everyday card"));
+  }
+
+  @Test
+  public void itemsCanMoveFoldersAndNewItemsInheritFolder() {
+    createFolder("Travel");
+    click("New item");
+    dialog().getListView().performItemClick(null, 0, 0);
+    inputByHint("Title").setText("Travel account");
+    inputByHint("Password").setText("Deliberately saved first password!42");
+    click("Save and close");
+    Note item =
+        a.notes.stream().filter(n -> n.title.equals("Travel account")).findFirst().orElseThrow();
+    assertEquals("Travel", item.folder);
+    assertTrue(item.history.isEmpty());
+    assertTrue(visible("Travel account"));
+    open("Travel account");
+    click("Move to folder");
+    dialog().getListView().performItemClick(null, 0, 0);
+    assertEquals(
+        "",
+        a.notes.stream()
+            .filter(n -> n.title.equals("Travel account"))
+            .findFirst()
+            .orElseThrow()
+            .folder);
+    a.onBackPressed();
+    assertFalse(visible("Travel account"));
   }
 
   @Test
