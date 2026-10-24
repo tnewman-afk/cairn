@@ -1,4 +1,4 @@
-package: app.cairn.notes
+﻿package: app.cairn.notes
 uses-permission: name='android.permission.CAMERA'
 uses-permission: name='android.permission.USE_BIOMETRIC'
 uses-permission: name='android.permission.HIDE_OVERLAY_WINDOWS'

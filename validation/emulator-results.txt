@@ -1,14 +1,14 @@
-Cairn emulator checks passed: 46
+Cairn emulator checks passed: 54
 PASS Notes opens by default
 PASS Back from Notes settings preserves the session
 PASS Back from transfer returns to Tools
 PASS Vault opens directly to saved passwords
 PASS Phone has a persistent bottom navigation bar
 PASS Vault is directly accessible
+PASS Folders is directly accessible
 PASS Notes is directly accessible
 PASS Codes is directly accessible
 PASS Tools is directly accessible
-PASS Settings is directly accessible
 PASS Cards is separate from passwords
 PASS Card creation has its own action
 PASS Bottom bar makes room for the editor keyboard
@@ -20,6 +20,14 @@ PASS Passwords excludes cards
 PASS Show reveals the password
 PASS Hide immediately masks the password
 PASS Automatic masking resets the reveal button
+PASS Typing pauses do not commit passwords or history
+PASS Explicit Save records exactly one previous password
+PASS Repeated Save does not duplicate history
+PASS Discard leaves saved password and history intact
+PASS New folder opens its own contents page
+PASS Folders show assigned passwords and cards together
+PASS Item Back preserves the folder context
+PASS Folder home shows membership counts
 PASS Identities opens as its own page
 PASS Identities returns to vault home
 PASS Secure notes opens as its own page
