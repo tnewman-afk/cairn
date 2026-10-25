@@ -37,6 +37,7 @@ public class SecurityLifecycleTest {
     // Android grants this normal manifest permission at install; model that grant in Robolectric.
     Shadows.shadowOf(RuntimeEnvironment.getApplication())
         .grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS);
+    SessionGrace.setSeconds(RuntimeEnvironment.getApplication(), 0);
     for (File f : Objects.requireNonNull(app.getNoBackupFilesDir().listFiles())) f.delete();
     byte[] salt = VaultCrypto.randomSalt();
     char[] pw = "testing password with several words".toCharArray();
@@ -55,6 +56,7 @@ public class SecurityLifecycleTest {
 
   @After
   public void teardown() {
+    SessionGrace.clear();
     if (controller != null) controller.pause().stop().destroy();
   }
 

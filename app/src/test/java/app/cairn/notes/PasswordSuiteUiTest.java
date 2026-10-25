@@ -33,6 +33,7 @@ public class PasswordSuiteUiTest {
     Context c = RuntimeEnvironment.getApplication();
     Shadows.shadowOf(RuntimeEnvironment.getApplication())
         .grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS);
+    SessionGrace.setSeconds(RuntimeEnvironment.getApplication(), 0);
     for (File f : Objects.requireNonNull(c.getNoBackupFilesDir().listFiles())) f.delete();
     Note note = new Note();
     note.title = "Weekend plans";
@@ -62,6 +63,7 @@ public class PasswordSuiteUiTest {
 
   @After
   public void teardown() {
+    SessionGrace.clear();
     if (controller != null) controller.pause().stop().destroy();
   }
 
