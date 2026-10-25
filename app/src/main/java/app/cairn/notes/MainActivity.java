@@ -51,12 +51,17 @@ public class MainActivity extends Activity {
   private int failures;
   private AlertDialog activeDialog;
   private Bitmap qrBitmap;
-  private final Runnable idleLock = () -> lock(true);
+  private final Runnable idleLock =
+      () -> {
+        SessionGrace.clear();
+        lock(true);
+      };
   private final Runnable autosave = this::saveEditor;
   private final BroadcastReceiver screenOff =
       new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+          SessionGrace.clear();
           lock(true);
         }
       };
@@ -107,6 +112,53 @@ public class MainActivity extends Activity {
     }
     armLock();
     if (lostEdits) showSaveWarning();
+    else if (key == null) resumeGrace();
+  }
+
+  /** Reopens the vault without a prompt while the post-authentication grace window is open. */
+  private void resumeGrace() {
+    if (busy || externalRequest != -1 || store == null || !store.exists()) return;
+    byte[][] saved = SessionGrace.take(this);
+    if (saved == null) return;
+    final byte[] graceKey = saved[0], graceSalt = saved[1];
+    final int ticket = generation;
+    busy = true;
+    worker.execute(
+        () -> {
+          List<Note> loaded = null;
+          byte[] plain = null;
+          try {
+            byte[] sealed = store.read();
+            if (!Arrays.equals(graceSalt, VaultCrypto.salt(sealed))) throw new IOException();
+            plain = VaultCrypto.decrypt(sealed, graceKey);
+            loaded = NoteCodec.decode(plain);
+          } catch (Exception ignored) {
+          } finally {
+            if (plain != null) Arrays.fill(plain, (byte) 0);
+          }
+          List<Note> items = loaded;
+          handler.post(
+              () -> {
+                if (ticket != generation || !resumed || key != null) {
+                  Arrays.fill(graceKey, (byte) 0);
+                  if (items != null) items.forEach(Note::clear);
+                  if (ticket == generation) busy = false;
+                  return;
+                }
+                busy = false;
+                if (items == null) {
+                  Arrays.fill(graceKey, (byte) 0);
+                  SessionGrace.clear();
+                  return;
+                }
+                key = graceKey;
+                salt = graceSalt;
+                notes.clear();
+                notes.addAll(items);
+                afterUnlock();
+                armLock();
+              });
+        });
   }
 
   @Override
@@ -615,6 +667,7 @@ public class MainActivity extends Activity {
                 importBytes = null;
                 failures = 0;
                 retryAfter = 0;
+                SessionGrace.remember(this, key, salt);
                 afterUnlock();
                 armLock();
               });
@@ -1396,6 +1449,7 @@ public class MainActivity extends Activity {
   }
 
   void lockNow() {
+    SessionGrace.clear();
     lock(true);
   }
 
@@ -1466,6 +1520,35 @@ public class MainActivity extends Activity {
                         })
                     .setNegativeButton("Cancel", null)
                     .create()));
+    int grace = SessionGrace.seconds(this);
+    actionRow(
+        page,
+        "Stay unlocked: " + (grace == 0 ? "Off" : grace + " seconds"),
+        "After you authenticate, reopen without a prompt. Ends on screen-off or phone lock",
+        () -> {
+          String[] labels = new String[SessionGrace.CHOICES.length];
+          int selected = 0;
+          for (int i = 0; i < labels.length; i++) {
+            int sec = SessionGrace.CHOICES[i];
+            labels[i] = sec == 0 ? "Off" : sec + " seconds";
+            if (sec == grace) selected = i;
+          }
+          secureDialog(
+              new AlertDialog.Builder(this)
+                  .setTitle("Stay unlocked after authenticating")
+                  .setSingleChoiceItems(
+                      labels,
+                      selected,
+                      (dialog, which) -> {
+                        SessionGrace.setSeconds(this, SessionGrace.CHOICES[which]);
+                        if (SessionGrace.CHOICES[which] > 0)
+                          SessionGrace.remember(this, key, salt);
+                        dialog.dismiss();
+                        showSecurity();
+                      })
+                  .setNegativeButton("Cancel", null)
+                  .create());
+        });
     sectionLabel(page, "SECURITY");
     boolean enabled = biometrics.enabled(salt);
     actionRow(
@@ -1618,6 +1701,7 @@ public class MainActivity extends Activity {
                           salt = localSalt;
                           notes.clear();
                           notes.addAll(items);
+                          SessionGrace.remember(MainActivity.this, key, salt);
                           afterUnlock();
                           armLock();
                         });
@@ -1761,6 +1845,7 @@ public class MainActivity extends Activity {
                             salt = newSalt;
                             biometrics.disable();
                             dismissDialog();
+                            SessionGrace.clear();
                             lock(false);
                             notice(
                                 "Password changed",
