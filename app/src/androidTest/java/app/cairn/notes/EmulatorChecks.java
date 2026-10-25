@@ -226,15 +226,21 @@ public final class EmulatorChecks extends Instrumentation {
       main(() -> activity.lockNow());
       unlock();
       require(visible("Add login"), "Password manager startup preference is honored after unlock");
-      main(() -> activity.finish());
-      waitForIdleSync();
-      activity =
-          (MainActivity)
-              startActivitySync(
-                  new Intent(getTargetContext(), MainActivity.class)
-                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      restartActivity();
       unlock();
       require(visible("Add login"), "Startup preference survives activity restart");
+      // Exercise the opt-in window separately from the immediate-lock navigation fixtures.
+      main(() -> SessionGrace.setSeconds(activity, 15));
+      main(() -> activity.lockNow());
+      unlock();
+      restartActivity();
+      waitFor(this::unlocked, "Enabled grace did not reopen the vault after activity restart");
+      require(visible("Add login"), "Enabled grace reopens the saved startup page without a prompt");
+      main(() -> activity.lockNow());
+      require(
+          !unlocked() && visible("Unlock notebook"), "Explicit Lock clears the grace window");
+      main(() -> SessionGrace.setSeconds(activity, 0));
+      unlock();
       click("Settings");
       chooseStartup(0);
       main(() -> activity.lockNow());
@@ -303,6 +309,8 @@ public final class EmulatorChecks extends Instrumentation {
       if (!file.delete()) throw new IOException("Could not reset emulator fixture");
     }
     context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).edit().clear().commit();
+    // These flows assert immediate locking. Do not inherit the production 45-second grace default.
+    SessionGrace.setSeconds(context, 0);
     List<Note> notes = new ArrayList<>();
     String[] types = {"note", "login", "card", "identity", "document", "custom"};
     String[] titles = {
@@ -339,6 +347,16 @@ public final class EmulatorChecks extends Instrumentation {
       Arrays.fill(plain, (byte) 0);
       notes.forEach(Note::clear);
     }
+  }
+
+  private void restartActivity() {
+    main(() -> activity.finish());
+    waitForIdleSync();
+    activity =
+        (MainActivity)
+            startActivitySync(
+                new Intent(getTargetContext(), MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
   }
 
   private void unlock() throws Exception {

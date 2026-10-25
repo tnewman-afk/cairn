@@ -8,6 +8,8 @@ It is a single native executable written in Rust (egui with OpenGL, no web view 
 
 Windows 10/11 (x64): run `cairn.exe` from the **Desktop build** workflow artifact, or build it yourself (below). Windows SmartScreen may warn because the preview is not code-signed.
 
+CI validates tests, release builds and checksums even when GitHub's artifact storage quota prevents downloads. Upload failures appear as warnings in the run summary. In that case, use a retained preview in `dist/` or build the desired commit locally.
+
 Linux (x64, X11 or Wayland, OpenGL 2+): run `cairn`. File dialogs use the desktop portal (`xdg-desktop-portal`), which current GNOME and KDE desktops provide.
 
 Your vault is stored in:
