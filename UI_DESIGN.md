@@ -33,3 +33,8 @@ Back or a main-tab change with a pending password offers Save changes, Discard p
 ## Validation
 
 Exercise folders with passwords, cards and notes; count, search, move, rename, delete, duplicate-name rejection, inherited folder on creation and Back context. Type several password fragments with autosave pauses, save once, save again, discard, lock and rotate. Check committed storage and history as well as the visible UI. Retain the existing cryptography, lifecycle, keyboard, file-picker and navigation checks.
+
+## Desktop and sync
+
+The Windows/Linux app keeps the same destinations in an 88 px rail with the same drawn icons, colours, serif headings and card shapes. Wide windows place the item list and the selected item side by side; narrow windows show one at a time with Back. The phone reaches sync from **Settings > Sync with computer**. The desktop reaches it from **Settings** or **Tools > Devices and sync**, and the page header shows whether a paired device is connected. Pairing shows the six-digit code large on both screens with **Codes match** and **Codes don't match**. Records open in an editor are not changed by sync until the editor closes.
+

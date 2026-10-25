@@ -31,6 +31,9 @@ public class MainActivity extends Activity {
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private VaultStore store;
   PasswordSuite suite;
+  PhoneSync phoneSync;
+  /** Advances with every committed save so sync can tell when the vault changed under it. */
+  long vaultVersion = 1;
   private BiometricUnlock biometrics;
   private SensitiveClipboard clipboard;
   private boolean managerMode, clipboardWarned;
@@ -73,6 +76,7 @@ public class MainActivity extends Activity {
     if (Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
     store = new VaultStore(this);
     suite = new PasswordSuite(this);
+    phoneSync = new PhoneSync(this);
     biometrics = new BiometricUnlock(this);
     clipboard = new SensitiveClipboard(this);
     if (Build.VERSION.SDK_INT >= 33) {
@@ -184,6 +188,7 @@ public class MainActivity extends Activity {
     if (Build.VERSION.SDK_INT >= 33 && systemBack != null)
       getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
     generation++;
+    phoneSync.stop();
     suite.destroy();
     biometrics.cancel();
     clipboard.clear();
@@ -304,6 +309,7 @@ public class MainActivity extends Activity {
 
   void startPage() {
     if (suite != null) suite.onPageChange();
+    if (phoneSync != null) phoneSync.leftPage();
     title = null;
     body = null;
     saveStatus = null;
@@ -676,6 +682,7 @@ public class MainActivity extends Activity {
 
   private void lock(boolean save) {
     boolean failed = save && (!saveEditor() | !suite.flush());
+    phoneSync.stop();
     suite.onLock();
     navigation.clear();
     externalRequest = -1;
@@ -733,6 +740,26 @@ public class MainActivity extends Activity {
     } finally {
       Arrays.fill(plain, (byte) 0);
     }
+    vaultVersion++;
+    phoneSync.localChanged();
+  }
+
+  byte[] vaultKey() {
+    return key;
+  }
+
+  byte[] vaultSalt() {
+    return salt;
+  }
+
+  String editingNoteId() {
+    return editing == null ? null : editing.id;
+  }
+
+  /** Redraws the current screen with records sync just changed, unless an editor is open. */
+  void refreshAfterSync() {
+    if (editing != null || suite.editingId() != null || !resumed) return;
+    restoreScreen(navigation.current(suite.navigationContext()));
   }
 
   private boolean saveEditor() {
@@ -1250,6 +1277,7 @@ public class MainActivity extends Activity {
     if (getPreferences(MODE_PRIVATE).getBoolean("open_password_manager", false)) suite.show();
     else showNotes();
     suite.resumePending();
+    phoneSync.start();
   }
 
   void visit(String page, String id) {
@@ -1289,6 +1317,9 @@ public class MainActivity extends Activity {
           break;
         case "security":
           showSecurity();
+          break;
+        case "sync":
+          phoneSync.show();
           break;
         case "transfer":
           showTransfer();
@@ -1345,7 +1376,7 @@ public class MainActivity extends Activity {
     NavigationHistory.Entry current = navigation.current(suite.navigationContext());
     if (current == null) return "Vault";
     if (current.page.equals("notes") || current.page.equals("note-editor")) return "Notes";
-    if (current.page.equals("security")) return "Settings";
+    if (current.page.equals("security") || current.page.equals("sync")) return "Settings";
     if (current.page.equals("section"))
       return current.id.equals("authenticator") ? "Codes" : "Vault";
     if (current.page.equals("folders")
@@ -1549,6 +1580,12 @@ public class MainActivity extends Activity {
                   .setNegativeButton("Cancel", null)
                   .create());
         });
+    sectionLabel(page, "SYNC");
+    actionRow(
+        page,
+        "Sync with computer",
+        "Keep Cairn on your Windows or Linux computer up to date over Wi-Fi",
+        phoneSync::show);
     sectionLabel(page, "SECURITY");
     boolean enabled = biometrics.enabled(salt);
     actionRow(
@@ -1599,7 +1636,8 @@ public class MainActivity extends Activity {
     gap(page, 18);
     page.addView(
         text(
-            "Encrypted on this device. No account or internet permission. "
+            "Encrypted on this device. No account or server. Wi-Fi sync, when you pair a computer,"
+                + " only talks to that computer on your local network. "
                 + "Cairn locks when you leave, on screen-off and after one idle minute. "
                 + "File pickers and scanning keep your session for up to one minute.",
             13,
@@ -1840,6 +1878,7 @@ public class MainActivity extends Activity {
                             if (newKey == null) throw new IOException();
                             plain = NoteCodec.encode(notes);
                             store.write(VaultCrypto.encrypt(plain, newKey, newSalt));
+                            phoneSync.rekey(newKey, newSalt);
                             Arrays.fill(key, (byte) 0);
                             key = newKey;
                             salt = newSalt;

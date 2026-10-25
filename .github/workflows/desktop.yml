@@ -1,0 +1,57 @@
+name: Desktop build
+
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - 'app/src/main/assets/eff_large_wordlist.txt'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'app/src/main/assets/eff_large_wordlist.txt'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            binary: cairn.exe
+            artifact: Cairn-desktop-windows-x64
+          - os: ubuntu-latest
+            binary: cairn
+            artifact: Cairn-desktop-linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Test vault format, merge, channel and sync engine
+        run: cargo test --locked --workspace
+      - name: Build release
+        run: cargo build --locked --release -p cairn
+      - name: Checksum
+        run: |
+          cd target/release
+          sha256sum ${{ matrix.binary }} | tee SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            desktop/target/release/${{ matrix.binary }}
+            desktop/target/release/SHA256SUMS
+          if-no-files-found: error

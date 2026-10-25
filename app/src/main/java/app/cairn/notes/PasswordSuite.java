@@ -235,6 +235,11 @@ final class PasswordSuite {
     }
   }
 
+  /** The item open in the editor, which sync leaves alone until it closes. */
+  String editingId() {
+    return draft == null ? null : draft.id;
+  }
+
   boolean flush() {
     return saveChanges(false);
   }

@@ -1,8 +1,16 @@
 # Cairn
 
-Cairn is a native Android notes app and password manager with encrypted local storage and no internet permission. Choose Notes or the password manager as the opening screen in **Settings > Open after unlock**. Use the persistent **Vault, Folders, Notes, Codes and Tools** navigation. Phones have a bottom bar; screens at least 600 dp wide have a visible side rail. Settings is directly accessible in the top-level page headers.
+Cairn is a native notes app and password manager with encrypted local storage, for Android and for Windows and Linux. Paired devices sync directly over your own Wi-Fi, with no server or account. Choose Notes or the password manager as the opening screen in **Settings > Open after unlock**. Use the persistent **Vault, Folders, Notes, Codes and Tools** navigation. Phones have a bottom bar; screens at least 600 dp wide have a visible side rail. Settings is directly accessible in the top-level page headers.
 
 Android 8.0 or later. Optional biometrics need Android 11 or later and supported hardware. Version 0.5.0 is a development preview without an independent security audit.
+
+## Windows and Linux
+
+The desktop app in [desktop/](desktop/README.md) is a single native Rust executable with the same pages, look, vault format and security rules. Run [Cairn-desktop-v0.6.0-windows-x64.exe](dist/Cairn-desktop-v0.6.0-windows-x64.exe) on Windows 10/11 or [Cairn-desktop-v0.6.0-linux-x64](dist/Cairn-desktop-v0.6.0-linux-x64) on Linux (`chmod +x` first). No installer is needed. You can also build it with `cargo build --release -p cairn` in `desktop/`.
+
+## Sync between phone and computer
+
+Pair once by comparing a six-digit code on both screens. The first sync copies whatever each device is missing, without duplicates. After that, the devices connect whenever both are unlocked on the same network and exchange changes within a second. Edits, new items and deletions merge item by item; deletions stay deleted, and if both devices change the same item the newest edit wins while the other password is kept in history. Connections are encrypted and mutually authenticated (Noise XX: X25519, ChaCha20-Poly1305), limited to local network addresses, and never carry the master password. See [SYNC.md](SYNC.md) for setup, the merge rules and the security design.
 
 ## Install
 
@@ -61,7 +69,7 @@ Copying is explicit. Cairn warns before the first copy, marks clipboard data sen
 3. Scan every frame or select the file, then enter the original master password.
 4. Check the restored contents before deleting the old copy.
 
-For an existing destination vault, use **Tools > Import encrypted Cairn file** or **Scan encrypted transfer codes**. Unlock the destination, enter the source password and confirm the preview. Existing UUIDs are skipped; items are never overwritten. This is a manual copy/merge, without ongoing synchronization.
+For an existing destination vault, use **Tools > Import encrypted Cairn file** or **Scan encrypted transfer codes**. Unlock the destination, enter the source password and confirm the preview. Existing UUIDs are skipped; items are never overwritten. This is a one-off copy/merge; for ongoing updates between your own devices, use Wi-Fi sync.
 
 For one item, choose **Share an encrypted copy**, set a separate transfer password, then save a file or show its QR frames. Recipients can retain copies permanently. Offline copies cannot be revoked or made to expire.
 
@@ -75,7 +83,7 @@ AES-256-GCM encrypts the whole vault, including titles and metadata. Argon2id v1
 
 Cairn locks on ordinary backgrounding, screen-off, losing the top activity in multi-window mode and one idle minute. Only file pickers and the Cairn scanner launched by the unlocked vault receive the bounded one-minute handoff described above. It restricts screenshots/overlays where supported, excludes Android backups, stores ciphertext in private `noBackupFilesDir` and clears session-key arrays and interface text on lock. Android, the keyboard, `String` and the garbage collector may retain copies. A compromised phone or keyboard can read an unlocked vault.
 
-There are no servers, accounts, analytics, ads or crash-reporting SDKs. Requested permissions are optional camera access, biometrics and hiding overlays. No internet, Bluetooth, Wi-Fi, broad storage or notification permission is requested. The autofill service requires Android's binding permission.
+There are no servers, accounts, analytics, ads or crash-reporting SDKs. Requested permissions are optional camera access, biometrics, hiding overlays and, from 0.6.0, Internet access for Wi-Fi sync. Android requires that permission to open any socket. Cairn uses it only to connect to paired computers at local network addresses, and only after you set up sync. No Bluetooth, location, Wi-Fi state, broad storage or notification permission is requested. The autofill service requires Android's binding permission.
 
 Limits: 8 MiB per encrypted vault, 3,000 records including folders/Trash, 64 fields per item, 10 password-history entries, 8 attachments per item at 1 MiB each. Titles allow 240 UTF-16 units, notes 262,144, fields 16,384. CSV input is limited to 4 MiB and 3,000 data rows.
 
