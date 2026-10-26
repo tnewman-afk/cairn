@@ -19,6 +19,8 @@ fn joins_existing_vault_with_same_password_and_fresh_identity() {
     let key = crypto::derive(b"existing notebook password", &salt);
     let mut note = Note::new("login");
     note.title = "Already saved".into();
+    let base = cairn_core::merge::manifest(&[note.clone()]);
+    let saved_base = base.clone();
     let sealed = crypto::encrypt(&codec::encode(&[note]).unwrap(), &key, &salt).unwrap();
     let expected = sealed.clone();
     let (done_tx, done_rx) = mpsc::channel();
@@ -28,7 +30,12 @@ fn joins_existing_vault_with_same_password_and_fresh_identity() {
     let paired_copy = paired.clone();
     let offer = setup::offer(
         original,
-        Arc::new(move || Ok(sealed.clone())),
+        Arc::new(move || {
+            Ok(setup::Snapshot {
+                sealed: sealed.clone(),
+                base: base.clone(),
+            })
+        }),
         Arc::new(move |p| {
             *paired_copy.lock().unwrap() = Some(p);
             Ok(())
@@ -74,6 +81,12 @@ fn joins_existing_vault_with_same_password_and_fresh_identity() {
         paired.lock().unwrap().as_ref().unwrap().key,
         got.state.public
     );
+    let initial = paired.lock().unwrap().as_ref().unwrap().base.clone();
+    assert_eq!(initial, saved_base);
+    let deletion =
+        cairn_core::merge::plan(&Default::default(), &initial, &initial, &Default::default());
+    assert_eq!(deletion.delete_remote.len(), 1);
+    assert!(deletion.pull.is_empty());
     let plain = crypto::decrypt(&got.sealed, &key).unwrap();
     assert_eq!(codec::decode(&plain).unwrap()[0].title, "Already saved");
     let wrong = crypto::derive(b"wrong password", &salt);
@@ -94,7 +107,10 @@ fn rejected_code_never_exports_the_vault_or_saves_pairing() {
         SyncState::generate("Source"),
         Arc::new(move || {
             export.store(true, Ordering::Relaxed);
-            Ok(vec![])
+            Ok(setup::Snapshot {
+                sealed: vec![],
+                base: Default::default(),
+            })
         }),
         Arc::new(move |_| {
             save.store(true, Ordering::Relaxed);

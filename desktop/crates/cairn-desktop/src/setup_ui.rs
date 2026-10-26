@@ -129,12 +129,12 @@ impl App {
         };
         let shared = self.shared.clone();
         let vault = Arc::new(move || {
-            shared
-                .lock()
-                .unwrap()
-                .as_ref()
-                .ok_or("The vault locked".to_string())?
-                .backup()
+            let g = shared.lock().unwrap();
+            let v = g.as_ref().ok_or("The vault locked".to_string())?;
+            Ok(setup::Snapshot {
+                sealed: v.backup()?,
+                base: cairn_core::merge::manifest(&v.notes),
+            })
         });
         let paired_hub = hub.clone();
         let paired = Arc::new(move |p| paired_hub.register_peer(p));

@@ -37,7 +37,19 @@ fn received_vault_and_fresh_identity_are_installed_with_existing_password() {
     assert_eq!(paths.vault().read().unwrap(), file);
     let saved = unlocked.load_sync_state("unused");
     assert_eq!(saved.public, state.public);
-    assert_eq!(saved.peers, state.peers);
+    assert_eq!(saved.peers[0].key, state.peers[0].key);
+    assert_eq!(
+        saved.peers[0].base,
+        cairn_core::merge::manifest(&unlocked.notes)
+    );
+    let plan = cairn_core::merge::plan(
+        &saved.peers[0].base,
+        &Default::default(),
+        &saved.peers[0].base,
+        &Default::default(),
+    );
+    assert_eq!(plan.delete_local.len(), 1);
+    assert!(plan.push.is_empty());
     let reopened = vault::open(
         Zeroizing::new(PASSWORD.into()),
         Some(paths.vault().read().unwrap()),

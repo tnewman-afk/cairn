@@ -40,10 +40,16 @@ fn main() {
         let key = crypto::derive(b"existing notebook password", &salt);
         let mut n = Note::new("login");
         n.title = "Existing item".into();
+        let base = cairn_core::merge::manifest(&[n.clone()]);
         let sealed = crypto::encrypt(&codec::encode(&[n]).unwrap(), &key, &salt).unwrap();
         let session = setup::offer(
             SyncState::generate("Rust source"),
-            Arc::new(move || Ok(sealed.clone())),
+            Arc::new(move || {
+                Ok(setup::Snapshot {
+                    sealed: sealed.clone(),
+                    base: base.clone(),
+                })
+            }),
             Arc::new(|_| Ok(())),
             notify,
             false,

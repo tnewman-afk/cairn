@@ -26,6 +26,11 @@ pub enum Event {
     Done,
     Error(String),
 }
+#[derive(Clone)]
+pub struct Snapshot {
+    pub sealed: Vec<u8>,
+    pub base: crate::merge::Manifest,
+}
 pub struct Received {
     pub sealed: Vec<u8>,
     pub state: SyncState,
@@ -191,7 +196,7 @@ pub fn receive(address: String, device_name: String, notify: Notify) -> Session 
 
 pub fn offer(
     identity: SyncState,
-    vault: Arc<dyn Fn() -> Result<Vec<u8>, String> + Send + Sync>,
+    vault: Arc<dyn Fn() -> Result<Snapshot, String> + Send + Sync>,
     paired: Arc<dyn Fn(Peer) -> Result<(), String> + Send + Sync>,
     notify: Notify,
     use_bluetooth: bool,
@@ -255,9 +260,9 @@ pub fn offer(
                 send_hash(&mut sec, 44, &mine)?;
                 let code = hub::pairing_code(&sec.handshake_hash, &theirs, &mine);
                 approve(&mut sec, who.clone(), code, &*notify, &stop)?;
-                let sealed = vault().map_err(io::Error::other)?;
+                let snapshot = vault().map_err(io::Error::other)?;
                 let mut payload = vec![47];
-                payload.extend(sealed);
+                payload.extend(snapshot.sealed);
                 sec.tx.send(&payload)?;
                 if sec.rx.recv()?.as_slice() != [48] {
                     return Err(invalid());
@@ -276,7 +281,7 @@ pub fn offer(
                     port: hub::DEFAULT_PORT,
                     bluetooth: String::new(),
                     last_sync: 0,
-                    base: Default::default(),
+                    base: snapshot.base,
                 })
                 .map_err(io::Error::other)?;
                 sec.tx.shutdown();

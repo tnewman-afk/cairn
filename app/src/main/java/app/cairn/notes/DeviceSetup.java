@@ -210,14 +210,16 @@ final class DeviceSetup implements SetupTransfer.Listener {
       main.postDelayed(expiry, 120000);
       SetupTransfer.Source source =
           new SetupTransfer.Source() {
-            public byte[] backup() throws Exception {
+            public SetupTransfer.Snapshot backup() throws Exception {
               return onMain(
                   () -> {
                     if (!h.isUnlocked() || ticket != epoch)
                       throw new IOException("Transfer cancelled or vault locked");
                     byte[] plain = NoteCodec.encode(h.notes);
                     try {
-                      return VaultCrypto.encrypt(plain, h.vaultKey(), h.vaultSalt());
+                      return new SetupTransfer.Snapshot(
+                          VaultCrypto.encrypt(plain, h.vaultKey(), h.vaultSalt()),
+                          SyncMerge.manifest(h.notes));
                     } finally {
                       Arrays.fill(plain, (byte) 0);
                     }

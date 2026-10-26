@@ -703,6 +703,9 @@ public class MainActivity extends Activity {
                     if (store.exists())
                       throw new IOException("A notebook already exists on this phone");
                     if (pendingSetup != null) {
+                      TreeMap<String, byte[]> base = SyncMerge.manifest(loaded);
+                      for (SyncState.Peer peer : pendingSetup.peers)
+                        peer.base = new TreeMap<>(base);
                       byte[] encoded = pendingSetup.encode();
                       try {
                         new VaultStore(this, "sync.cairn")

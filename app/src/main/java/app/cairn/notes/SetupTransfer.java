@@ -22,8 +22,18 @@ final class SetupTransfer implements AutoCloseable {
     void error(String message);
   }
 
+  static final class Snapshot {
+    final byte[] sealed;
+    final TreeMap<String, byte[]> base;
+
+    Snapshot(byte[] sealed, TreeMap<String, byte[]> base) {
+      this.sealed = sealed;
+      this.base = base;
+    }
+  }
+
   interface Source {
-    byte[] backup() throws Exception;
+    Snapshot backup() throws Exception;
 
     void paired(SyncState.Peer peer) throws Exception;
   }
@@ -212,7 +222,8 @@ final class SetupTransfer implements AutoCloseable {
       byte[] theirs = hash(c.receive(), 43);
       sendHash(c, 44, mine);
       approve(c, who, SyncClient.pairingCode(transcript, theirs, mine));
-      byte[] sealed = source.backup();
+      Snapshot snapshot = source.backup();
+      byte[] sealed = snapshot.sealed;
       byte[] b = new byte[sealed.length + 1];
       b[0] = 47;
       System.arraycopy(sealed, 0, b, 1, sealed.length);
@@ -225,6 +236,7 @@ final class SetupTransfer implements AutoCloseable {
       peer.host = link.remoteHost();
       peer.port = SyncClient.PORT;
       peer.bluetooth = link.remoteBluetooth();
+      peer.base = new TreeMap<>(snapshot.base);
       source.paired(peer);
       listener.done();
       close();

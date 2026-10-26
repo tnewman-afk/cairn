@@ -116,7 +116,13 @@ impl Unlocked {
         if let Some(sealed) = sealed {
             let had_sync = v.sync_store.exists();
             if let Some(state) = pairing {
-                v.save_sync_state(state)?;
+                let mut initial = SyncState::decode(&state.encode().map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                let base = merge::manifest(&v.notes);
+                for peer in &mut initial.peers {
+                    peer.base = base.clone();
+                }
+                v.save_sync_state(&initial)?;
             }
             if let Err(e) = v.store.write(&sealed) {
                 if pairing.is_some() && !had_sync {

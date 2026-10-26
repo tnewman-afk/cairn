@@ -141,6 +141,15 @@ public class DeviceSetupTest {
     SyncState saved = SyncState.decode(VaultCrypto.decrypt(sync, activity.vaultKey()));
     assertArrayEquals(identity, saved.publicKey);
     assertEquals(1, saved.peers.size());
+    assertEquals(1, saved.peers.get(0).base.size());
+    SyncMerge.Plan deletion =
+        SyncMerge.plan(
+            saved.peers.get(0).base,
+            new TreeMap<>(),
+            saved.peers.get(0).base,
+            Collections.emptySet());
+    assertEquals(1, deletion.deleteLocal.size());
+    assertTrue(deletion.push.isEmpty());
     saved.wipe();
   }
 

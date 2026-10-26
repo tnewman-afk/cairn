@@ -92,8 +92,8 @@ public class SetupTransferTest {
       transfer.offer(
           SyncState.generate("Phone source"),
           new SetupTransfer.Source() {
-            public byte[] backup() {
-              return sealed;
+            public SetupTransfer.Snapshot backup() {
+              return new SetupTransfer.Snapshot(sealed, SyncMerge.manifest(List.of(n)));
             }
 
             public void paired(SyncState.Peer p) {
@@ -107,6 +107,11 @@ public class SetupTransferTest {
       try (BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
         assertEquals("done", listener.result.poll(20, TimeUnit.SECONDS));
         assertNotNull(paired.get());
+        SyncMerge.Plan deletion =
+            SyncMerge.plan(
+                new TreeMap<>(), paired.get().base, paired.get().base, Collections.emptySet());
+        assertEquals(1, deletion.deleteRemote.size());
+        assertTrue(deletion.pull.isEmpty());
         assertEquals("CODE " + listener.code, out.readLine());
         assertEquals("RECEIVED", out.readLine());
       } finally {
@@ -130,7 +135,7 @@ public class SetupTransferTest {
       offer.offer(
           SyncState.generate("Source"),
           new SetupTransfer.Source() {
-            public byte[] backup() {
+            public SetupTransfer.Snapshot backup() {
               fail("export before confirmation");
               return null;
             }
