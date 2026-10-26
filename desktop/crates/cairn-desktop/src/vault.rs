@@ -94,15 +94,17 @@ pub fn open(password: Zeroizing<String>, sealed: Option<Vec<u8>>) -> Result<Open
 }
 
 impl Unlocked {
-    pub fn new(paths: &Paths, o: Opened) -> Result<Unlocked, String> {
+    pub fn new(
+        paths: &Paths,
+        mut o: Opened,
+        pairing: Option<&SyncState>,
+    ) -> Result<Unlocked, String> {
         let store = paths.vault();
-        if let Some(sealed) = &o.sealed {
-            if store.exists() {
-                return Err("A notebook already exists on this computer".into());
-            }
-            store.write(sealed).map_err(|e| e.to_string())?;
+        if o.sealed.is_some() && store.exists() {
+            return Err("A notebook already exists on this computer".into());
         }
-        Ok(Unlocked {
+        let sealed = o.sealed.take();
+        let v = Unlocked {
             store,
             sync_store: paths.sync(),
             key: o.key,
@@ -110,7 +112,20 @@ impl Unlocked {
             notes: o.notes,
             version: 1,
             busy: HashSet::new(),
-        })
+        };
+        if let Some(sealed) = sealed {
+            let had_sync = v.sync_store.exists();
+            if let Some(state) = pairing {
+                v.save_sync_state(state)?;
+            }
+            if let Err(e) = v.store.write(&sealed) {
+                if pairing.is_some() && !had_sync {
+                    let _ = v.sync_store.delete();
+                }
+                return Err(e.to_string());
+            }
+        }
+        Ok(v)
     }
 
     pub fn key(&self) -> &[u8; 32] {

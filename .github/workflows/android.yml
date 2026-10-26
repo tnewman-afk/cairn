@@ -44,7 +44,7 @@ jobs:
           echo "CAIRN_SIGNING_KEYSTORE=$RUNNER_TEMP/ci-preview.keystore" >> "$GITHUB_ENV"
       - name: Build the desktop sync peer for the interoperability test
         working-directory: desktop
-        run: cargo build --locked -p cairn-core --example peer
+        run: cargo build --locked -p cairn-core --examples
       - name: Test, lint and build
         run: ./gradlew --no-daemon --max-workers=2 clean testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
       - name: Summarize test and lint results
@@ -72,9 +72,10 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/aapt" dump permissions "$apk" | tee packaged-permissions.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > packaged-manifest.txt
-          # Wi-Fi sync is the only reason for network access: no location, Bluetooth or Wi-Fi state.
+          # Local Wi-Fi and optional bonded-device RFCOMM; no radio scanning or location access.
           grep -q 'android.permission.INTERNET' packaged-permissions.txt
-          ! grep -Eq 'LOCATION|BLUETOOTH|WIFI_STATE|NETWORK_STATE|NEARBY' packaged-permissions.txt
+          grep -q 'android.permission.BLUETOOTH_CONNECT' packaged-permissions.txt
+          ! grep -Eq 'LOCATION|BLUETOOTH_SCAN|BLUETOOTH_ADVERTISE|BLUETOOTH_ADMIN|WIFI_STATE|NETWORK_STATE|NEARBY' packaged-permissions.txt
           ! grep -Eq 'android:(debuggable|testOnly)' packaged-manifest.txt
           sha256sum "$apk" > SHA256SUMS
       - name: Enable emulator acceleration

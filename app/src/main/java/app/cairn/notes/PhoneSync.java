@@ -38,7 +38,7 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
 
   private void begin(SyncState state) {
     stop();
-    manager = new SyncManager(this, state, this);
+    manager = new SyncManager(this, state, this, new BluetoothSync(h));
     manager.start();
     discovery =
         new SyncDiscovery(
@@ -64,11 +64,16 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
     if (manager != null && !applying) manager.localChanged();
   }
 
+  SyncManager manager() {
+    if (manager == null) setUp();
+    return manager;
+  }
+
   void leftPage() {
     onPage = false;
   }
 
-  private SyncState load() {
+  SyncState load() {
     byte[] key = h.vaultKey(), salt = h.vaultSalt();
     if (key == null || !store.exists()) return null;
     byte[] plain = null;
@@ -255,9 +260,12 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
       if (peers.isEmpty()) page.addView(h.text("None yet.", 15, MainActivity.MUTED));
       for (SyncManager.Status s : peers) {
         String status;
-        if (s.connected && s.syncing) status = "Connected · syncing…";
+        if (s.connected && s.syncing) status = "Connected over " + s.transport + " · syncing…";
         else if (s.connected)
-          status = "Connected" + (s.lastSync > 0 ? " · up to date " + time(s.lastSync) : "");
+          status =
+              "Connected over "
+                  + s.transport
+                  + (s.lastSync > 0 ? " · up to date " + time(s.lastSync) : "");
         else if (!s.error.isEmpty()) status = "Not connected · " + s.error;
         else if (s.lastSync > 0) status = "Last synced " + time(s.lastSync);
         else status = "Waiting for the computer";
@@ -270,8 +278,8 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
                     new AlertDialog.Builder(h)
                         .setTitle(s.name)
                         .setMessage(
-                            "Removing stops syncing with this computer. Items already copied stay on"
-                                + " both devices.")
+                            "Removing stops syncing with this computer. Items already copied stay"
+                                + " on both devices.")
                         .setNeutralButton("Close", null)
                         .setNegativeButton(
                             "Remove",
@@ -286,6 +294,16 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
                         .create()));
       }
     }
+    h.sectionLabel(page, "ADD ANOTHER DEVICE");
+    h.fullButton(page, "Set up another device", false, () -> h.deviceSetup.offer(false));
+    h.fullButton(page, "Bluetooth fallback", false, () -> h.deviceSetup.enableBluetooth());
+    h.fullButton(page, "Pair computer over Bluetooth", false, () -> h.deviceSetup.pairBluetooth());
+    if (manager != null)
+      page.addView(
+          h.text(
+              "Bluetooth fallback: " + (manager.bluetoothEnabled() ? "On" : "Off"),
+              13,
+              MainActivity.MUTED));
     h.sectionLabel(page, "PAIR A COMPUTER");
     page.addView(
         h.text(
@@ -337,7 +355,7 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
   }
 
   /** Creates this phone's sync identity on first use and starts discovery. */
-  private void setUp() {
+  void setUp() {
     if (manager == null) {
       SyncState state = load();
       if (state == null) {
@@ -365,9 +383,7 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
     EditText input = h.input("192.168.1.20:47812", false, 64);
     input.setSingleLine(true);
     panel.addView(input);
-    panel.addView(
-        h.text(
-            "Shown on the computer under Devices and sync.", 13, MainActivity.MUTED));
+    panel.addView(h.text("Shown on the computer under Devices and sync.", 13, MainActivity.MUTED));
     AlertDialog dialog =
         new AlertDialog.Builder(h)
             .setTitle("Computer address")
@@ -389,7 +405,10 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
               } catch (NumberFormatException e) {
                 port = -1;
               }
-              if (host.isEmpty() || port <= 0 || port > 65535 || !host.matches("[0-9a-fA-F.:\\[\\]]+")) {
+              if (host.isEmpty()
+                  || port <= 0
+                  || port > 65535
+                  || !host.matches("[0-9a-fA-F.:\\[\\]]+")) {
                 input.setError("Enter an address like 192.168.1.20:47812");
                 return;
               }

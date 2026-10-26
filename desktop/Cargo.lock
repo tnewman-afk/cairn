@@ -555,7 +555,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "cairn"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arboard",
  "cairn-core",
@@ -565,6 +565,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "sha2 0.11.1",
+ "tempfile",
  "time",
  "windows-sys 0.61.2",
  "zeroize",
@@ -572,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -585,6 +586,7 @@ dependencies = [
  "snow",
  "tempfile",
  "uuid",
+ "windows-sys 0.59.0",
  "zeroize",
 ]
 

@@ -106,6 +106,17 @@ impl App {
                 });
             });
 
+            if theme::primary(ui,"Set up another device").clicked(){self.offer_setup(false);}
+            if cairn_core::bluetooth::supported(){
+                let mut state=hub.identity();
+                let mut on=state.bluetooth_enabled;
+                if ui.checkbox(&mut on,"Bluetooth fallback (Wi-Fi first)").changed(){
+                    state.bluetooth_enabled=on;
+                    {let g=self.shared.lock().unwrap();if let Some(v)=g.as_ref(){let _=v.save_sync_state(&state);}}
+                    self.deferred.push(Deferred::StartSync);
+                }
+                theme::text(ui,"Pair devices in system Bluetooth settings and enable fallback on the phone. Both transports use the same Cairn pairing.",13.0,MUTED);
+            }
             theme::section_label(ui, "PAIRED DEVICES");
             let peers = hub.status();
             if peers.is_empty() {
