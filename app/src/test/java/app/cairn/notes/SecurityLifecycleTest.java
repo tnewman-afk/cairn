@@ -37,6 +37,7 @@ public class SecurityLifecycleTest {
     // Android grants this normal manifest permission at install; model that grant in Robolectric.
     Shadows.shadowOf(RuntimeEnvironment.getApplication())
         .grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS);
+    SessionGrace.setSeconds(RuntimeEnvironment.getApplication(), 0);
     for (File f : Objects.requireNonNull(app.getNoBackupFilesDir().listFiles())) f.delete();
     byte[] salt = VaultCrypto.randomSalt();
     char[] pw = "testing password with several words".toCharArray();
@@ -55,6 +56,7 @@ public class SecurityLifecycleTest {
 
   @After
   public void teardown() {
+    SessionGrace.clear();
     if (controller != null) controller.pause().stop().destroy();
   }
 
@@ -137,10 +139,17 @@ public class SecurityLifecycleTest {
   }
 
   @Test
-  public void noInternetPermissionAndSecureWindow() {
-    assertEquals(
-        PackageManager.PERMISSION_DENIED,
-        activity.checkSelfPermission(Manifest.permission.INTERNET));
+  public void onlyLocalSyncNetworkingAndSecureWindow() throws Exception {
+    // Wi-Fi sync needs sockets; it adds no location, Bluetooth or Wi-Fi state access.
+    String[] requested =
+        activity
+            .getPackageManager()
+            .getPackageInfo(activity.getPackageName(), PackageManager.GET_PERMISSIONS)
+            .requestedPermissions;
+    java.util.List<String> declared = java.util.Arrays.asList(requested);
+    assertTrue(declared.contains(Manifest.permission.INTERNET));
+    for (String p : declared)
+      assertFalse(p, p.matches(".*(LOCATION|BLUETOOTH|WIFI_STATE|NETWORK_STATE|NEARBY).*"));
     assertTrue(
         (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
   }
@@ -280,7 +289,7 @@ public class SecurityLifecycleTest {
   @Test
   public void transferPageExplainsPasswordRequirement() throws Exception {
     unlock();
-    click("Transfer");
+    activity.showTransfer();
     assertTrue(visible("current notebook password"));
     capture("transfer");
   }

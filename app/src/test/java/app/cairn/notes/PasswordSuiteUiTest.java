@@ -33,6 +33,7 @@ public class PasswordSuiteUiTest {
     Context c = RuntimeEnvironment.getApplication();
     Shadows.shadowOf(RuntimeEnvironment.getApplication())
         .grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS);
+    SessionGrace.setSeconds(RuntimeEnvironment.getApplication(), 0);
     for (File f : Objects.requireNonNull(c.getNoBackupFilesDir().listFiles())) f.delete();
     Note note = new Note();
     note.title = "Weekend plans";
@@ -62,6 +63,7 @@ public class PasswordSuiteUiTest {
 
   @After
   public void teardown() {
+    SessionGrace.clear();
     if (controller != null) controller.pause().stop().destroy();
   }
 
@@ -80,11 +82,24 @@ public class PasswordSuiteUiTest {
   }
 
   private void click(String text) {
-    views(root()).stream()
-        .filter(v -> v instanceof Button && ((Button) v).getText().toString().equals(text))
-        .findFirst()
-        .orElseThrow(() -> new AssertionError("Missing button: " + text))
-        .performClick();
+    View target =
+        views(root()).stream()
+            .filter(v -> v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+            .filter(
+                v ->
+                    v.isClickable()
+                        || v.getParent() instanceof View && ((View) v.getParent()).isClickable())
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("Missing action: " + text));
+    (target.isClickable() ? target : (View) target.getParent()).performClick();
+  }
+
+  private boolean atPasswords() {
+    return views(root()).stream()
+        .anyMatch(
+            v ->
+                v instanceof EditText
+                    && "Search passwords".contentEquals(((EditText) v).getHint()));
   }
 
   private boolean visible(String text) {
@@ -109,7 +124,7 @@ public class PasswordSuiteUiTest {
   private void suite() {
     click("Vault");
     ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS);
-    assertTrue(visible("PASSWORD MANAGER"));
+    assertTrue(atPasswords());
   }
 
   private void open(String title) {
@@ -119,13 +134,7 @@ public class PasswordSuiteUiTest {
           note.type.equals("card")
               ? "Cards"
               : note.type.equals("login") ? "Passwords" : "Secure notes";
-      View sectionTitle =
-          views(root()).stream()
-              .filter(
-                  w -> w instanceof TextView && ((TextView) w).getText().toString().equals(section))
-              .findFirst()
-              .orElseThrow();
-      ((View) sectionTitle.getParent()).performClick();
+      click(section);
     }
     View v =
         views(root()).stream()
@@ -206,7 +215,7 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
-  public void editSavesBeforeLockAndPreservesHistory() throws Exception {
+  public void explicitPasswordSaveSurvivesLockAndPreservesHistory() throws Exception {
     suite();
     open("Example account");
     click("Edit");
@@ -223,6 +232,7 @@ public class PasswordSuiteUiTest {
         field.getTransformationMethod()
             instanceof android.text.method.PasswordTransformationMethod);
     capture("login-edit");
+    click("Save changes");
     controller.pause();
     assertFalse(a.isUnlocked());
     assertEquals("", field.getText().toString());
@@ -241,6 +251,243 @@ public class PasswordSuiteUiTest {
     Arrays.fill(key, (byte) 0);
     Arrays.fill(plain, (byte) 0);
     controller.resume();
+  }
+
+  private EditText inputByHint(String hint) {
+    return (EditText)
+        views(root()).stream()
+            .filter(v -> v instanceof EditText && hint.contentEquals(((EditText) v).getHint()))
+            .findFirst()
+            .orElseThrow();
+  }
+
+  private Note login() {
+    return a.notes.stream().filter(n -> n.type.equals("login")).findFirst().orElseThrow();
+  }
+
+  private AlertDialog dialog() {
+    return ShadowAlertDialog.getLatestAlertDialog();
+  }
+
+  private void folderName(String name) {
+    EditText input =
+        (EditText)
+            views(dialog().getWindow().getDecorView()).stream()
+                .filter(v -> v instanceof EditText)
+                .findFirst()
+                .orElseThrow();
+    input.setText(name);
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    ShadowLooper.idleMainLooper();
+  }
+
+  private void createFolder(String name) {
+    click("Folders");
+    click("New folder");
+    folderName(name);
+  }
+
+  @Test
+  public void passwordHistoryOnlyRecordsDeliberateSaves() {
+    suite();
+    open("Example account");
+    click("Edit");
+    String original = login().field("password");
+    long changed = login().passwordChanged;
+    EditText password = inputByHint("Password");
+    for (String partial : new String[] {"N", "New incomplete", "New complete password!42"}) {
+      password.setText(partial);
+      ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+      assertEquals(original, login().field("password"));
+      assertEquals(changed, login().passwordChanged);
+      assertTrue(login().history.isEmpty());
+    }
+    inputByHint("Title").setText("Renamed while typing");
+    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+    assertEquals("Renamed while typing", login().title);
+    click("Save changes");
+    assertEquals("New complete password!42", login().field("password"));
+    assertEquals(1, login().history.size());
+    assertEquals(original, login().history.get(0).value);
+    click("Save changes");
+    assertEquals(1, login().history.size());
+    password.setText("Second completed password!43");
+    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+    click("Save and close");
+    assertEquals(2, login().history.size());
+    assertEquals("New complete password!42", login().history.get(0).value);
+  }
+
+  @Test
+  public void unsavedPasswordCannotLeakIntoDiskOrHistoryOnLock() throws Exception {
+    suite();
+    open("Example account");
+    click("Edit");
+    inputByHint("Password").setText("Half typed");
+    inputByHint("Title").setText("Other fields still autosave");
+    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+    a.lockNow();
+    byte[] sealed = new VaultStore(a).read();
+    byte[] key =
+        VaultCrypto.derive(
+            "testing password with several words".toCharArray(), VaultCrypto.salt(sealed));
+    byte[] plain = VaultCrypto.decrypt(sealed, key);
+    List<Note> saved = NoteCodec.decode(plain);
+    Note n = saved.stream().filter(x -> x.type.equals("login")).findFirst().orElseThrow();
+    assertEquals("Example!test-credential-42", n.field("password"));
+    assertEquals("Other fields still autosave", n.title);
+    assertTrue(n.history.isEmpty());
+    assertFalse(new String(plain, java.nio.charset.StandardCharsets.UTF_8).contains("Half typed"));
+    saved.forEach(Note::clear);
+    Arrays.fill(key, (byte) 0);
+    Arrays.fill(plain, (byte) 0);
+  }
+
+  @Test
+  public void leavingPasswordEditOffersSaveDiscardAndKeepEditing() {
+    suite();
+    open("Example account");
+    click("Edit");
+    inputByHint("Password").setText("Pending password!42");
+    click("Folders");
+    assertTrue(dialog().isShowing());
+    dialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+    ShadowLooper.idleMainLooper();
+    assertEquals("Pending password!42", inputByHint("Password").getText().toString());
+    a.onBackPressed();
+    dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    assertTrue(visible("Edit"));
+    assertEquals("Example!test-credential-42", login().field("password"));
+    assertTrue(login().history.isEmpty());
+    click("Edit");
+    inputByHint("Password").setText("Saved using prompt!42");
+    click("Folders");
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    assertTrue(visible("Search folders") || inputByHint("Search folders") != null);
+    assertEquals("Saved using prompt!42", login().field("password"));
+    assertEquals(1, login().history.size());
+  }
+
+  @Test
+  public void resizingPreservesUnsavedPasswordWithoutCreatingHistory() {
+    suite();
+    open("Example account");
+    click("Edit");
+    inputByHint("Password").setText("Still typing!42");
+    android.content.res.Configuration c =
+        new android.content.res.Configuration(a.getResources().getConfiguration());
+    c.screenWidthDp = 800;
+    a.getResources().updateConfiguration(c, a.getResources().getDisplayMetrics());
+    a.onConfigurationChanged(c);
+    assertEquals("Still typing!42", inputByHint("Password").getText().toString());
+    assertTrue(login().history.isEmpty());
+    assertEquals("Example!test-credential-42", login().field("password"));
+    click("Save changes");
+    assertEquals(1, login().history.size());
+  }
+
+  @Test
+  public void folderTabShowsCountsAndMixedItemTypes() throws Exception {
+    createFolder("Travel");
+    assertTrue(visible("No items here"));
+    click("Add existing items");
+    ListView items = dialog().getListView();
+    for (int i = 0; i < items.getCount(); i++) {
+      items.setItemChecked(i, true);
+      items
+          .getOnItemClickListener()
+          .onItemClick(items, items.getChildAt(i), i, items.getItemIdAtPosition(i));
+    }
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    assertTrue(visible("Example account"));
+    assertTrue(visible("Everyday card"));
+    assertTrue(visible("Weekend plans"));
+    assertTrue(
+        a.notes.stream()
+            .filter(n -> !n.type.equals("folder"))
+            .allMatch(n -> n.folder.equals("Travel")));
+    capture("folder-contents");
+    open("Example account");
+    a.onBackPressed();
+    assertTrue(visible("Add existing items"));
+    a.onBackPressed();
+    assertTrue(visible("Travel"));
+    assertTrue(visible("3 items"));
+    capture("folders-home");
+    inputByHint("Search folders").setText("does not exist");
+    assertFalse(visible("Travel"));
+    assertTrue(visible("No matching folders"));
+  }
+
+  @Test
+  public void folderRenameRejectsDuplicateAndDeleteKeepsItems() {
+    createFolder("Travel");
+    click("Add existing items");
+    ListView items = dialog().getListView();
+    for (int i = 0; i < items.getCount(); i++) {
+      items.setItemChecked(i, true);
+      items
+          .getOnItemClickListener()
+          .onItemClick(items, items.getChildAt(i), i, items.getItemIdAtPosition(i));
+    }
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    click("Folder options");
+    dialog().getListView().performItemClick(null, 0, 0);
+    folderName("Trips");
+    assertTrue(
+        a.notes.stream()
+            .filter(n -> !n.type.equals("folder"))
+            .allMatch(n -> n.folder.equals("Trips")));
+    click("Folders");
+    click("New folder");
+    folderName("trips");
+    assertTrue(dialog().isShowing());
+    assertEquals(1, a.notes.stream().filter(n -> n.type.equals("folder")).count());
+    dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    click("Trips");
+    click("Folder options");
+    dialog().getListView().performItemClick(null, 1, 1);
+    assertTrue(dialog().isShowing());
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    assertEquals(3, a.notes.size());
+    assertTrue(a.notes.stream().allMatch(n -> n.folder.isEmpty()));
+    click("Unfiled");
+    assertTrue(visible("Example account"));
+    assertTrue(visible("Everyday card"));
+  }
+
+  @Test
+  public void itemsCanMoveFoldersAndNewItemsInheritFolder() {
+    createFolder("Travel");
+    click("New item");
+    dialog().getListView().performItemClick(null, 0, 0);
+    inputByHint("Title").setText("Travel account");
+    inputByHint("Password").setText("Deliberately saved first password!42");
+    click("Save and close");
+    Note item =
+        a.notes.stream().filter(n -> n.title.equals("Travel account")).findFirst().orElseThrow();
+    assertEquals("Travel", item.folder);
+    assertTrue(item.history.isEmpty());
+    assertTrue(visible("Travel account"));
+    open("Travel account");
+    click("Move to folder");
+    dialog().getListView().performItemClick(null, 0, 0);
+    assertEquals(
+        "",
+        a.notes.stream()
+            .filter(n -> n.title.equals("Travel account"))
+            .findFirst()
+            .orElseThrow()
+            .folder);
+    a.onBackPressed();
+    assertFalse(visible("Travel account"));
   }
 
   @Test
@@ -269,17 +516,17 @@ public class PasswordSuiteUiTest {
     assertFalse(visible("Example account"));
     capture("cards-section");
     a.onBackPressed();
-    assertTrue(visible("Your vault"));
+    assertTrue(atPasswords());
     assertTrue(a.isUnlocked());
     click("Tools");
     click("Password health");
     a.onBackPressed();
     assertTrue(visible("Document due dates"));
     a.onBackPressed();
-    assertTrue(visible("Your vault"));
-    click("Security");
+    assertTrue(atPasswords());
+    click("Settings");
     a.onBackPressed();
-    assertTrue(visible("Your vault"));
+    assertTrue(atPasswords());
     a.onBackPressed();
     assertTrue(visible("Weekend plans"));
     assertTrue(a.isUnlocked());
@@ -287,11 +534,11 @@ public class PasswordSuiteUiTest {
 
   @Test
   public void backFromNotesSecurityAndTransferReturnsToNotes() {
-    click("Security");
+    click("Settings");
     a.onBackPressed();
     assertTrue(a.isUnlocked());
     assertTrue(visible("Weekend plans"));
-    click("Transfer");
+    a.showTransfer();
     a.onBackPressed();
     assertTrue(a.isUnlocked());
     assertTrue(visible("Weekend plans"));
@@ -299,15 +546,15 @@ public class PasswordSuiteUiTest {
 
   @Test
   public void defaultScreenPreferenceSurvivesLockAndCanBeChangedBack() throws Exception {
-    click("Security");
+    click("Settings");
     click("Open after unlock: Notes");
     AlertDialog choice = ShadowAlertDialog.getLatestAlertDialog();
     choice.getListView().performItemClick(null, 1, 1);
     a.lockNow();
     unlock();
-    assertTrue(visible("Your vault"));
+    assertTrue(atPasswords());
     assertFalse(visible("Weekend plans"));
-    click("Security");
+    click("Settings");
     capture("startup-preferences");
     click("Open after unlock: Password manager");
     choice = ShadowAlertDialog.getLatestAlertDialog();
@@ -333,7 +580,7 @@ public class PasswordSuiteUiTest {
     assertEquals(View.VISIBLE, a.root.getVisibility());
     assertTrue(visible("Import encrypted Cairn file"));
     a.onBackPressed();
-    assertTrue(visible("Your vault"));
+    assertTrue(atPasswords());
   }
 
   @Test
@@ -443,13 +690,7 @@ public class PasswordSuiteUiTest {
       assertEquals("Import", preview.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
       preview.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
       ShadowLooper.idleMainLooper();
-      View passwords =
-          views(root()).stream()
-              .filter(
-                  v -> v instanceof TextView && "Passwords".contentEquals(((TextView) v).getText()))
-              .findFirst()
-              .orElseThrow();
-      ((View) passwords.getParent()).performClick();
+      click("Passwords");
       assertTrue(visible("Imported account"));
       assertFalse(visible("Imported!long-test-password"));
       assertTrue(
@@ -464,12 +705,124 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
+  public void bottomNavigationIsAvailableFromItemDetailsAndMasksOnSwitch() {
+    suite();
+    open("Example account");
+    click("Show");
+    assertTrue(visible("Example!test-credential-42"));
+    for (String label : AppNavigation.LABELS) assertTrue(visible(label));
+    assertNotNull(a.windowRoot.findViewWithTag("bottom-navigation"));
+    click("Notes");
+    assertTrue(visible("Weekend plans"));
+    assertFalse(visible("Example!test-credential-42"));
+    assertTrue(a.isUnlocked());
+  }
+
+  @Test
+  public void changingMainTabsSavesTheOpenEditor() {
+    suite();
+    open("Example account");
+    click("Edit");
+    EditText name =
+        (EditText)
+            views(root()).stream()
+                .filter(
+                    v -> v instanceof EditText && "Title".contentEquals(((EditText) v).getHint()))
+                .findFirst()
+                .orElseThrow();
+    name.setText("Updated account");
+    click("Notes");
+    click("Vault");
+    assertTrue(visible("Updated account"));
+    assertTrue(a.isUnlocked());
+  }
+
+  @Test
+  public void codesAreVisibleWithoutOpeningAccountDetails() throws Exception {
+    click("Codes");
+    assertTrue(visible("Example account"));
+    assertTrue(visible("New code in"));
+    assertTrue(visible("Copy code"));
+    assertFalse(visible("Example!test-credential-42"));
+    capture("codes-tab");
+  }
+
+  @Test
+  public void generatorIsAPageWithPersistentNavigation() throws Exception {
+    click("Tools");
+    click("Generator");
+    assertTrue(visible("Generate"));
+    assertNotNull(a.windowRoot.findViewWithTag("bottom-navigation"));
+    capture("generator-page");
+    a.onBackPressed();
+    assertTrue(visible("Document due dates"));
+    assertTrue(a.isUnlocked());
+  }
+
+  @Test
+  @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+  public void wideScreensUseAPersistentRail() throws Exception {
+    click("Vault");
+    assertNotNull(a.windowRoot.findViewWithTag("navigation-rail"));
+    assertNull(a.windowRoot.findViewWithTag("bottom-navigation"));
+    for (String label : AppNavigation.LABELS) assertTrue(visible(label));
+    capture("wide-rail");
+  }
+
+  @Test
+  public void vaultTabRemembersItemTypeWithinSession() {
+    suite();
+    click("Cards");
+    click("Notes");
+    click("Vault");
+    assertTrue(visible("Everyday card"));
+    assertFalse(visible("Example account"));
+    assertTrue(visible("Add card"));
+    click("Codes");
+    click("Vault");
+    assertTrue(visible("Add card"));
+    assertTrue(a.isUnlocked());
+  }
+
+  @Test
+  public void changingLayoutWidthPreservesEditorAndSession() {
+    suite();
+    open("Example account");
+    click("Edit");
+    EditText name =
+        (EditText)
+            views(root()).stream()
+                .filter(
+                    v -> v instanceof EditText && "Title".contentEquals(((EditText) v).getHint()))
+                .findFirst()
+                .orElseThrow();
+    name.setText("Saved through resize");
+    android.content.res.Configuration configuration =
+        new android.content.res.Configuration(a.getResources().getConfiguration());
+    configuration.screenWidthDp = 800;
+    a.getResources().updateConfiguration(configuration, a.getResources().getDisplayMetrics());
+    a.onConfigurationChanged(configuration);
+    assertTrue(a.isUnlocked());
+    assertNotNull(a.windowRoot.findViewWithTag("navigation-rail"));
+    a.onBackPressed();
+    assertTrue(visible("Saved through resize"));
+  }
+
+  @Test
+  public void lockingRemovesGlobalNavigation() {
+    a.lockNow();
+    assertNull(a.windowRoot.findViewWithTag("bottom-navigation"));
+    assertNull(a.windowRoot.findViewWithTag("navigation-rail"));
+    assertFalse(a.isUnlocked());
+  }
+
+  @Test
   public void masterRotationPreservesItemsAndOldBackup() throws Exception {
     byte[] old = new VaultStore(a).read();
     Field f = MainActivity.class.getDeclaredField("key");
     f.setAccessible(true);
     byte[] held = (byte[]) f.get(a);
-    click("Security");
+    click("Settings");
     click("Change master password");
     AlertDialog verify = ShadowAlertDialog.getLatestAlertDialog();
     EditText p =

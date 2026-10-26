@@ -1,6 +1,6 @@
 # Security model
 
-Cairn 0.3.0 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn 0.6.0 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 
@@ -35,7 +35,9 @@ Biometrics add an access route and extend trust to the biometric/Keystore implem
 
 ## Session, UI and persistence
 
-The app locks on ordinary pause, screen-off, top-activity loss in multi-window mode or 60 idle seconds. A file picker or the internal QR scanner launched by the unlocked vault receives a bounded 60-second session handoff. Pending edits are saved, revealed fields masked and the background interface hidden before leaving. The one-minute timer and screen-off receiver remain active. Unrelated external activities cannot receive this exception. If the process dies or the handoff expires, results wait for another unlock. While an owned picker is open, Android does not reliably distinguish switching to another app from continuing in that picker; the session can remain in memory until the deadline or screen-off. Navigation history contains only destinations and search context, is never persisted, and is cleared on lock/destroy. Session epochs discard late password/biometric/import results. Owned key/password/plaintext/attachment arrays are overwritten where practical; model references and interface text are cleared. `String`, Android, `Editable`, `Cipher`, keyboard and GC can retain other copies. Complete RAM erasure is not promised. An already-running KDF may finish after lock, then its result is wiped.
+The app locks on ordinary pause, screen-off, top-activity loss in multi-window mode or 60 idle seconds. A file picker or the internal QR scanner launched by the unlocked vault receives a bounded 60-second session handoff. Pending non-password edits are saved, revealed fields masked and the background interface hidden before leaving. The one-minute timer and screen-off receiver remain active. Unrelated external activities cannot receive this exception. If the process dies or the handoff expires, results wait for another unlock. While an owned picker is open, Android does not reliably distinguish switching to another app from continuing in that picker; the session can remain in memory until the deadline or screen-off. Navigation history contains only destinations and search context, is never persisted, and is cleared on lock/destroy. Session epochs discard late password/biometric/import results. Owned key/password/plaintext/attachment arrays are overwritten where practical; model references and interface text are cleared. `String`, Android, `Editable`, `Cipher`, keyboard and GC can retain other copies. Complete RAM erasure is not promised. An already-running KDF may finish after lock, then its result is wiped.
+
+The main navigation shell is absent from locked and autofill gates. Tab changes save valid non-password edits and mask revealed fields. Password input remains an in-memory draft until an explicit save; leaving the editor prompts for Save or Discard, and locking scrubs it. Password history and password-change dates advance only on deliberate saves or restores. Rotation preserves the unsaved password in memory while the unlocked editor is rebuilt. The Codes page intentionally displays current verification codes; the seed remains hidden, and navigation, handoffs and locking clear or mask the displayed values.
 
 Secrets are excluded from saved state, logs, notifications, analytics and Android backups. Ciphertext is stored in private `noBackupFilesDir`. Inputs disable content capture/autofill where supported, implicit copy/cut/share and personalised keyboard learning. Explicit password-suite copy remains available.
 
@@ -62,6 +64,14 @@ QR frames are `CAIRNQR1:<sha256>:<count>:<index>:<base64>`, maximum 128 frames o
 Whole-vault copying preserves the original password. Item copies use an independent transfer password and fresh salt. No password/key is in a QR frame. There is no revocation, expiry, forward secrecy, continuous sync, conflict resolution or anti-rollback protection; old valid backups remain restorable.
 
 TOTP follows RFC 6238 for SHA-1/256/512, 6/8 digits and 30/60-second periods, using the phone clock and a supplied secret. Storing seeds with passwords puts both factors behind the same vault access. A separate authenticator keeps them separate. Password-health flags use local heuristics and make no breach or cracking-time claim.
+
+## Wi-Fi sync
+
+Sync is off until a computer is paired. Devices pair by comparing a six-digit code derived from the Noise XX handshake hash and committed nonces. After pairing, a device accepts only the static keys it paired with. The sync identity key and per-device merge state live in `sync.cairn`, encrypted with the vault key, and never enter backups or transfers. Sockets open only to private, link-local, loopback, carrier-grade NAT and IPv6 unique-local addresses; phones never listen. Received records pass the vault's strict decoder and apply only to an unchanged vault version. Sync stops and its keys are wiped when the vault locks. A changed master password re-encrypts `sync.cairn`, so pairings survive. Paired devices are fully trusted with vault contents; remove retired devices. The phone now declares `INTERNET`, which Android requires for local sockets. Details and limits: [SYNC.md](SYNC.md).
+
+## Desktop
+
+The Windows/Linux app shares the vault format and cryptography (Rust: `argon2`, `aes-gcm`, `snow`). It locks on Windows session lock, optional minimise, idle timeout and explicit Lock, and drops the key and records on lock. On Windows its window is excluded from capture. The clipboard copy is kept out of clipboard history where supported and cleared after 30 seconds if unchanged. Files are written atomically with readback verification and owner-only permissions on Linux. The operating system, graphics stack, input methods and other programs running as the user remain trusted. See [desktop/README.md](desktop/README.md).
 
 ## Release
 

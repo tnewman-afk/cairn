@@ -1,0 +1,61 @@
+# Cairn for Windows and Linux
+
+The desktop edition of Cairn: the same encrypted notes and password vault as the Android app, with the same look, file format and security rules. It also syncs with your phone over Wi-Fi.
+
+It is a single native executable written in Rust (egui with OpenGL, no web view or runtime). A release build is about 7 MB. It starts quickly and redraws only on input or a running timer, so it uses no CPU while idle.
+
+## Run
+
+Windows 10/11 (x64): run `cairn.exe` from the **Desktop build** workflow artifact, or build it yourself (below). Windows SmartScreen may warn because the preview is not code-signed.
+
+CI validates tests, release builds and checksums even when GitHub's artifact storage quota prevents downloads. Upload failures appear as warnings in the run summary. In that case, use a retained preview in `dist/` or build the desired commit locally.
+
+Linux (x64, X11 or Wayland, OpenGL 2+): run `cairn`. File dialogs use the desktop portal (`xdg-desktop-portal`), which current GNOME and KDE desktops provide.
+
+Your vault is stored in:
+
+- Windows: `%LOCALAPPDATA%\Cairn\vault.cairn`
+- Linux: `~/.local/share/cairn/vault.cairn` (folder mode 700, files 600)
+
+`sync.cairn` (sync identity and paired devices) and `settings.txt` (non-secret preferences) live beside it. Set `CAIRN_DATA_DIR` to use another folder.
+
+## Moving in
+
+- **From your phone:** create a notebook on the computer, then pair it with the phone (**Settings > Devices and sync**). Everything copies across and stays in step. See [SYNC.md](../SYNC.md).
+- **Or from a backup:** on the first screen choose **Open encrypted backup** and pick a `.cairn` file saved by the phone. It opens with the phone's master password.
+
+## What matches the phone
+
+- Same pages and wording: Vault (Passwords, Cards, Identities, Documents, Secure notes, Custom, Favourites, Trash), Folders, Notes, Codes and Tools, with Settings in the page header. On wide windows the list and the item sit side by side.
+- Same palette, Noto Serif headings, Roboto text and rounded cards, rendered from the phone's colour values and icon geometry.
+- Same vault format: `CAIRN001`, Argon2id v1.3 (64 MiB, t=3, p=1), AES-256-GCM with the header authenticated, and the expanded record format with the same limits. Files move between devices either way.
+- Secrets hidden until **Show**, re-masked after 15 seconds. **Copy** warns first, keeps the value out of Windows clipboard history and cloud clipboard (and KDE's history), and clears Cairn's own copy after 30 seconds.
+- Passwords change only on **Save changes** or **Save and close**; leaving with an unsaved password asks Save, Discard or Keep editing. Other fields save after a 600 ms pause. Ten-version password history.
+- Generators (EFF word list), TOTP codes (SHA-1/256/512, 6/8 digits, 30/60 s), password health, document due dates, folders, attachments, NordPass/browser CSV import, verified CSV export, encrypted backups and encrypted item copies.
+
+## Desktop security
+
+- Locks when the computer locks (Windows), when minimised (optional), after 1–30 idle minutes (default 5) and on **Lock**. Locking drops the key and records from memory (zeroised where Rust owns the bytes) and stops sync.
+- On Windows the window is excluded from screenshots, recordings and screen sharing (`WDA_EXCLUDEFROMCAPTURE`), like the phone's secure window. Linux has no equivalent.
+- Unlock attempts back off after failures. Writes go to a temporary file that is synced and renamed, then read back and compared, with recovery from an interrupted rename.
+- Copy and cut are disabled in password fields.
+
+The same limits apply as on the phone: a compromised computer or a malicious program running as you can read an unlocked vault, and the operating system, graphics driver and input methods may keep copies of text. See [SECURITY.md](../SECURITY.md).
+
+## Build
+
+Install Rust (stable, via rustup). On Windows the MSVC build tools are required.
+
+```sh
+cd desktop
+cargo test --workspace
+cargo build --release -p cairn
+```
+
+The binary is `target/release/cairn(.exe)`. Linux builds need no system development packages: windowing, OpenGL, clipboard and dialogs are loaded at run time.
+
+Layout:
+
+- `crates/cairn-core`: vault format, crypto, tools, CSV, TOTP and the sync engine (Noise channel, discovery, merge, pairing). No interface code.
+- `crates/cairn-desktop`: the egui application.
+- `testdata`: fixtures shared with the Android tests (Noise vectors, a record and a vault written by Rust).

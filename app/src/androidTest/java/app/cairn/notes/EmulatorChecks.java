@@ -39,18 +39,24 @@ public final class EmulatorChecks extends Instrumentation {
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       unlock();
       require(visible("Emulator note"), "Notes opens by default");
-      click("Security");
+      click("Settings");
       back();
       require(
           unlocked() && visible("Emulator note"), "Back from Notes settings preserves the session");
-      click("Transfer");
+      click("Tools");
+      click("Encrypted backup / transfer");
       back();
-      require(unlocked() && visible("Emulator note"), "Back from transfer returns to Notes");
+      require(unlocked() && visible("Generator"), "Back from transfer returns to Tools");
       click("Vault");
       require(
-          visible("Your vault") && !visible("Daily debit card"),
-          "Vault home shows dedicated sections");
+          visible("Add login") && !visible("Daily debit card"),
+          "Vault opens directly to saved passwords");
       capture("vault-home");
+      require(
+          activity.windowRoot.findViewWithTag("bottom-navigation") != null,
+          "Phone has a persistent bottom navigation bar");
+      for (String label : AppNavigation.LABELS)
+        require(visible(label), label + " is directly accessible");
       click("Cards");
       require(
           visible("Daily debit card") && !visible("Email account"),
@@ -60,15 +66,48 @@ public final class EmulatorChecks extends Instrumentation {
       click("Daily debit card");
       click("Edit");
       setInput("Cardholder", "Updated cardholder");
+      main(
+          () -> {
+            EditText field =
+                (EditText)
+                    views(activity.root).stream()
+                        .filter(
+                            v ->
+                                v instanceof EditText
+                                    && "Cardholder".contentEquals(((EditText) v).getHint()))
+                        .findFirst()
+                        .orElseThrow();
+            field.requestFocus();
+            ((android.view.inputmethod.InputMethodManager)
+                    activity.getSystemService(Context.INPUT_METHOD_SERVICE))
+                .showSoftInput(field, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+          });
+      waitFor(
+          () -> {
+            AtomicReference<Boolean> visible = new AtomicReference<>(false);
+            main(
+                () ->
+                    visible.set(
+                        activity.root.getRootWindowInsets().isVisible(WindowInsets.Type.ime())));
+            return visible.get();
+          },
+          "Editor keyboard did not open");
+      require(
+          activity.windowRoot.findViewWithTag("bottom-navigation").getVisibility() == View.GONE,
+          "Bottom bar makes room for the editor keyboard");
+      capture("editor-keyboard");
       back();
       require(
           unlocked() && visible("Updated cardholder"),
           "Editor Back saves and returns to card details");
+      require(
+          activity.windowRoot.findViewWithTag("bottom-navigation").getVisibility() == View.VISIBLE,
+          "Bottom navigation returns after keyboard dismissal");
       back();
       require(unlocked() && visible("Add card"), "Details Back returns to Cards");
       gestureBack();
       require(
-          unlocked() && visible("Your vault"), "Android edge Back gesture returns to vault home");
+          unlocked() && visible("Add login"), "Android edge Back gesture returns to vault home");
       click("Passwords");
       require(visible("Email account") && !visible("Daily debit card"), "Passwords excludes cards");
       click("Email account");
@@ -83,22 +122,91 @@ public final class EmulatorChecks extends Instrumentation {
           "Automatic masking resets the reveal button");
       capture("password-details");
       back();
+      // Deliberate saves, not typing pauses, define password history.
+      click("Email account");
+      click("Edit");
+      setInput("Password", "Partial");
+      SystemClock.sleep(900);
+      setInput("Password", "Completed emulator password!46");
+      SystemClock.sleep(900);
+      require(
+          loginNote().history.isEmpty()
+              && loginNote().field("password").equals("Emulator!login-secret-45"),
+          "Typing pauses do not commit passwords or history");
+      capture("password-save");
+      click("Save changes");
+      require(
+          loginNote().history.size() == 1
+              && loginNote().history.get(0).value.equals("Emulator!login-secret-45"),
+          "Explicit Save records exactly one previous password");
+      click("Save changes");
+      require(loginNote().history.size() == 1, "Repeated Save does not duplicate history");
+      setInput("Password", "Unfinished next password");
+      click("Folders");
+      main(() -> (activeDialog()).getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
+      require(
+          loginNote().field("password").equals("Completed emulator password!46")
+              && loginNote().history.size() == 1,
+          "Discard leaves saved password and history intact");
+      click("New folder");
+      main(
+          () -> {
+            AlertDialog dialog = activeDialog();
+            EditText name =
+                (EditText)
+                    views(dialog.getWindow().getDecorView()).stream()
+                        .filter(v -> v instanceof EditText)
+                        .findFirst()
+                        .orElseThrow();
+            name.setText("Travel");
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+          });
+      require(visible("Add existing items"), "New folder opens its own contents page");
+      click("Add existing items");
+      main(
+          () -> {
+            AlertDialog dialog = activeDialog();
+            ListView list = dialog.getListView();
+            for (int i = 0; i < list.getCount(); i++)
+              if (list.getItemAtPosition(i).toString().startsWith("Email account")
+                  || list.getItemAtPosition(i).toString().startsWith("Daily debit card"))
+                list.performItemClick(list.getChildAt(i), i, list.getItemIdAtPosition(i));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+          });
+      require(
+          visible("Email account") && visible("Daily debit card") && !visible("Passport"),
+          "Folders show assigned passwords and cards together");
+      capture("folder-contents");
+      click("Daily debit card");
       back();
+      require(
+          visible("Add existing items") && visible("Email account"),
+          "Item Back preserves the folder context");
+      back();
+      require(visible("Travel") && visible("2 items"), "Folder home shows membership counts");
+      capture("folders-home");
+      click("Vault");
       for (String section :
           new String[] {
-            "Identities",
-            "Secure notes",
-            "Documents",
-            "Custom items",
-            "Authenticator",
-            "Favourites",
-            "Trash"
+            "Identities", "Secure notes", "Documents", "Custom", "Codes", "Favourites", "Trash"
           }) {
         click(section);
         require(unlocked() && visible(section), section + " opens as its own page");
         back();
-        require(visible("Your vault"), section + " returns to vault home");
+        require(visible("Add login"), section + " returns to vault home");
       }
+      click("Codes");
+      require(
+          visible("Copy code") && visible("New code in"), "Codes appear without opening details");
+      capture("codes");
+      click("Tools");
+      click("Generator");
+      require(
+          visible("Generate") && activity.windowRoot.findViewWithTag("bottom-navigation") != null,
+          "Generator is a dedicated page with navigation");
+      capture("generator");
+      back();
+      capture("tools");
       click("Tools");
       click("Password health");
       back();
@@ -112,26 +220,49 @@ public final class EmulatorChecks extends Instrumentation {
           unlocked() && visible("Import encrypted Cairn file"),
           "Canceling the picker returns to the same Tools page");
       back();
-      click("Security");
+      click("Settings");
       chooseStartup(1);
       capture("preferences");
       main(() -> activity.lockNow());
       unlock();
-      require(visible("Your vault"), "Password manager startup preference is honored after unlock");
-      main(() -> activity.finish());
-      waitForIdleSync();
-      activity =
-          (MainActivity)
-              startActivitySync(
-                  new Intent(getTargetContext(), MainActivity.class)
-                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      require(visible("Add login"), "Password manager startup preference is honored after unlock");
+      restartActivity();
       unlock();
-      require(visible("Your vault"), "Startup preference survives activity restart");
-      click("Security");
+      require(visible("Add login"), "Startup preference survives activity restart");
+      // Exercise the opt-in window separately from the immediate-lock navigation fixtures.
+      main(() -> SessionGrace.setSeconds(activity, 15));
+      main(() -> activity.lockNow());
+      unlock();
+      restartActivity();
+      waitFor(this::unlocked, "Enabled grace did not reopen the vault after activity restart");
+      require(visible("Add login"), "Enabled grace reopens the saved startup page without a prompt");
+      main(() -> activity.lockNow());
+      require(
+          !unlocked() && visible("Unlock notebook"), "Explicit Lock clears the grace window");
+      main(() -> SessionGrace.setSeconds(activity, 0));
+      unlock();
+      click("Settings");
       chooseStartup(0);
       main(() -> activity.lockNow());
       unlock();
       require(visible("Emulator note"), "Notes can be restored as the startup page");
+      main(
+          () ->
+              activity.setRequestedOrientation(
+                  android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+      waitFor(
+          () -> activity.windowRoot.findViewWithTag("navigation-rail") != null,
+          "Landscape did not adapt to the navigation rail");
+      require(unlocked() && visible("Emulator note"), "Rotation preserves the page and session");
+      capture("landscape-rail");
+      main(
+          () ->
+              activity.setRequestedOrientation(
+                  android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+      waitFor(
+          () -> activity.windowRoot.findViewWithTag("bottom-navigation") != null,
+          "Portrait did not restore bottom navigation");
+      require(unlocked(), "Portrait restores the bottom bar without locking");
       // A normal Home/background transition must still lock; this is not the picker exception.
       systemKey(KeyEvent.KEYCODE_HOME);
       waitFor(() -> !active(), "Home did not background Cairn");
@@ -158,12 +289,28 @@ public final class EmulatorChecks extends Instrumentation {
     }
   }
 
+  private Note loginNote() {
+    return activity.notes.stream().filter(n -> n.type.equals("login")).findFirst().orElseThrow();
+  }
+
+  private AlertDialog activeDialog() {
+    try {
+      java.lang.reflect.Field field = MainActivity.class.getDeclaredField("activeDialog");
+      field.setAccessible(true);
+      return (AlertDialog) field.get(activity);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   private void seed() throws Exception {
     Context context = getTargetContext();
     for (File file : Objects.requireNonNull(context.getNoBackupFilesDir().listFiles())) {
       if (!file.delete()) throw new IOException("Could not reset emulator fixture");
     }
     context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).edit().clear().commit();
+    // These flows assert immediate locking. Do not inherit the production 45-second grace default.
+    SessionGrace.setSeconds(context, 0);
     List<Note> notes = new ArrayList<>();
     String[] types = {"note", "login", "card", "identity", "document", "custom"};
     String[] titles = {
@@ -202,13 +349,23 @@ public final class EmulatorChecks extends Instrumentation {
     }
   }
 
+  private void restartActivity() {
+    main(() -> activity.finish());
+    waitForIdleSync();
+    activity =
+        (MainActivity)
+            startActivitySync(
+                new Intent(getTargetContext(), MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  }
+
   private void unlock() throws Exception {
     waitFor(this::active, "Cairn did not receive window focus");
     main(
         () -> {
           EditText password =
               (EditText)
-                  views(activity.root).stream()
+                  views(activity.windowRoot).stream()
                       .filter(v -> v instanceof EditText)
                       .findFirst()
                       .orElseThrow();
@@ -247,9 +404,14 @@ public final class EmulatorChecks extends Instrumentation {
     main(
         () -> {
           View found =
-              views(activity.root).stream()
+              views(activity.windowRoot).stream()
                   .filter(
                       v -> v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+                  .filter(
+                      v ->
+                          v.isClickable()
+                              || v.getParent() instanceof View
+                                  && ((View) v.getParent()).isClickable())
                   .findFirst()
                   .orElseThrow(
                       () -> new AssertionError("Missing control: " + text + "; " + screenText()));
@@ -263,7 +425,7 @@ public final class EmulatorChecks extends Instrumentation {
     main(
         () ->
             ((EditText)
-                    views(activity.root).stream()
+                    views(activity.windowRoot).stream()
                         .filter(
                             v ->
                                 v instanceof EditText
@@ -278,7 +440,7 @@ public final class EmulatorChecks extends Instrumentation {
     main(
         () ->
             result.set(
-                views(activity.root).stream()
+                views(activity.windowRoot).stream()
                     .anyMatch(
                         v ->
                             v instanceof TextView
@@ -313,7 +475,7 @@ public final class EmulatorChecks extends Instrumentation {
 
   private String screenText() {
     StringBuilder text = new StringBuilder("unlocked=" + activity.isUnlocked());
-    for (View v : views(activity.root))
+    for (View v : views(activity.windowRoot))
       if (v instanceof TextView && !(v instanceof EditText))
         text.append(" | ").append(((TextView) v).getText());
     return text.toString();

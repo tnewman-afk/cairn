@@ -9,7 +9,12 @@ public final class VaultStore {
   private final AtomicFile file;
 
   public VaultStore(Context context) {
-    file = new AtomicFile(new File(context.getNoBackupFilesDir(), "vault.cairn"));
+    this(context, "vault.cairn");
+  }
+
+  /** Another encrypted file in the same private, non-backed-up directory (sync.cairn). */
+  public VaultStore(Context context, String name) {
+    file = new AtomicFile(new File(context.getNoBackupFilesDir(), name));
   }
 
   public boolean exists() {

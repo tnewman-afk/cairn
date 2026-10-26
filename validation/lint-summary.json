@@ -1,9 +1,9 @@
-{
-  "AndroidGradlePluginVersion": 1,
-  "DiscouragedApi": 1,
-  "LockedOrientationActivity": 1,
-  "OldTargetApi": 1,
-  "SetTextI18n": 45,
-  "UnusedAttribute": 1,
-  "UseRequiresApi": 4
+﻿{
+    "AndroidGradlePluginVersion":  1,
+    "DiscouragedApi":  1,
+    "LockedOrientationActivity":  1,
+    "OldTargetApi":  1,
+    "SetTextI18n":  47,
+    "UnusedAttribute":  1,
+    "UseRequiresApi":  4
 }

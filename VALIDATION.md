@@ -1,29 +1,27 @@
-# Validation for Cairn 0.3.0
+# Validation for Cairn 0.5.0
 
-Checked on 23 October 2026 against the source and APK in this branch. Built and tested in [GitHub Actions](https://github.com/tnewman-afk/cairn/actions/runs/39940439594), then signed locally with the retained development key. All 19 non-signature APK entries remained identical by SHA-256 after signing.
+Checked on 24 October 2026. [Build and test run](https://github.com/tnewman-afk/cairn/actions/runs/40113658517). The APK was signed locally with the retained development key. All 19 non-signature entries remain identical by SHA-256 to the CI-tested APK.
 
 | Check | Result |
 | --- | --- |
-| Clean Gradle build | Passed |
-| Unit/lifecycle tests | 96 passed; no failures, errors or skips |
-| Android 15 emulator | 34 user-flow assertions passed |
-| Android lint | 0 errors; 54 warnings |
-| Signature | v2 and v3 verified; ZIP alignment verified |
-| Package | app.cairn.notes, version 0.3.0 (4) |
-| Android | Minimum API 26, compile/target API 35 |
-| Internet permission | Absent |
-| Debugging | Disabled; no debuggable/testOnly attributes |
-| Update identity | Same certificate as completed 0.2.0 and 0.2.1 |
+| Clean build | Passed |
+| Unit/lifecycle tests | 111 passed, no failures/errors/skips |
+| Android 15 emulator | 54 assertions passed |
+| Lint | 0 errors, 56 warnings |
+| Signature/alignment | v2/v3 verified, ZIP alignment verified |
+| Package | app.cairn.notes, version 0.5.0 (6) |
+| SDK | min 26, compile/target 35 |
+| INTERNET permission | Absent |
+| Debugging/test-only flags | Absent |
+| Update certificate | Same as completed 0.2.0–0.4.0 |
 
-## Automated coverage
-
-| Suite | Tests | Failures/errors |
+| Test suite | Tests | Failures/errors |
 | --- | --- | --- |
 | BiometricUnlockTest | 5 | 0 |
 | CsvVaultTest | 9 | 0 |
 | DevicePolicyTest | 6 | 0 |
 | NoteCodecTest | 8 | 0 |
-| PasswordSuiteUiTest | 17 | 0 |
+| PasswordSuiteUiTest | 32 | 0 |
 | PasswordToolsTest | 8 | 0 |
 | QrTransferTest | 9 | 0 |
 | SecurityLifecycleTest | 10 | 0 |
@@ -31,20 +29,14 @@ Checked on 23 October 2026 against the source and APK in this branch. Built and 
 | VaultCryptoTest | 8 | 0 |
 | VaultSuiteCodecTest | 9 | 0 |
 
-Tests cover encryption and malformed input, codec limits, CSV parsing/confirmation, QR assembly, password generation/history, RFC 6238 TOTP vectors, biometric cipher ordering and key policy, autofill bindings, clipboard expiry, save/lock behavior and password rotation. Navigation checks cover dedicated sections, nested Back routes, immediate Hide and automatic masking, persistent startup preferences, picker cancellation and selected encrypted files, timeout, screen-off and rejection of unrelated activity handoffs.
+The expanded UI tests check password typing pauses, explicit saves and idempotent repeated saves; encrypted storage on lock; Save/Discard/Keep editing on exit; unsaved password preservation on width changes; folder membership across passwords, cards and notes; counts, search and Back context; rename, duplicate rejection and deletion preserving items; moving items and folder inheritance on creation. Existing encryption, biometrics, codecs, clipboard, autofill, imports, navigation and lifecycle tests remain included.
 
-The emulator uses Android 15 AOSP x86_64 with a Pixel 7 Pro profile, 1080×2400 and 420 dpi, with gesture navigation. It installs the real APK and a separate instrumentation package. Fake encrypted fixtures are seeded only after an emulator hardware check. It checks section isolation, saving on Back, the actual edge Back gesture, Show/Hide and 15-second masking, category/tool routes, a real DocumentsUI picker and cancellation, preference changes across lock and activity restart, and locking on ordinary Home/backgrounding. Production screenshot protection remains enabled; screenshots are rendered from the app's own decor with fake data and were inspected visually. The test source is in `app/src/androidTest/`, and `validation/emulator-results.txt` lists each assertion.
+The real Android 15 AOSP x86_64 emulator uses a Pixel 7 Pro profile at 1080×2400 and 420 dpi. It checks password saves and history, folder creation, mixed membership, counts and Back context, together with the existing keyboard, real edge Back, DocumentsUI picker cancellation, startup preference, portrait/landscape rail and ordinary background lock flows. The harness refuses physical hardware and contains fake fixtures. Proof images draw the app's decor; secure screenshot protection stays enabled and separate system windows such as the keyboard are not part of these images.
 
-Lint warnings remain for English/text concatenation, API annotations, scanner orientation, a legacy colour API and pinned SDK/plugin versions. No lint baseline or error suppression was added. The compact counts and exact test cases are in `validation/`; full reports and emulator screenshots are in the delivered validation archive.
+The folder home, contents and password-save layouts are inspected visually. Full test XML, lint, emulator logs and screenshots are retained in the validation archive. Actions storage was full; temporary report-delivery branches are removed after preserving the files, and the final workflow uses read-only repository permissions.
 
-## Artifact identity
+APK SHA-256: `736b93c06c8abad071a6a407297a11dd2a5663e234b5c119177f8b3395ce52f3`
 
-APK SHA-256: `3d930c75616053360f9774d454f67bf263fc15a379d016a2c3452177a0bce02d`
+Certificate SHA-256: `27ba03c6d0773d4ced6b038c576946c9b99d91749ecbb50ade7e692ad42637ec`
 
-Development certificate SHA-256: `27ba03c6d0773d4ced6b038c576946c9b99d91749ecbb50ade7e692ad42637ec`
-
-The private signing key remains outside Git. See SIGNING.md for update identity and earlier previews. Actions artifact storage was full, so delivery files were recovered through temporary development branches. The permanent workflow has read-only repository permission and normal report uploads; upload failures are reported separately from validation failures.
-
-## Limits of verification
-
-This is a development preview without an independent security audit. The emulator does not validate Xiaomi fingerprint/Keystore hardware, manufacturer rendering or physical camera transfer. Retest biometric enrollment/unlock on the Xiaomi after updating. Physical autofill, provider-specific file operations, clipboard/keyboard/accessibility behavior, process death, low storage and interrupted writes still need device testing. The picker handoff is bounded to one minute; screen-off still locks. Ordinary app backgrounding still locks immediately.
+The private signing key stays outside Git and the source archive. This is a development preview without an independent security audit. Xiaomi fingerprint/Keystore hardware, camera transfer, cross-app autofill and provider-specific storage still require device validation. Existing history is retained; the correction controls future saves.

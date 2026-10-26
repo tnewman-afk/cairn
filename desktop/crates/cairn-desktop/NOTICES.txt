@@ -1,0 +1,25 @@
+Cairn desktop is MIT licensed. It is built with these open-source components:
+
+egui, eframe, epaint, emath, ecolor (MIT OR Apache-2.0) - interface
+winit, glutin, glow (Apache-2.0 OR MIT) - windowing and OpenGL
+accesskit (MIT OR Apache-2.0) - accessibility
+rfd (MIT) - native file dialogs
+arboard (MIT OR Apache-2.0) - clipboard
+snow (Apache-2.0 OR MIT) - Noise protocol
+curve25519-dalek (BSD-3-Clause) - X25519
+chacha20poly1305, aes-gcm, argon2, sha1, sha2, hmac (MIT OR Apache-2.0) - RustCrypto
+rand, getrandom (MIT OR Apache-2.0) - secure random numbers
+zeroize, subtle (MIT OR Apache-2.0 / BSD-3-Clause) - memory hygiene
+mdns-sd, if-addrs (MIT OR Apache-2.0) - local network discovery
+uuid, time, directories, percent-encoding (MIT OR Apache-2.0)
+windows-sys (MIT OR Apache-2.0) - Windows APIs
+
+Fonts
+Roboto and Roboto Mono, Copyright 2011 The Roboto Project Authors - SIL Open Font License 1.1
+Noto Serif, Copyright 2022 The Noto Project Authors - SIL Open Font License 1.1
+Ubuntu, Noto Emoji and emoji-icon-font bundled with egui - Ubuntu Font Licence 1.0 / OFL 1.1 / MIT
+
+Word list
+EFF Large Wordlist, Electronic Frontier Foundation - CC BY 3.0 US
+
+Full licence texts are distributed with each component's source.

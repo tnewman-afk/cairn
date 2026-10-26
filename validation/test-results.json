@@ -1,197 +1,212 @@
-[
-  {
-    "suite": "app.cairn.notes.BiometricUnlockTest",
-    "tests": 5,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "aDifferentCryptoObjectCannotEnableBiometrics",
-      "unsuccessfulScanAndPromptErrorNeverUseTheCipher",
-      "unlockWaitsForAuthenticationAndStillAuthenticatesTheHeader",
-      "enrollmentWaitsForAuthenticationBeforeAadAndPersistsReadableWrapper",
-      "cancellationWipesPendingKeyAndIgnoresLateSuccess"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.CsvVaultTest",
-    "tests": 9,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "customFieldVisibilityAndLiteralFormulasPreserved",
-      "quotesNewlinesAndBomRoundTrip",
-      "exportExcludesTrashHistoryAttachmentsAndBindings",
-      "duplicateHeadersRejected",
-      "sizeBoundEnforced",
-      "inconsistentColumnsRejected",
-      "unknownFieldsHiddenAndAppBindingsIgnored",
-      "malformedQuotesRejected",
-      "nordPassColumnsMapCardsAndLogins"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.DevicePolicyTest",
-    "tests": 6,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "clipboardExpiresOwnCopyAndPreservesNewCopy",
-      "autofillRequiresExactLiveLoginBinding",
-      "authActivityPrivateAndServiceSystemBound",
-      "missingHardwareDoesNotEnableBiometrics",
-      "biometricKeyNeedsStrongPerUseAuthentication",
-      "strongBoxPreferredSpec"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.NoteCodecTest",
-    "tests": 8,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "malformedPayloadsFailWithoutAllocatingFromAttackerLength",
-      "duplicateIdsRejected",
-      "emptyNotebookRoundTrip",
-      "trailingBytesRejected",
-      "oversizeTitleRejected",
-      "excessiveCountRejected",
-      "preservesAllEncryptedMetadata",
-      "negativeCountRejected"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.PasswordSuiteUiTest",
-    "tests": 17,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "masterRotationPreservesItemsAndOldBackup",
-      "singleLineSecretFieldsKeepPasswordMask",
-      "selectedEncryptedFileContinuesWithoutUnlockingDestinationAgain",
-      "arbitraryExternalActivityCannotReceiveTheFilePickerGrace",
-      "ownedFilePickerReturnsToToolsWithoutUnlockingAgain",
-      "toolsRender",
-      "backgroundScrubsSuiteAndKey",
-      "defaultNotesAndAnimatedSwitcher",
-      "filePickerTimeoutStillLocksAndScrubsTheVault",
-      "backFromNotesSecurityAndTransferReturnsToNotes",
-      "passwordAndAuthenticatorRenderThenRehide",
-      "defaultScreenPreferenceSurvivesLockAndCanBeChangedBack",
-      "screenOffStillLocksDuringAnOwnedFilePicker",
-      "csvWaitsForUnlockAndConfirmation",
-      "cardDetailsMasked",
-      "editSavesBeforeLockAndPreservesHistory",
-      "backReturnsThroughCardsEditorDetailsAndSectionWithoutLocking"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.PasswordToolsTest",
-    "tests": 8,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "sensitiveFieldsClassified",
-      "digitsOnlyWorks",
-      "reviewFindsReuseButIgnoresTrash",
-      "passphraseUsesBoundedWordList",
-      "selectedGroupsAlwaysRepresented",
-      "independentCallsDiffer",
-      "emptyGroupsRejected",
-      "lengthLimitsEnforced"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.QrTransferTest",
-    "tests": 9,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "attackerFrameCountRejected",
-      "arbitraryQrRejected",
-      "hugeVaultUsesBackupInstead",
-      "incompleteTransferDoesNotProduceVault",
-      "transportHashNeverReplacesAuthentication",
-      "modifiedChunkFailsChecksum",
-      "multiFrameOutOfOrderAndDuplicates",
-      "mixedTransfersRejected",
-      "pureQrEncoderDecoderRoundTrip"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.SecurityLifecycleTest",
-    "tests": 10,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "importedNotebookIsWrittenOnlyAfterAuthentication",
-      "noInternetPermissionAndSecureWindow",
-      "transferCannotReplaceAnExistingNotebook",
-      "pausingClearsKeyAndPlaintextViews",
-      "topActivityLossLocksNotebook",
-      "editorFlushesBeforeBackgroundLock",
-      "transferPageExplainsPasswordRequirement",
-      "passwordWidgetIsClearedOnBackground",
-      "inactivityLocksNotebook",
-      "rejectedWritesLeavePreviousCiphertextReadable"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.TotpTest",
-    "tests": 7,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "rejectsMalformedBase32",
-      "sixDigitDefault",
-      "period60UsesCounter",
-      "rfcSha1",
-      "rfcSha256",
-      "rfcSha512",
-      "rejectsHotpDuplicateAndUnsupportedSettings"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.VaultCryptoTest",
-    "tests": 8,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "argon2idMatchesIndependentImplementation",
-      "hugeInputRejectedBeforeDecryption",
-      "encryptedRoundTripIncludesUnicode",
-      "wrongKeyCannotOpen",
-      "everySaveUsesDifferentNonce",
-      "truncationFails",
-      "everyByteIsAuthenticatedOrRejectedByParser",
-      "randomSaltChangesKeys"
-    ]
-  },
-  {
-    "suite": "app.cairn.notes.VaultSuiteCodecTest",
-    "tests": 9,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "cases": [
-      "rejectsUnknownType",
-      "rejectsExcessiveFields",
-      "rejectsNegativeDatesAndEmptyField",
-      "readsOriginalPayload",
-      "duplicateAttachmentIdsRejected",
-      "rejectsLargeAttachment",
-      "boundsPasswordHistory",
-      "completeItemRoundTrip",
-      "copyAndClearDoNotEraseOriginalAttachment"
-    ]
-  }
+﻿[
+    {
+        "suite":  "app.cairn.notes.BiometricUnlockTest",
+        "tests":  5,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "aDifferentCryptoObjectCannotEnableBiometrics",
+                      "unsuccessfulScanAndPromptErrorNeverUseTheCipher",
+                      "unlockWaitsForAuthenticationAndStillAuthenticatesTheHeader",
+                      "enrollmentWaitsForAuthenticationBeforeAadAndPersistsReadableWrapper",
+                      "cancellationWipesPendingKeyAndIgnoresLateSuccess"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.CsvVaultTest",
+        "tests":  9,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "customFieldVisibilityAndLiteralFormulasPreserved",
+                      "quotesNewlinesAndBomRoundTrip",
+                      "exportExcludesTrashHistoryAttachmentsAndBindings",
+                      "duplicateHeadersRejected",
+                      "sizeBoundEnforced",
+                      "inconsistentColumnsRejected",
+                      "unknownFieldsHiddenAndAppBindingsIgnored",
+                      "malformedQuotesRejected",
+                      "nordPassColumnsMapCardsAndLogins"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.DevicePolicyTest",
+        "tests":  6,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "clipboardExpiresOwnCopyAndPreservesNewCopy",
+                      "autofillRequiresExactLiveLoginBinding",
+                      "authActivityPrivateAndServiceSystemBound",
+                      "missingHardwareDoesNotEnableBiometrics",
+                      "biometricKeyNeedsStrongPerUseAuthentication",
+                      "strongBoxPreferredSpec"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.NoteCodecTest",
+        "tests":  8,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "malformedPayloadsFailWithoutAllocatingFromAttackerLength",
+                      "duplicateIdsRejected",
+                      "emptyNotebookRoundTrip",
+                      "trailingBytesRejected",
+                      "oversizeTitleRejected",
+                      "excessiveCountRejected",
+                      "preservesAllEncryptedMetadata",
+                      "negativeCountRejected"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.PasswordSuiteUiTest",
+        "tests":  32,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "generatorIsAPageWithPersistentNavigation",
+                      "resizingPreservesUnsavedPasswordWithoutCreatingHistory",
+                      "codesAreVisibleWithoutOpeningAccountDetails",
+                      "changingMainTabsSavesTheOpenEditor",
+                      "masterRotationPreservesItemsAndOldBackup",
+                      "singleLineSecretFieldsKeepPasswordMask",
+                      "selectedEncryptedFileContinuesWithoutUnlockingDestinationAgain",
+                      "lockingRemovesGlobalNavigation",
+                      "bottomNavigationIsAvailableFromItemDetailsAndMasksOnSwitch",
+                      "arbitraryExternalActivityCannotReceiveTheFilePickerGrace",
+                      "ownedFilePickerReturnsToToolsWithoutUnlockingAgain",
+                      "toolsRender",
+                      "backgroundScrubsSuiteAndKey",
+                      "defaultNotesAndAnimatedSwitcher",
+                      "changingLayoutWidthPreservesEditorAndSession",
+                      "leavingPasswordEditOffersSaveDiscardAndKeepEditing",
+                      "filePickerTimeoutStillLocksAndScrubsTheVault",
+                      "backFromNotesSecurityAndTransferReturnsToNotes",
+                      "passwordHistoryOnlyRecordsDeliberateSaves",
+                      "folderTabShowsCountsAndMixedItemTypes",
+                      "passwordAndAuthenticatorRenderThenRehide",
+                      "folderRenameRejectsDuplicateAndDeleteKeepsItems",
+                      "defaultScreenPreferenceSurvivesLockAndCanBeChangedBack",
+                      "screenOffStillLocksDuringAnOwnedFilePicker",
+                      "csvWaitsForUnlockAndConfirmation",
+                      "wideScreensUseAPersistentRail",
+                      "cardDetailsMasked",
+                      "unsavedPasswordCannotLeakIntoDiskOrHistoryOnLock",
+                      "explicitPasswordSaveSurvivesLockAndPreservesHistory",
+                      "itemsCanMoveFoldersAndNewItemsInheritFolder",
+                      "backReturnsThroughCardsEditorDetailsAndSectionWithoutLocking",
+                      "vaultTabRemembersItemTypeWithinSession"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.PasswordToolsTest",
+        "tests":  8,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "sensitiveFieldsClassified",
+                      "digitsOnlyWorks",
+                      "reviewFindsReuseButIgnoresTrash",
+                      "passphraseUsesBoundedWordList",
+                      "selectedGroupsAlwaysRepresented",
+                      "independentCallsDiffer",
+                      "emptyGroupsRejected",
+                      "lengthLimitsEnforced"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.QrTransferTest",
+        "tests":  9,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "attackerFrameCountRejected",
+                      "arbitraryQrRejected",
+                      "hugeVaultUsesBackupInstead",
+                      "incompleteTransferDoesNotProduceVault",
+                      "transportHashNeverReplacesAuthentication",
+                      "modifiedChunkFailsChecksum",
+                      "multiFrameOutOfOrderAndDuplicates",
+                      "mixedTransfersRejected",
+                      "pureQrEncoderDecoderRoundTrip"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.SecurityLifecycleTest",
+        "tests":  10,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "importedNotebookIsWrittenOnlyAfterAuthentication",
+                      "noInternetPermissionAndSecureWindow",
+                      "transferCannotReplaceAnExistingNotebook",
+                      "pausingClearsKeyAndPlaintextViews",
+                      "topActivityLossLocksNotebook",
+                      "editorFlushesBeforeBackgroundLock",
+                      "transferPageExplainsPasswordRequirement",
+                      "passwordWidgetIsClearedOnBackground",
+                      "inactivityLocksNotebook",
+                      "rejectedWritesLeavePreviousCiphertextReadable"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.TotpTest",
+        "tests":  7,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "rejectsMalformedBase32",
+                      "sixDigitDefault",
+                      "period60UsesCounter",
+                      "rfcSha1",
+                      "rfcSha256",
+                      "rfcSha512",
+                      "rejectsHotpDuplicateAndUnsupportedSettings"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.VaultCryptoTest",
+        "tests":  8,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "argon2idMatchesIndependentImplementation",
+                      "hugeInputRejectedBeforeDecryption",
+                      "encryptedRoundTripIncludesUnicode",
+                      "wrongKeyCannotOpen",
+                      "everySaveUsesDifferentNonce",
+                      "truncationFails",
+                      "everyByteIsAuthenticatedOrRejectedByParser",
+                      "randomSaltChangesKeys"
+                  ]
+    },
+    {
+        "suite":  "app.cairn.notes.VaultSuiteCodecTest",
+        "tests":  9,
+        "failures":  0,
+        "errors":  0,
+        "skipped":  0,
+        "cases":  [
+                      "rejectsUnknownType",
+                      "rejectsExcessiveFields",
+                      "rejectsNegativeDatesAndEmptyField",
+                      "readsOriginalPayload",
+                      "duplicateAttachmentIdsRejected",
+                      "rejectsLargeAttachment",
+                      "boundsPasswordHistory",
+                      "completeItemRoundTrip",
+                      "copyAndClearDoNotEraseOriginalAttachment"
+                  ]
+    }
 ]

@@ -8,3 +8,5 @@ local.properties
 *.cairn
 *.wrap
 *.pending
+desktop/target/
+!desktop/testdata/*.cairn
