@@ -30,6 +30,13 @@ final class NavigationHistory {
     current = new Entry(page, id, context[0], context[1], context[2]);
   }
 
+  /** Swaps the current page for another, returning to it when it is the page just left. */
+  void replace(String page, String id, String[] context) {
+    Entry last = previous.peekLast();
+    if (last != null && last.page.equals(page) && last.id.equals(id)) current = previous.removeLast();
+    else current = new Entry(page, id, context[0], context[1], context[2]);
+  }
+
   Entry back() {
     if (previous.isEmpty()) return null;
     current = previous.removeLast();

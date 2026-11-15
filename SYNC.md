@@ -32,7 +32,7 @@ This is what makes the four-items-on-the-phone, one-on-the-PC example come out r
 
 Items that were created separately but are identical (for example the same CSV imported on both devices before pairing) are detected by content when they are new on both sides. They collapse into one copy, keeping the smaller ID.
 
-Records open in an editor are left alone until the editor closes, so sync never changes text under your cursor. Password changes still need **Save changes**; sync never commits an unsaved password.
+Records open in an editor are left alone until the editor closes, so sync never changes text under your cursor. Password changes still need **Save**; sync never commits an unsaved password.
 
 Merging is three-way and keyed by content hashes, not clocks. A wrong clock on one device can only affect which side wins when both changed the same item; it never causes lost items or duplicates. Folder renames, Trash and favourites are ordinary record changes and merge the same way.
 

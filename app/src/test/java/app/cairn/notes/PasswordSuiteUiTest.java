@@ -232,7 +232,7 @@ public class PasswordSuiteUiTest {
         field.getTransformationMethod()
             instanceof android.text.method.PasswordTransformationMethod);
     capture("login-edit");
-    click("Save changes");
+    click("Save");
     controller.pause();
     assertFalse(a.isUnlocked());
     assertEquals("", field.getText().toString());
@@ -306,15 +306,21 @@ public class PasswordSuiteUiTest {
     inputByHint("Title").setText("Renamed while typing");
     ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
     assertEquals("Renamed while typing", login().title);
-    click("Save changes");
+    click("Save");
     assertEquals("New complete password!42", login().field("password"));
     assertEquals(1, login().history.size());
     assertEquals(original, login().history.get(0).value);
-    click("Save changes");
+    // Save lands on the item itself, with the secret masked again.
+    assertTrue(visible("Renamed while typing"));
+    assertTrue(visible("Edit"));
+    assertFalse(visible("New complete password!42"));
+    click("Edit");
+    click("Save");
     assertEquals(1, login().history.size());
-    password.setText("Second completed password!43");
+    click("Edit");
+    inputByHint("Password").setText("Second completed password!43");
     ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
-    click("Save and close");
+    click("Save");
     assertEquals(2, login().history.size());
     assertEquals("New complete password!42", login().history.get(0).value);
   }
@@ -385,7 +391,7 @@ public class PasswordSuiteUiTest {
     assertEquals("Still typing!42", inputByHint("Password").getText().toString());
     assertTrue(login().history.isEmpty());
     assertEquals("Example!test-credential-42", login().field("password"));
-    click("Save changes");
+    click("Save");
     assertEquals(1, login().history.size());
   }
 
@@ -470,7 +476,7 @@ public class PasswordSuiteUiTest {
     dialog().getListView().performItemClick(null, 0, 0);
     inputByHint("Title").setText("Travel account");
     inputByHint("Password").setText("Deliberately saved first password!42");
-    click("Save and close");
+    click("Save");
     Note item =
         a.notes.stream().filter(n -> n.title.equals("Travel account")).findFirst().orElseThrow();
     assertEquals("Travel", item.folder);
@@ -488,6 +494,66 @@ public class PasswordSuiteUiTest {
             .folder);
     a.onBackPressed();
     assertFalse(visible("Travel account"));
+  }
+
+  @Test
+  public void abandonedNewItemsAndNotesAreNeverStored() throws Exception {
+    byte[] before = new VaultStore(a).read();
+    click("New note");
+    a.onBackPressed();
+    suite();
+    click("Add login");
+    assertTrue(visible("New login"));
+    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+    click("Save");
+    assertTrue(visible("Add a name or some details first."));
+    a.onBackPressed();
+    assertTrue(atPasswords());
+    click("Add login");
+    a.lockNow();
+    assertArrayEquals(before, new VaultStore(a).read());
+    unlock();
+    assertEquals(3, a.notes.size());
+  }
+
+  @Test
+  public void newLoginCanRevealItsPasswordAndSaveShowsTheItem() throws Exception {
+    suite();
+    click("Add login");
+    inputByHint("Title").setText("Fresh account");
+    EditText password = inputByHint("Password");
+    password.setText("First typed");
+    ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+    password.setText("First typed, then finished!42");
+    assertTrue(
+        password.getTransformationMethod()
+            instanceof android.text.method.PasswordTransformationMethod);
+    click("Show");
+    assertFalse(
+        password.getTransformationMethod()
+            instanceof android.text.method.PasswordTransformationMethod);
+    click("Hide");
+    assertTrue(
+        password.getTransformationMethod()
+            instanceof android.text.method.PasswordTransformationMethod);
+    click("Generate strong password");
+    assertEquals(20, password.length());
+    assertFalse(
+        password.getTransformationMethod()
+            instanceof android.text.method.PasswordTransformationMethod);
+    password.setText("First typed, then finished!42");
+    capture("login-new");
+    click("Save");
+    assertTrue(visible("Fresh account"));
+    assertTrue(visible("Edit"));
+    assertFalse(visible("First typed, then finished!42"));
+    Note saved =
+        a.notes.stream().filter(n -> n.title.equals("Fresh account")).findFirst().orElseThrow();
+    assertEquals("First typed, then finished!42", saved.field("password"));
+    assertTrue(saved.history.isEmpty());
+    a.onBackPressed();
+    assertTrue(atPasswords());
+    assertTrue(visible("Fresh account"));
   }
 
   @Test

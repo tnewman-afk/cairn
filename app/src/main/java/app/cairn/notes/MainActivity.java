@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
   private TextView saveStatus;
   private Note editing;
   private boolean binding, dirty, resumed, busy, lostEdits;
+  private boolean offerBiometrics = true;
   private int generation;
   private long retryAfter;
   private int failures;
@@ -116,14 +117,27 @@ public class MainActivity extends Activity {
     }
     armLock();
     if (lostEdits) showSaveWarning();
-    else if (key == null) resumeGrace();
+    else if (key == null && !resumeGrace()) promptBiometrics();
+  }
+
+  @Override
+  protected void onStop() {
+    offerBiometrics = true;
+    super.onStop();
+  }
+
+  /** Goes straight to the biometric prompt, once each time Cairn comes to the foreground locked. */
+  private void promptBiometrics() {
+    if (!offerBiometrics || key != null || busy || !resumed || importBytes != null) return;
+    offerBiometrics = false;
+    if (biometricEnabled()) unlockWithBiometrics(true);
   }
 
   /** Reopens the vault without a prompt while the post-authentication grace window is open. */
-  private void resumeGrace() {
-    if (busy || externalRequest != -1 || store == null || !store.exists()) return;
+  private boolean resumeGrace() {
+    if (busy || externalRequest != -1 || store == null || !store.exists()) return false;
     byte[][] saved = SessionGrace.take(this);
-    if (saved == null) return;
+    if (saved == null) return false;
     final byte[] graceKey = saved[0], graceSalt = saved[1];
     final int ticket = generation;
     busy = true;
@@ -153,6 +167,7 @@ public class MainActivity extends Activity {
                 if (items == null) {
                   Arrays.fill(graceKey, (byte) 0);
                   SessionGrace.clear();
+                  promptBiometrics();
                   return;
                 }
                 key = graceKey;
@@ -163,6 +178,7 @@ public class MainActivity extends Activity {
                 armLock();
               });
         });
+    return true;
   }
 
   @Override
@@ -437,6 +453,56 @@ public class MainActivity extends Activity {
     return e;
   }
 
+  /**
+   * Puts a Show/Hide control beside a masked input so people can check what they typed. The
+   * action that masks it again is added to {@code masks} when one is given.
+   */
+  LinearLayout revealable(EditText input, List<Runnable> masks) {
+    LinearLayout line = row();
+    line.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+    Button toggle = button("Show", false, () -> {});
+    toggle.setTextSize(13);
+    toggle.setMinWidth(0);
+    toggle.setMinimumWidth(0);
+    toggle.setPadding(dp(14), dp(4), dp(14), dp(4));
+    toggle.setContentDescription("Show " + input.getHint());
+    Runnable mask =
+        () -> {
+          input.setTransformationMethod(
+              android.text.method.PasswordTransformationMethod.getInstance());
+          toggle.setText("Show");
+          toggle.setContentDescription("Show " + input.getHint());
+        };
+    toggle.setOnClickListener(
+        v -> {
+          armLock();
+          int cursor = input.getSelectionEnd();
+          if (input.getTransformationMethod()
+              instanceof android.text.method.PasswordTransformationMethod) {
+            input.setTransformationMethod(null);
+            toggle.setText("Hide");
+            toggle.setContentDescription("Hide " + input.getHint());
+          } else mask.run();
+          if (cursor >= 0) input.setSelection(Math.min(cursor, input.length()));
+        });
+    if (masks != null) masks.add(mask);
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(52));
+    p.leftMargin = dp(8);
+    line.addView(toggle, p);
+    return line;
+  }
+
+  /** Starts typing in a new, empty form without an extra tap. */
+  void focusKeyboard(EditText field) {
+    field.requestFocus();
+    field.post(
+        () -> {
+          if (field.isAttachedToWindow() && field.hasFocus())
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+        });
+  }
+
   private final ActionMode.Callback noClipboard =
       new ActionMode.Callback() {
         public boolean onCreateActionMode(ActionMode mode, Menu menu) {
@@ -528,13 +594,13 @@ public class MainActivity extends Activity {
     gap(page, 28);
     EditText password = input("Password", true, 1024);
     password.setSingleLine(true);
-    page.addView(password);
+    page.addView(revealable(password, null));
     gap(page, 12);
     boolean creating = !existing && !importing;
     EditText confirm = creating ? input("Confirm password", true, 1024) : null;
     if (confirm != null) {
       confirm.setSingleLine(true);
-      page.addView(confirm);
+      page.addView(revealable(confirm, null));
       gap(page, 12);
     }
     TextView error = text("", 14, RED);
@@ -575,7 +641,7 @@ public class MainActivity extends Activity {
     page.addView(submit, new LinearLayout.LayoutParams(-1, -2));
     gap(page, 24);
     if (existing && biometricEnabled())
-      fullButton(page, "Unlock with biometrics", false, this::unlockWithBiometrics);
+      fullButton(page, "Unlock with biometrics", false, () -> unlockWithBiometrics(false));
     if (!existing && !importing) {
       line(page);
       gap(page, 22);
@@ -765,11 +831,19 @@ public class MainActivity extends Activity {
   private boolean saveEditor() {
     handler.removeCallbacks(autosave);
     if (!dirty || editing == null || key == null || title == null || body == null) return true;
+    // A new note joins the notebook with its first words, so an empty one is never stored.
+    boolean stored = notes.contains(editing);
+    if (!stored && blank(title.getText().toString()) && blank(body.getText().toString())) {
+      dirty = false;
+      if (saveStatus != null) saveStatus.setText("New note");
+      return true;
+    }
     String previousTitle = editing.title, previousBody = editing.body;
     long previousTime = editing.modified;
     editing.title = title.getText().toString();
     editing.body = body.getText().toString();
     editing.modified = System.currentTimeMillis();
+    if (!stored) notes.add(editing);
     try {
       persist();
       dirty = false;
@@ -779,6 +853,7 @@ public class MainActivity extends Activity {
       }
       return true;
     } catch (Exception e) {
+      if (!stored) notes.remove(editing);
       editing.title = previousTitle;
       editing.body = previousBody;
       editing.modified = previousTime;
@@ -825,15 +900,7 @@ public class MainActivity extends Activity {
             notice("Notebook is full", "Delete a note before creating another.");
             return;
           }
-          Note n = new Note();
-          notes.add(n);
-          try {
-            persist();
-            showEditor(n);
-          } catch (Exception e) {
-            notes.remove(n);
-            notice("Could not create note", "Check free storage and try again.");
-          }
+          showEditor(new Note());
         });
   }
 
@@ -931,7 +998,8 @@ public class MainActivity extends Activity {
             }));
     root.addView(toolbar);
     gap(root, 22);
-    saveStatus = text("Saved on this phone", 12, MUTED);
+    boolean fresh = !notes.contains(note);
+    saveStatus = text(fresh ? "New note" : "Saved on this phone", 12, MUTED);
     root.addView(saveStatus);
     gap(root, 12);
     title = input("Title", false, NoteCodec.MAX_TITLE);
@@ -970,6 +1038,7 @@ public class MainActivity extends Activity {
         };
     title.addTextChangedListener(watcher);
     body.addTextChangedListener(watcher);
+    if (fresh) focusKeyboard(title);
     LinearLayout bottom = row();
     bottom.addView(
         button(
@@ -987,6 +1056,13 @@ public class MainActivity extends Activity {
                           "Delete",
                           (d, which) -> {
                             handler.removeCallbacks(autosave);
+                            if (!notes.contains(note)) {
+                              editing = null;
+                              dirty = false;
+                              hideKeyboard();
+                              showNotes();
+                              return;
+                            }
                             note.trashedAt = System.currentTimeMillis();
                             try {
                               persist();
@@ -1282,6 +1358,11 @@ public class MainActivity extends Activity {
 
   void visit(String page, String id) {
     if (key != null) navigation.visit(page, id, suite.navigationContext());
+  }
+
+  /** Shows {@code page} in place of the current one, which Back will then skip. */
+  void replacePage(String page, String id) {
+    if (key != null) navigation.replace(page, id, suite.navigationContext());
   }
 
   void navigateBack() {
@@ -1683,7 +1764,7 @@ public class MainActivity extends Activity {
         });
   }
 
-  private void unlockWithBiometrics() {
+  private void unlockWithBiometrics(boolean quiet) {
     if (busy || Build.VERSION.SDK_INT < 30) return;
     int ticket = generation;
     try {
@@ -1695,7 +1776,8 @@ public class MainActivity extends Activity {
           localSalt,
           new BiometricUnlock.Callback() {
             public void error(String message) {
-              if (ticket == generation && resumed) notice("Use your master password", message);
+              if (ticket == generation && resumed && !quiet)
+                notice("Use your master password", message);
             }
 
             public void success(byte[] openedKey) {
@@ -1747,7 +1829,7 @@ public class MainActivity extends Activity {
             }
           });
     } catch (Exception e) {
-      notice("Use your master password", "Biometric unlock is unavailable.");
+      if (!quiet) notice("Use your master password", "Biometric unlock is unavailable.");
     }
   }
 
