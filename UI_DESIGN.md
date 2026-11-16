@@ -19,7 +19,11 @@ Vault opens saved passwords, with visible tabs for Passwords, Cards, Identities,
 
 ## Password saves and history
 
-Other editor fields keep the 600 ms autosave. Password input stays in memory, with a visible Save changes action and pending-save status. Save changes, Save and close and explicit history restore are deliberate commits. Only a changed committed password adds the previous saved value to history and updates its age; identical saves do nothing.
+Other editor fields keep the 600 ms autosave. A changed password stays in memory, with one Save action fixed below the form and the save status beside it. Save and explicit history restore are deliberate commits; Save then shows the item's details, so the result is visible. An item with no saved password yet has nothing to protect, so its first password saves like the other fields. Only a changed committed password adds the previous saved value to history and updates its age; identical saves do nothing.
+
+Every hidden field in the editor, and the master password on the lock screen, has Show/Hide. The password field offers Generate strong password in place. New items and notes are not stored until they have content: leaving an empty one creates nothing, and Save on an empty item asks for a name or details. Lists name an untitled item by its website or username.
+
+When biometric unlock is enabled, Cairn opens the biometric prompt as soon as it comes to the foreground locked, once per visit; cancelling leaves the password field, and the manual Lock button does not re-prompt.
 
 Back or a main-tab change with a pending password offers Save changes, Discard password or Keep editing. Locking scrubs unsaved password input and retains the committed password. Width changes preserve the draft in memory without committing it. The UI states these rules next to the save control. Existing history is retained.
 

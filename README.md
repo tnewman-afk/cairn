@@ -44,7 +44,7 @@ The suite includes:
 
 Android Back returns to the previous page and saves valid non-password edits. Pending password changes ask for a decision before leaving. At the first page it leaves the app, which locks the vault.
 
-Non-password edits save after a 600 ms typing pause, on Back and before locking. Passwords change only on explicit Save changes, Save and close or a confirmed history restore. Locking discards unsaved password input and retains the last deliberately saved password. Forced termination can lose the final unsaved keystrokes. Check the save status. A failed save during locking retains the last committed ciphertext and may lose the latest edit.
+Non-password edits save after a 600 ms typing pause, on Back and before locking. A saved password changes only on explicit Save or a confirmed history restore; the first password typed into an item saves like any other field. Save shows the finished item. A new item or note is stored with its first content, so backing out of an empty one leaves nothing behind. Locking discards unsaved password input and retains the last deliberately saved password. Forced termination can lose the final unsaved keystrokes. Check the save status. A failed save during locking retains the last committed ciphertext and may lose the latest edit.
 
 ## Biometric unlock
 

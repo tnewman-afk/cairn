@@ -134,13 +134,16 @@ public final class EmulatorChecks extends Instrumentation {
               && loginNote().field("password").equals("Emulator!login-secret-45"),
           "Typing pauses do not commit passwords or history");
       capture("password-save");
-      click("Save changes");
+      click("Save");
       require(
           loginNote().history.size() == 1
               && loginNote().history.get(0).value.equals("Emulator!login-secret-45"),
           "Explicit Save records exactly one previous password");
-      click("Save changes");
+      require(visible("Edit"), "Save shows the saved item");
+      click("Edit");
+      click("Save");
       require(loginNote().history.size() == 1, "Repeated Save does not duplicate history");
+      click("Edit");
       setInput("Password", "Unfinished next password");
       click("Folders");
       main(() -> (activeDialog()).getButton(AlertDialog.BUTTON_NEGATIVE).performClick());

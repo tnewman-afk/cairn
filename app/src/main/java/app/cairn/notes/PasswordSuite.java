@@ -25,6 +25,10 @@ final class PasswordSuite {
   private int screen = 1;
   private LinearLayout list;
   private Note draft;
+  /** A new item that has not been stored yet; it joins the vault with its first content. */
+  private Note fresh;
+  /** True while the edited item had no committed password, so typing one cannot lose history. */
+  private boolean openPassword;
   private final List<Runnable> secretMasks = new ArrayList<>();
   private final List<Runnable> codeTicks = new ArrayList<>();
   private final Map<String, EditText> inputs = new LinkedHashMap<>();
@@ -81,6 +85,8 @@ final class PasswordSuite {
   void onLock() {
     onPageChange();
     clearPreview();
+    fresh = null;
+    openPassword = false;
     query = "";
     folderQuery = "";
     folder = "";
@@ -116,6 +122,28 @@ final class PasswordSuite {
     return null;
   }
 
+  /** The stored item, or the new one still waiting for its first content. */
+  private Note editable(String id) {
+    Note n = find(id);
+    return n != null ? n : fresh != null && fresh.id.equals(id) ? fresh : null;
+  }
+
+  private static boolean empty(Note n) {
+    if (!n.title.trim().isEmpty() || !n.body.trim().isEmpty() || !n.tags.trim().isEmpty())
+      return false;
+    if (!n.attachments.isEmpty()) return false;
+    for (String value : n.fields.values()) if (!value.trim().isEmpty()) return false;
+    return true;
+  }
+
+  /** A name for lists and headings, falling back to what identifies the item. */
+  private String displayName(Note n) {
+    if (!n.title.trim().isEmpty()) return n.title;
+    for (String key : new String[] {"url", "username", "email", "full_name", "cardholdername"})
+      if (!n.field(key).trim().isEmpty()) return n.field(key);
+    return "Untitled " + typeName(n.type).toLowerCase(Locale.ROOT);
+  }
+
   private String typeName(String type) {
     switch (type) {
       case "login":
@@ -144,7 +172,7 @@ final class PasswordSuite {
       case "password":
         return "Password";
       case "totp":
-        return "Authenticator secret or otpauth URI";
+        return "Authenticator key (optional)";
       case "cardholdername":
         return "Cardholder";
       case "cardnumber":
@@ -246,7 +274,7 @@ final class PasswordSuite {
 
   String pendingPassword() {
     EditText input = inputs.get("password");
-    if (draft == null || input == null) return null;
+    if (draft == null || input == null || openPassword) return null;
     String value = input.getText().toString();
     return value.equals(draft.field("password")) ? null : value;
   }
@@ -287,7 +315,8 @@ final class PasswordSuite {
 
   private boolean saveChanges(boolean explicit) {
     if (draft == null || !h.isUnlocked()) return true;
-    if (!dirty && !(explicit && pendingPassword() != null)) return true;
+    boolean stored = find(draft.id) != null;
+    if (!dirty && stored && !(explicit && pendingPassword() != null)) return true;
     handler.removeCallbacks(autosave);
     Note n = draft.copy();
     n.title = title.getText().toString();
@@ -296,9 +325,23 @@ final class PasswordSuite {
     n.folder = draft.folder;
     for (Map.Entry<String, EditText> e : inputs.entrySet()) {
       String value = e.getValue().getText().toString();
-      if (e.getKey().equals("password")) {
-        if (explicit) n.changePassword(value);
-      } else n.fields.put(e.getKey(), value);
+      if (!e.getKey().equals("password")) n.fields.put(e.getKey(), value);
+      else if (openPassword) {
+        // First password for this item: nothing saved is replaced, so it saves like other fields.
+        if (!value.equals(n.field("password"))) {
+          n.fields.put("password", value);
+          n.passwordChanged = System.currentTimeMillis();
+        }
+      } else if (explicit) n.changePassword(value);
+    }
+    if (!stored && empty(n)) {
+      n.clear();
+      dirty = false;
+      if (saveStatus != null) {
+        saveStatus.setTextColor(explicit ? MainActivity.RED : MainActivity.MUTED);
+        saveStatus.setText(explicit ? "Add a name or some details first." : "Not saved yet");
+      }
+      return !explicit;
     }
     String totp = n.field("totp");
     if (!totp.isEmpty())
@@ -306,8 +349,7 @@ final class PasswordSuite {
         new Totp(totp);
       } catch (IllegalArgumentException e) {
         n.clear();
-        if (saveStatus != null)
-          saveStatus.setText("Not saved: check the authenticator secret/settings.");
+        status("Not saved: the authenticator key is not valid. Fix or clear it.", true);
         return false;
       }
     n.modified = System.currentTimeMillis();
@@ -315,15 +357,30 @@ final class PasswordSuite {
       draft.clear();
       draft = n.copy();
       dirty = false;
-      if (saveStatus != null)
-        saveStatus.setText(
-            pendingPassword() == null
-                ? "Saved on this phone"
-                : "Password not saved · tap Save changes");
+      if (fresh != null && fresh.id.equals(draft.id)) fresh = null;
+      status(
+          pendingPassword() == null ? "Saved on this phone" : "New password not saved · tap Save",
+          false);
       return true;
     }
-    if (saveStatus != null) saveStatus.setText("Not saved. Check storage or shorten this item.");
+    status("Not saved. Check storage or shorten this item.", true);
     return false;
+  }
+
+  private void status(String message, boolean problem) {
+    if (saveStatus == null) return;
+    saveStatus.setTextColor(problem ? MainActivity.RED : MainActivity.MUTED);
+    saveStatus.setText(message);
+  }
+
+  /** Save commits everything, including a changed password, and shows the finished item. */
+  private void saveAndShow() {
+    if (draft == null) return;
+    String id = draft.id;
+    if (!saveChanges(true)) return;
+    h.hideKeyboard();
+    h.replacePage("details", id);
+    details(id);
   }
 
   private final Runnable autosave = this::flush;
@@ -332,9 +389,7 @@ final class PasswordSuite {
         public void afterTextChanged(Editable e) {
           if (binding || draft == null) return;
           dirty = true;
-          if (saveStatus != null)
-            saveStatus.setText(
-                pendingPassword() == null ? "Saving…" : "Password not saved · tap Save changes");
+          status(pendingPassword() == null ? "Saving…" : "New password not saved · tap Save", false);
           handler.removeCallbacks(autosave);
           handler.postDelayed(autosave, 600);
         }
@@ -541,11 +596,15 @@ final class PasswordSuite {
   }
 
   private void createItem(String type) {
-    Note note = new Note();
-    note.type = type;
-    if (filter.equals("folder")) note.folder = folder;
-    if (storeCandidate(note)) edit(note.id);
-    else h.notice("Could not create item", "Check free storage and vault limits.");
+    if (h.notes.size() >= NoteCodec.MAX_NOTES) {
+      h.notice("Vault is full", "Delete an item before adding another.");
+      return;
+    }
+    // Nothing is stored until the item has content, so backing out leaves no empty entry.
+    fresh = new Note();
+    fresh.type = type;
+    if (filter.equals("folder")) fresh.folder = folder;
+    edit(fresh.id);
   }
 
   private void render() {
@@ -580,10 +639,11 @@ final class PasswordSuite {
       LinearLayout card = h.column();
       card.setPadding(h.dp(18), h.dp(18), h.dp(18), h.dp(18));
       card.setBackground(h.shape(MainActivity.WHITE, MainActivity.LINE, 14));
-      card.addView(h.heading(n.title.isEmpty() ? "Untitled item" : n.title, 23));
+      card.addView(h.heading(displayName(n), 23));
       h.gap(card, 8);
       String preview = typeName(n.type);
-      if (n.type.equals("login")) preview += " · " + n.field("username");
+      if (n.type.equals("login") && !n.field("username").isEmpty())
+        preview += " · " + n.field("username");
       if (n.type.equals("card")) {
         String digits = n.field("cardnumber").replaceAll("[^0-9]", "");
         if (digits.length() >= 4) preview += " · •••• " + digits.substring(digits.length() - 4);
@@ -593,7 +653,7 @@ final class PasswordSuite {
       if (!filter.equals("folder") && !n.folder.isEmpty())
         card.addView(h.text(n.folder, 12, MainActivity.MUTED));
       card.setFocusable(true);
-      card.setContentDescription(n.title + ", open item");
+      card.setContentDescription(displayName(n) + ", open item");
       card.setOnClickListener(v -> details(n.id));
       list.addView(card);
       h.gap(list, 12);
@@ -667,14 +727,7 @@ final class PasswordSuite {
             .setTitle("Add item")
             .setItems(
                 labels,
-                (d, w) -> {
-                  Note n = new Note();
-                  n.type = TYPES[w];
-                  n.title = "";
-                  if (filter.equals("folder")) n.folder = folder;
-                  if (storeCandidate(n)) edit(n.id);
-                  else h.notice("Could not create item", "Check free storage and vault limits.");
-                })
+                (d, w) -> createItem(TYPES[w]))
             .setNegativeButton("Cancel", null)
             .create());
   }
@@ -717,59 +770,74 @@ final class PasswordSuite {
     }
   }
 
+  private void keyboard(EditText input, String key) {
+    int text = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+    if (key.equals("url")) input.setInputType(text | InputType.TYPE_TEXT_VARIATION_URI);
+    else if (key.equals("username") || key.equals("email"))
+      input.setInputType(text | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+    else if (key.equals("phone_number")) input.setInputType(InputType.TYPE_CLASS_PHONE);
+  }
+
   private void edit(String id) {
-    h.visit("item-editor", id);
-    Note original = find(id);
-    if (original == null) return;
+    Note original = editable(id);
+    if (original == null) {
+      show();
+      return;
+    }
+    if (fresh != null && !fresh.id.equals(id)) fresh = null;
+    boolean redrawn = draft != null && draft.id.equals(id), isNew = find(id) == null;
+    if (!redrawn) openPassword = original.field("password").isEmpty();
     Note working = original.copy();
-    header("Edit " + typeName(original.type).toLowerCase(Locale.ROOT));
+    h.visit("item-editor", id);
+    header((isNew ? "New " : "Edit ") + typeName(original.type).toLowerCase(Locale.ROOT));
     screen = 3;
     detailId = id;
     draft = working;
     binding = true;
+    h.page.addView(h.text("Name", 13, MainActivity.MUTED));
+    h.gap(h.page, 4);
     title = h.input("Title", false, 240);
     title.setText(draft.title);
     h.page.addView(title);
-    h.gap(h.page, 12);
+    h.gap(h.page, 14);
     title.addTextChangedListener(watcher);
-    saveStatus = h.text("Saved on this phone", 13, MainActivity.MUTED);
-    h.page.addView(saveStatus);
-    h.gap(h.page, 8);
-    h.fullButton(h.page, "Save changes", true, () -> saveChanges(true));
-    if (Arrays.asList(template(draft.type)).contains("password")
-        || draft.fields.containsKey("password"))
-      h.page.addView(
-          h.text(
-              "Passwords change only when you tap Save changes. Other edits save automatically."
-                  + " Unsaved passwords are discarded when Cairn locks.",
-              12,
-              MainActivity.MUTED));
-    h.gap(h.page, 16);
     LinkedHashSet<String> keys = new LinkedHashSet<>(Arrays.asList(template(draft.type)));
     keys.addAll(draft.fields.keySet());
     for (String k : keys) {
       if (k.startsWith("android_")) continue;
+      boolean secret = PasswordTools.secret(k);
       h.page.addView(h.text(label(k), 13, MainActivity.MUTED));
-      EditText e = h.input(label(k), PasswordTools.secret(k), NoteCodec.MAX_FIELD);
+      h.gap(h.page, 4);
+      EditText e = h.input(label(k), secret, NoteCodec.MAX_FIELD);
+      if (!secret) keyboard(e, k);
       e.setSingleLine(!k.equals("recoverycodes"));
       e.setText(draft.field(k));
       inputs.put(k, e);
-      h.page.addView(e);
-      h.gap(h.page, 12);
+      if (secret) {
+        LinearLayout line = h.revealable(e, secretMasks);
+        h.page.addView(line);
+        if (k.equals("password")) passwordHelp(e, line.getChildAt(1));
+      } else h.page.addView(e);
+      h.gap(h.page, 14);
       e.addTextChangedListener(watcher);
     }
+    h.page.addView(h.text("Notes", 13, MainActivity.MUTED));
+    h.gap(h.page, 4);
     body = h.input("Notes", false, NoteCodec.MAX_BODY);
     body.setMinLines(3);
     body.setText(draft.body);
     h.page.addView(body);
     body.addTextChangedListener(watcher);
-    h.gap(h.page, 12);
+    h.gap(h.page, 14);
+    h.page.addView(h.text("Tags", 13, MainActivity.MUTED));
+    h.gap(h.page, 4);
     tags = h.input("Tags", false, 1024);
     tags.setText(draft.tags);
     h.page.addView(tags);
     tags.addTextChangedListener(watcher);
-    h.gap(h.page, 12);
+    h.gap(h.page, 14);
     h.page.addView(h.text("Folder", 13, MainActivity.MUTED));
+    h.gap(h.page, 4);
     folderInput =
         h.button(
             folderLabel(draft.folder),
@@ -784,19 +852,44 @@ final class PasswordSuite {
                       dirty = true;
                       flush();
                     }));
-    h.page.addView(folderInput);
+    h.page.addView(folderInput, new LinearLayout.LayoutParams(-1, -2));
     binding = false;
     h.gap(h.page, 20);
     h.fullButton(h.page, "Add custom field", false, () -> nav(() -> customField(id)));
-    h.fullButton(h.page, "Generate password / passphrase", false, () -> nav(this::generator));
-    h.fullButton(
-        h.page,
-        "Save and close",
-        true,
-        () -> {
-          if (saveChanges(true)) h.navigateBack();
-        });
-    h.fullButton(h.page, "Back", false, () -> nav(h::navigateBack));
+    // Save stays in reach below the form, with the save state beside it.
+    h.gap(h.root, 8);
+    saveStatus = h.text(isNew ? "Not saved yet" : "Saved on this phone", 12, MainActivity.MUTED);
+    h.root.addView(saveStatus);
+    h.gap(h.root, 6);
+    h.root.addView(h.button("Save", true, this::saveAndShow), new LinearLayout.LayoutParams(-1, -2));
+    if (isNew && !redrawn) h.focusKeyboard(title);
+  }
+
+  private void passwordHelp(EditText password, View reveal) {
+    h.gap(h.page, 8);
+    Button generate =
+        h.button(
+            "Generate strong password",
+            false,
+            () -> {
+              password.setText(PasswordTools.password(20, true, true, true, true, true));
+              if (password.getTransformationMethod()
+                  instanceof android.text.method.PasswordTransformationMethod)
+                reveal.performClick();
+            });
+    generate.setTextSize(13);
+    generate.setMinHeight(h.dp(44));
+    generate.setMinimumHeight(h.dp(44));
+    h.page.addView(generate, new LinearLayout.LayoutParams(-2, -2));
+    if (!openPassword) {
+      h.gap(h.page, 6);
+      h.page.addView(
+          h.text(
+              "A new password replaces the saved one when you tap Save. The old one stays in"
+                  + " Password history.",
+              12,
+              MainActivity.MUTED));
+    }
   }
 
   private void customField(String id) {
@@ -823,7 +916,7 @@ final class PasswordSuite {
         .setOnClickListener(
             v -> {
               String label = name.getText().toString().trim();
-              Note n = find(id);
+              Note n = editable(id);
               if (label.isEmpty() || n == null) return;
               String k = (secret.isChecked() ? "secret:" : "text:") + label;
               if (n.fields.containsKey(k) || n.fields.size() >= 64) {
@@ -848,7 +941,7 @@ final class PasswordSuite {
       show();
       return;
     }
-    header(n.title.isEmpty() ? "Untitled item" : n.title);
+    header(displayName(n));
     screen = 2;
     detailId = id;
     h.page.addView(
@@ -1014,9 +1107,12 @@ final class PasswordSuite {
               handler.postDelayed(hide, 15000);
             }
           });
-      controls.addView(toggle);
+      LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-2, -2);
+      space.rightMargin = h.dp(8);
+      controls.addView(toggle, space);
     }
     controls.addView(h.button("Copy", false, () -> h.copySecret(value)));
+    h.gap(parent, 6);
     parent.addView(controls);
     h.gap(parent, 18);
   }
@@ -1482,7 +1578,7 @@ final class PasswordSuite {
       Note n = items.get(i);
       selected[i] = n.folder.equals(name);
       labels[i] =
-          (n.title.isEmpty() ? "Untitled item" : n.title)
+          displayName(n)
               + " · "
               + typeName(n.type)
               + (n.folder.isEmpty() || n.folder.equals(name) ? "" : " · " + n.folder);
