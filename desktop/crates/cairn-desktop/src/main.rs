@@ -7,9 +7,12 @@ mod modals;
 mod notes;
 mod platform;
 mod settings;
+mod setup_ui;
 mod theme;
 mod tools;
 mod vault;
+#[cfg(test)]
+mod vault_tests;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

@@ -1,5 +1,7 @@
 # Cairn
 
+Version 0.7.0 adds **Use an existing vault** on first launch on Windows and Android. Transfer directly from an unlocked phone or computer, compare the code on both screens, and keep the existing master password. No separate empty vault is needed. Optional Bluetooth Classic fallback on Windows and Android shares the same Cairn pairing as Wi-Fi. See [setup and Bluetooth instructions](SYNC.md).
+
 Cairn is a native notes app and password manager with encrypted local storage, for Android and for Windows and Linux. Paired devices sync directly over your own Wi-Fi, with no server or account. Choose Notes or the password manager as the opening screen in **Settings > Open after unlock**. Use the persistent **Vault, Folders, Notes, Codes and Tools** navigation. Phones have a bottom bar; screens at least 600 dp wide have a visible side rail. Settings is directly accessible in the top-level page headers.
 
 Android 8.0 or later. Optional biometrics need Android 11 or later and supported hardware. Version 0.5.0 is a development preview without an independent security audit.

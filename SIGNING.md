@@ -4,7 +4,9 @@
 
 Version 0.5.1 (code 7) and later are signed with a new key, alias `cairn`, certificate SHA-256 `38c155249f536851a1a33527eb22955f3ae517b02bce52cb9ca41eab304c7c3b`. It could not update the earlier 0.5.0 install, so that install was removed once. Later builds update in place.
 
-The keystore is kept outside Git in `C:\Users\1thom\CairnKeys\` (`cairn-release.keystore`, `signing.env`); keep a private backup. Copies are stored as GitHub Actions secrets `CAIRN_KEYSTORE_BASE64`, `CAIRN_SIGNING_STORE_PASSWORD`, `CAIRN_SIGNING_KEY_PASSWORD` and `CAIRN_SIGNING_KEY_ALIAS`; CI does not use them yet. Build with `CAIRN_SIGNING_KEYSTORE` pointing at the keystore (forward slashes), then `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+The keystore is kept outside Git in `C:\Users\1thom\CairnKeys\` (`cairn-release.keystore`, `signing.env`); keep a private backup. Copies are stored as GitHub Actions secrets `CAIRN_KEYSTORE_BASE64`, `CAIRN_SIGNING_STORE_PASSWORD`, `CAIRN_SIGNING_KEY_PASSWORD` and `CAIRN_SIGNING_KEY_ALIAS`. Build locally with `CAIRN_SIGNING_KEYSTORE` pointing at the keystore (forward slashes), then `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+
+If the local copy is unavailable, explicitly dispatch **Android build** with **signed_preview** enabled on the desired trusted branch. That job uses the Actions secrets, verifies the retained certificate above, removes the temporary keystore, and puts the APK and checksums in a **draft** release for private download/review. It does not publish a release. This avoids the Actions artifact-storage quota. Only this manually selected delivery job has `contents: write`; normal PR/push validation remains read-only and uses a disposable key. Never dispatch signed builds from unreviewed code.
 
 
 

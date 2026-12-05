@@ -72,6 +72,15 @@ pub struct NoteDraft {
 }
 
 pub enum Modal {
+    SetupPair {
+        name: String,
+        code: String,
+        answer: Sender<bool>,
+    },
+    SetupOffer {
+        addresses: String,
+        bluetooth: bool,
+    },
     Notice {
         title: String,
         message: String,
@@ -183,7 +192,7 @@ pub enum AfterVerify {
 }
 
 pub enum Work {
-    Opened(Result<Opened, String>, bool),
+    Opened(Result<Opened, String>, bool, u64),
     Verified(bool, AfterVerify),
     NewKey(Key, [u8; 16]),
     TransferKey(String, Key, [u8; 16]),
@@ -201,6 +210,7 @@ pub enum Deferred {
 
 #[derive(Default)]
 pub struct Gate {
+    pub create_new: bool,
     pub password: Zeroizing<String>,
     pub confirm: Zeroizing<String>,
     pub error: String,
@@ -220,6 +230,7 @@ pub struct Generator {
 
 pub struct App {
     pub paths: Paths,
+    pub work_epoch: u64,
     pub settings: Settings,
     pub shared: Shared,
     pub hub: Option<Hub>,
@@ -229,6 +240,7 @@ pub struct App {
     work_rx: Receiver<Work>,
     pub ctx: egui::Context,
     pub gate: Gate,
+    pub setup: crate::setup_ui::SetupUi,
     pub page: Page,
     pub history: Vec<Page>,
     pub pane: Pane,
@@ -256,6 +268,7 @@ impl App {
         let (work_tx, work_rx) = mpsc::channel();
         App {
             paths,
+            work_epoch: 0,
             settings,
             shared: Arc::new(Mutex::new(None)),
             hub: None,
@@ -265,6 +278,7 @@ impl App {
             work_rx,
             ctx: cc.egui_ctx.clone(),
             gate: Gate::default(),
+            setup: crate::setup_ui::SetupUi::new(),
             page: Page::Vault("login".into()),
             history: Vec::new(),
             pane: Pane::Empty,
@@ -518,6 +532,7 @@ impl App {
     }
 
     pub fn lock(&mut self) {
+        self.cancel_setup();
         self.flush_drafts(true);
         if let Some(h) = self.hub.take() {
             h.stop();
@@ -538,8 +553,13 @@ impl App {
     }
 
     fn after_unlock(&mut self, o: Opened) {
-        match Unlocked::new(&self.paths, o) {
+        match Unlocked::new(
+            &self.paths,
+            o,
+            self.setup.pending.as_ref().map(|r| &r.state),
+        ) {
             Ok(v) => {
+                self.setup.pending = None;
                 *self.shared.lock().unwrap() = Some(v);
                 self.gate = Gate::default();
                 self.page = if self.settings.open_notes {
@@ -599,6 +619,9 @@ impl App {
         while let Ok(w) = self.work_rx.try_recv() {
             self.handle_work(w);
         }
+        while let Ok(e) = self.setup.rx.try_recv() {
+            self.setup_event(e);
+        }
         while let Ok(e) = self.sync_rx.try_recv() {
             match e {
                 Event::Pairing { conn, name, code } => {
@@ -631,8 +654,9 @@ impl App {
 
     fn handle_work(&mut self, w: Work) {
         match w {
-            Work::Opened(Ok(o), _) => self.after_unlock(o),
-            Work::Opened(Err(_), creating) => {
+            Work::Opened(_, _, ticket) if ticket != self.work_epoch => {}
+            Work::Opened(Ok(o), _, _) => self.after_unlock(o),
+            Work::Opened(Err(_), creating, _) => {
                 self.gate.busy = false;
                 self.gate.failures += 1;
                 let wait =
@@ -922,6 +946,14 @@ impl App {
         let existing = self.paths.vault().exists();
         let importing = self.gate.importing.is_some();
         let creating = !existing && !importing;
+        if creating && !self.setup.joining && !self.gate.create_new {
+            self.setup_choices(ui);
+            return;
+        }
+        if creating && self.setup.joining {
+            self.setup_gate(ui);
+            return;
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.set_max_width(440.0);
@@ -957,6 +989,11 @@ impl App {
                         MUTED,
                     );
                     ui.add_space(20.0);
+                    if creating {
+                        if theme::full(ui,"Use an existing vault",true).clicked(){self.setup.joining=true;self.gate.password.zeroize();self.gate.confirm.zeroize();}
+                        theme::text(ui,"Transfer from a phone or computer and keep its existing password. Or create a new vault below.",14.0,MUTED);
+                        ui.add_space(12.0);
+                    }
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let r = theme::input(ui, &mut self.gate.password, "Password", true, 1024);
                     if !self.gate.focused {
@@ -997,6 +1034,7 @@ impl App {
                         );
                     }
                     if importing && theme::full(ui, "Cancel restore", false).clicked() {
+                        self.cancel_setup();
                         self.gate.importing = None;
                     }
                     ui.add_space(16.0);
@@ -1054,7 +1092,17 @@ impl App {
         } else {
             "Opening notebook…".into()
         };
-        self.spawn(move || Work::Opened(vault::open(password, sealed), creating));
+        let imported = self.gate.importing.clone();
+        let ticket = self.work_epoch;
+        self.spawn(move || {
+            let opened = vault::open(password, sealed).map(|mut o| {
+                if let Some(file) = imported {
+                    o.sealed = Some(file);
+                }
+                o
+            });
+            Work::Opened(opened, creating, ticket)
+        });
     }
 
     fn run_deferred(&mut self) {

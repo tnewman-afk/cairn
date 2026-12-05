@@ -4,8 +4,8 @@ import java.util.*;
 
 /**
  * Keeps this phone connected to its paired computers while the vault is unlocked: dials each one,
- * retries after failures, follows address changes reported by discovery and fans local changes
- * out to every open connection. Plain Java; {@link MainActivity} supplies the vault and interface.
+ * retries after failures, follows address changes reported by discovery and fans local changes out
+ * to every open connection. Plain Java; {@link MainActivity} supplies the vault and interface.
  */
 final class SyncManager {
   interface Listener {
@@ -22,7 +22,7 @@ final class SyncManager {
 
   static final class Status {
     byte[] key;
-    String name, fingerprint, address, error;
+    String name, fingerprint, address, error, transport = "Wi-Fi";
     boolean connected, syncing;
     long lastSync;
   }
@@ -30,6 +30,8 @@ final class SyncManager {
   private static final long RETRY_MS = 20_000, DIAL_MS = 5_000;
 
   private final SyncClient.Host host;
+  private final SyncLink.Connector connector;
+  private final Map<String, Integer> routeIndex = new HashMap<>();
   private final SyncState state;
   private final Listener listener;
   private final Map<SyncClient, Boolean> clients = new HashMap<>();
@@ -41,9 +43,62 @@ final class SyncManager {
   private Thread dialer;
 
   SyncManager(SyncClient.Host host, SyncState state, Listener listener) {
+    this(host, state, listener, SyncLink.TCP);
+  }
+
+  SyncManager(
+      SyncClient.Host host, SyncState state, Listener listener, SyncLink.Connector connector) {
+    this.connector = connector;
     this.host = host;
     this.state = state;
     this.listener = listener;
+  }
+
+  SyncLink.Connector connector() {
+    return connector;
+  }
+
+  synchronized SyncState identity() throws java.io.IOException {
+    return SyncState.decode(state.encode());
+  }
+
+  synchronized boolean bluetoothEnabled() {
+    return state.bluetoothEnabled;
+  }
+
+  void setBluetooth(boolean on) {
+    List<SyncClient> close = new ArrayList<>();
+    synchronized (this) {
+      state.bluetoothEnabled = on;
+      routeIndex.clear();
+      retryAt.clear();
+      if (!on) for (SyncClient c : clients.keySet()) if (c.host.startsWith("bt:")) close.add(c);
+    }
+    for (SyncClient c : close) c.close();
+    save();
+    kick();
+    listener.changed();
+  }
+
+  void registerPeer(SyncState.Peer p) throws Exception {
+    synchronized (this) {
+      if (stopped) throw new java.io.IOException("The vault locked");
+      if (state.peer(p.key) == null) {
+        if (state.peers.size() >= 64) throw new java.io.IOException("Remove an old device first");
+        state.peers.add(p);
+      }
+    }
+    byte[] encoded;
+    synchronized (this) {
+      encoded = state.encode();
+    }
+    try {
+      host.saveState(encoded);
+    } finally {
+      Arrays.fill(encoded, (byte) 0);
+    }
+    kick();
+    listener.changed();
   }
 
   SyncClient.Host host() {
@@ -102,12 +157,21 @@ final class SyncManager {
       if (stopped || !state.enabled) return;
       long now = System.currentTimeMillis();
       for (SyncState.Peer p : state.peers) {
-        if (connectedTo(p.key) || p.host.isEmpty()) continue;
+        if (connectedTo(p.key)) continue;
         Long when = retryAt.get(hex(p.key));
         if (when != null && when > now) continue;
         String[] seen = found.get(SyncState.deviceId(p.key));
-        String address = seen != null ? seen[0] : p.host;
-        int port = seen != null ? Integer.parseInt(seen[1]) : p.port;
+        List<String> routes = new ArrayList<>();
+        String network = seen != null ? seen[0] : p.host;
+        if (!network.isEmpty()) routes.add(network);
+        if (state.bluetoothEnabled) {
+          if (!p.bluetooth.isEmpty()) routes.add("bt:" + p.bluetooth);
+          for (String bt : connector.bluetoothDevices()) if (!routes.contains(bt)) routes.add(bt);
+        }
+        if (routes.isEmpty()) continue;
+        String address = routes.get(routeIndex.getOrDefault(hex(p.key), 0) % routes.size());
+        int port =
+            address.startsWith("bt:") ? 0 : (seen != null ? Integer.parseInt(seen[1]) : p.port);
         retryAt.put(hex(p.key), Long.MAX_VALUE);
         SyncClient c = new SyncClient(this, address, port, p.key.clone());
         clients.put(c, Boolean.FALSE);
@@ -199,6 +263,7 @@ final class SyncManager {
         byte[] k = e.getKey().remoteKey();
         if (e.getValue() && k != null && Arrays.equals(k, p.key)) {
           s.connected = true;
+          s.transport = e.getKey().host.startsWith("bt:") ? "Bluetooth" : "Wi-Fi";
           s.syncing = syncing.contains(e.getKey());
         }
       }
@@ -278,8 +343,14 @@ final class SyncManager {
         }
       clients.put(c, Boolean.TRUE);
       p.name = name;
-      p.host = c.host;
-      p.port = c.port;
+      if (c.host.startsWith("bt:")) {
+        p.bluetooth = c.host.substring(3);
+        state.bluetoothEnabled = true;
+      } else {
+        p.host = c.host;
+        p.port = c.port;
+      }
+      routeIndex.remove(hex(p.key));
       p.error = "";
       retryAt.remove(hex(p.key));
     }
@@ -297,8 +368,14 @@ final class SyncManager {
       SyncState.Peer p = new SyncState.Peer();
       p.key = c.remoteKey().clone();
       p.name = name;
-      p.host = c.host;
-      p.port = c.port;
+      if (c.host.startsWith("bt:")) {
+        p.bluetooth = c.host.substring(3);
+        state.bluetoothEnabled = true;
+      } else {
+        p.host = c.host;
+        p.port = c.port;
+      }
+      routeIndex.remove(hex(p.key));
       state.peers.add(p);
     }
     save();
@@ -351,8 +428,14 @@ final class SyncManager {
       byte[] key = c.remoteKey() != null ? c.remoteKey() : c.target;
       SyncState.Peer p = key == null ? null : state.peer(key);
       if (p != null) {
-        if (failure != null) p.error = failure;
-        retryAt.put(hex(p.key), System.currentTimeMillis() + (failure == null ? 2_000 : RETRY_MS));
+        if (failure != null) {
+          p.error = failure;
+          routeIndex.merge(hex(p.key), 1, Integer::sum);
+        }
+        retryAt.put(
+            hex(p.key),
+            System.currentTimeMillis()
+                + (failure == null ? 2_000 : state.bluetoothEnabled ? 2_000 : RETRY_MS));
       }
     }
     if (c.pairing && failure != null && (c.remoteKey() == null || !knows(c.remoteKey())))

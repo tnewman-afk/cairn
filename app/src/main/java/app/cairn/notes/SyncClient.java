@@ -8,9 +8,9 @@ import java.util.*;
 import java.util.concurrent.*;
 
 /**
- * One connection from this phone to a computer. The phone always dials and drives each merge
- * round; the computer answers and says CHANGED when its vault changes, so both stay current while
- * the connection is open. Plain Java, so the desktop interoperability test can run it on the JVM.
+ * One connection from this phone to a computer. The phone always dials and drives each merge round;
+ * the computer answers and says CHANGED when its vault changes, so both stay current while the
+ * connection is open. Plain Java, so the desktop interoperability test can run it on the JVM.
  */
 final class SyncClient implements Runnable {
   /** What the unlocked vault provides. Implementations run these on the interface thread. */
@@ -18,7 +18,9 @@ final class SyncClient implements Runnable {
     /** Copies of every record, the vault version and IDs open in an editor; null when locked. */
     Snapshot snapshot();
 
-    /** Commits if the vault is still at {@code ifVersion}; returns the new version or -1 if stale. */
+    /**
+     * Commits if the vault is still at {@code ifVersion}; returns the new version or -1 if stale.
+     */
     long apply(long ifVersion, List<Note> upserts, List<String> deletes) throws Exception;
 
     /** Encrypts and stores the encoded sync state with the vault key. */
@@ -47,7 +49,7 @@ final class SyncClient implements Runnable {
   final boolean pairing;
   final byte[] target;
   private final BlockingQueue<Object> inbox = new LinkedBlockingQueue<>();
-  private volatile Socket socket;
+  private volatile SyncLink socket;
   private volatile boolean closed, stopped;
   private NoiseXX.Channel channel;
   private byte[] remote;
@@ -86,7 +88,7 @@ final class SyncClient implements Runnable {
   private void shutdown() {
     closed = true;
     inbox.offer(new IOException("closed"));
-    Socket s = socket;
+    SyncLink s = socket;
     if (s != null)
       try {
         s.close();
@@ -117,20 +119,15 @@ final class SyncClient implements Runnable {
   }
 
   private void session() throws Exception {
-    InetAddress address = InetAddress.getByName(host);
-    if (!allowed(address)) throw new IOException("Only devices on your local network can sync");
-    Socket s = new Socket();
+    SyncLink s = manager.connector().connect(host, port, false);
     socket = s;
-    if (closed) throw new IOException("closed");
-    try {
-      s.connect(new InetSocketAddress(address, port), 4000);
-    } catch (IOException e) {
-      throw new IOException("Could not reach the computer");
+    if (closed) {
+      s.close();
+      throw new IOException("closed");
     }
-    s.setTcpNoDelay(true);
-    s.setSoTimeout(15_000);
-    InputStream in = new BufferedInputStream(s.getInputStream());
-    OutputStream out = new BufferedOutputStream(s.getOutputStream());
+    s.timeout(15000);
+    InputStream in = new BufferedInputStream(s.input());
+    OutputStream out = new BufferedOutputStream(s.output());
     DataInputStream data = new DataInputStream(in);
     byte[] secret = manager.secret();
     NoiseXX hs = new NoiseXX(secret, null);
@@ -143,7 +140,7 @@ final class SyncClient implements Runnable {
     NoiseXX.writeFrame(out, hs.message3());
     byte[] handshake = hs.handshakeHash();
     channel = new NoiseXX.Channel(hs.split(), in, out);
-    s.setSoTimeout(45_000);
+    s.timeout(45_000);
     Thread reader = new Thread(this::read, "cairn-sync-read");
     reader.setDaemon(true);
     reader.start();
@@ -205,7 +202,9 @@ final class SyncClient implements Runnable {
             handshake,
             initiatorNonce,
             responderNonce);
-    long n = (((d[0] & 255L) << 24) | ((d[1] & 255) << 16) | ((d[2] & 255) << 8) | (d[3] & 255)) % 1_000_000;
+    long n =
+        (((d[0] & 255L) << 24) | ((d[1] & 255) << 16) | ((d[2] & 255) << 8) | (d[3] & 255))
+            % 1_000_000;
     return String.format(Locale.ROOT, "%03d %03d", n / 1000, n % 1000);
   }
 
@@ -214,7 +213,8 @@ final class SyncClient implements Runnable {
     byte[] mine = NoiseXX.generatePrivate();
     channel.send(SyncWire.hashMessage(SyncWire.PAIR_NONCE, mine));
     byte[] theirs = reply(SyncWire.PAIR_NONCE, 15_000).hash;
-    byte[] expected = SyncMerge.sha256("cairn-pair-commit".getBytes(StandardCharsets.US_ASCII), theirs);
+    byte[] expected =
+        SyncMerge.sha256("cairn-pair-commit".getBytes(StandardCharsets.US_ASCII), theirs);
     if (!MessageDigest.isEqual(expected, commitment)) throw fail("Pairing check failed");
     code = pairingCode(handshake, mine, theirs);
     manager.pairingCode(this, remoteName, code);
@@ -234,7 +234,8 @@ final class SyncClient implements Runnable {
       } else if (o instanceof SyncWire.Msg) {
         SyncWire.Msg m = (SyncWire.Msg) o;
         if (m.type == SyncWire.PAIR_CONFIRM) confirmedThere = true;
-        else if (m.type == SyncWire.PAIR_REJECT) throw new IOException(remoteName + " declined pairing");
+        else if (m.type == SyncWire.PAIR_REJECT)
+          throw new IOException(remoteName + " declined pairing");
         else if (m.type == SyncWire.ERROR) throw new IOException(m.text);
         else if (m.type == SyncWire.PING) channel.send(SyncWire.simple(SyncWire.PONG));
       }
@@ -341,7 +342,8 @@ final class SyncClient implements Runnable {
         return false;
       }
       if (outcome.remoteChanges()) {
-        channel.send(SyncWire.apply(manifest.version, outcome.remoteUpserts, outcome.remoteDeletes));
+        channel.send(
+            SyncWire.apply(manifest.version, outcome.remoteUpserts, outcome.remoteDeletes));
         if (!reply(SyncWire.APPLIED, REPLY_MS).flag) return false;
       }
       if (outcome.localChanges()) {

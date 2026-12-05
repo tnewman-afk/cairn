@@ -6,7 +6,7 @@ use crate::codec::{CodecError, In, Out};
 use crate::merge::{Hash, Manifest};
 use zeroize::Zeroizing;
 
-const MARKER: &[u8; 8] = b"CSYNC001";
+const MARKER: &[u8; 8] = b"CSYNC002";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
@@ -14,6 +14,7 @@ pub struct Peer {
     pub name: String,
     pub host: String,
     pub port: u16,
+    pub bluetooth: String,
     pub last_sync: i64,
     /// Records both devices held after the last completed sync. Only the initiator uses it.
     pub base: Manifest,
@@ -24,6 +25,7 @@ pub struct SyncState {
     pub public: [u8; 32],
     pub name: String,
     pub enabled: bool,
+    pub bluetooth_enabled: bool,
     pub peers: Vec<Peer>,
 }
 
@@ -37,6 +39,7 @@ impl SyncState {
             public: kp.public[..].try_into().unwrap(),
             name: name.to_string(),
             enabled: true,
+            bluetooth_enabled: false,
             peers: Vec::new(),
         }
     }
@@ -56,12 +59,14 @@ impl SyncState {
         o.bytes(&self.public);
         o.string(&self.name, 240)?;
         o.u8(self.enabled as u8);
+        o.u8(self.bluetooth_enabled as u8);
         o.i32(self.peers.len() as i32);
         for p in &self.peers {
             o.bytes(&p.key);
             o.string(&p.name, 240)?;
             o.string(&p.host, 240)?;
             o.i32(p.port as i32);
+            o.string(&p.bluetooth, 64)?;
             o.i64(p.last_sync);
             o.i32(p.base.len() as i32);
             for (id, h) in &p.base {
@@ -74,13 +79,16 @@ impl SyncState {
 
     pub fn decode(b: &[u8]) -> Result<SyncState, CodecError> {
         let mut i = In::new(b);
-        if i.take(8)? != MARKER {
+        let marker = i.take(8)?;
+        let v2 = marker == MARKER;
+        if !v2 && marker != b"CSYNC001" {
             return Err(CodecError("Not a sync state file"));
         }
         let secret = Zeroizing::new(i.take(32)?.try_into().unwrap());
         let public = i.take(32)?.try_into().unwrap();
         let name = i.string(240)?;
         let enabled = i.u8()? == 1;
+        let bluetooth_enabled = v2 && i.u8()? == 1;
         let count = i.count(64)?;
         let mut peers = Vec::with_capacity(count);
         for _ in 0..count {
@@ -91,6 +99,7 @@ impl SyncState {
             if !(0..=65535).contains(&port) {
                 return Err(CodecError("Invalid port"));
             }
+            let bluetooth = if v2 { i.string(64)? } else { String::new() };
             let last_sync = i.i64()?;
             let n = i.count(crate::codec::MAX_NOTES * 2)?;
             let mut base = Manifest::new();
@@ -104,6 +113,7 @@ impl SyncState {
                 name,
                 host,
                 port: port as u16,
+                bluetooth,
                 last_sync,
                 base,
             });
@@ -114,6 +124,7 @@ impl SyncState {
             public,
             name,
             enabled,
+            bluetooth_enabled,
             peers,
         })
     }
@@ -144,6 +155,7 @@ mod tests {
             name: "Phone".into(),
             host: "192.168.1.4".into(),
             port: 47812,
+            bluetooth: String::new(),
             last_sync: 5,
             base,
         });

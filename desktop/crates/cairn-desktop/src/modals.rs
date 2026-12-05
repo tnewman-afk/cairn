@@ -34,13 +34,18 @@ impl App {
             });
         let cancellable = !matches!(
             m,
-            Modal::Pair { .. } | Modal::Password(PasswordPrompt { working: true, .. })
+            Modal::Pair { .. }
+                | Modal::SetupPair { .. }
+                | Modal::Password(PasswordPrompt { working: true, .. })
         );
         if response.should_close() && cancellable && matches!(outcome, Outcome::Keep) {
             if let Modal::Pair { conn, .. } = &m
                 && let Some(h) = &self.hub
             {
                 h.answer(*conn, false);
+            }
+            if matches!(m, Modal::SetupOffer { .. }) {
+                self.cancel_setup();
             }
             outcome = Outcome::Close;
         }
@@ -247,6 +252,60 @@ impl App {
                     return Outcome::Close;
                 }
                 if c { Outcome::Close } else { Outcome::Keep }
+            }
+            Modal::SetupPair { name, code, answer } => {
+                Self::title(ui, &format!("Transfer with {name}?"));
+                theme::text(
+                    ui,
+                    "Confirm only if both screens show the same code.",
+                    15.0,
+                    INK,
+                );
+                ui.label(
+                    RichText::new(code.as_str())
+                        .font(theme::mono(44.0))
+                        .color(GREEN),
+                );
+                let (cancel, ok) = Self::buttons(ui, "Codes don't match", "Codes match");
+                if cancel || ok {
+                    let _ = answer.send(ok);
+                    if cancel {
+                        self.cancel_setup();
+                    }
+                    return Outcome::Close;
+                }
+                Outcome::Keep
+            }
+            Modal::SetupOffer {
+                addresses,
+                bluetooth,
+            } => {
+                Self::title(ui, "Set up another device");
+                theme::text(
+                    ui,
+                    "On the new device choose Use an existing vault. Enter this transfer address, compare the code on both screens, then unlock with the existing password. The offer expires after two minutes.",
+                    15.0,
+                    INK,
+                );
+                theme::text(ui, addresses, 16.0, GREEN);
+                if *bluetooth {
+                    theme::text(
+                        ui,
+                        "Bluetooth is also available. Pair both devices in system Bluetooth settings first.",
+                        14.0,
+                        MUTED,
+                    );
+                } else if cairn_core::bluetooth::supported()
+                    && theme::secondary(ui, "Also allow Bluetooth").clicked()
+                {
+                    self.offer_setup(true);
+                    return Outcome::Close;
+                }
+                if theme::secondary(ui, "Stop transfer").clicked() {
+                    self.cancel_setup();
+                    return Outcome::Close;
+                }
+                Outcome::Keep
             }
             Modal::Pair { conn, name, code } => {
                 Self::title(ui, &format!("Pair with {name}?"));

@@ -85,6 +85,7 @@ enum Input {
 }
 
 struct Conn {
+    initiator: bool,
     peer: Option<[u8; 32]>,
     input: mpsc::Sender<Input>,
     stream: TcpStream,
@@ -101,7 +102,7 @@ struct Inner {
     errors: Mutex<HashMap<[u8; 32], String>>,
     syncing: Mutex<HashSet<[u8; 32]>>,
     dialing: Mutex<HashMap<[u8; 32], Instant>>,
-    stop: AtomicBool,
+    stop: Arc<AtomicBool>,
     /// Whether this device may accept connections, and whether it has started to.
     may_listen: AtomicBool,
     listening: AtomicBool,
@@ -156,7 +157,7 @@ impl Hub {
             errors: Mutex::new(HashMap::new()),
             syncing: Mutex::new(HashSet::new()),
             dialing: Mutex::new(HashMap::new()),
-            stop: AtomicBool::new(false),
+            stop: Arc::new(AtomicBool::new(false)),
             may_listen: AtomicBool::new(listen),
             listening: AtomicBool::new(false),
             port: AtomicU16::new(0),
@@ -166,6 +167,9 @@ impl Hub {
         let hub = Hub(inner);
         // Stay off the network until there is something to sync with or pairing is opened.
         if listen && !hub.0.state.lock().unwrap().peers.is_empty() {
+            hub.listen();
+        }
+        if hub.0.state.lock().unwrap().bluetooth_enabled {
             hub.listen();
         }
         hub.start_dialer();
@@ -183,6 +187,19 @@ impl Hub {
         let Ok(listener) = listener else { return };
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
         self.0.port.store(port, Ordering::Relaxed);
+        if self.0.state.lock().unwrap().bluetooth_enabled {
+            let stop = self.0.stop.clone();
+            let inner = self.0.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = crate::bluetooth::listen(crate::bluetooth::SYNC, port, stop) {
+                    (inner.notify)(Event::PairFailed {
+                        reason: format!(
+                            "Bluetooth could not start: {e}. Wi-Fi is still available."
+                        ),
+                    });
+                }
+            });
+        }
         let inner = self.0.clone();
         std::thread::Builder::new()
             .name("cairn-listen".into())
@@ -385,6 +402,29 @@ impl Hub {
         self.0.listening.load(Ordering::Relaxed)
     }
 
+    pub fn identity(&self) -> SyncState {
+        let s = self.0.state.lock().unwrap();
+        SyncState::decode(&s.encode().expect("sync state")).expect("sync state")
+    }
+
+    pub fn register_peer(&self, peer: Peer) -> Result<(), String> {
+        if self.0.stop.load(Ordering::Relaxed) {
+            return Err("The vault locked".into());
+        }
+        let mut s = self.0.state.lock().unwrap();
+        if s.peer(&peer.key).is_none() {
+            if s.peers.len() >= 64 {
+                return Err("Remove an old paired device first".into());
+            }
+            s.peers.push(peer);
+        }
+        self.0.host.save_state(&s)?;
+        drop(s);
+        self.listen();
+        (self.0.notify)(Event::Status);
+        Ok(())
+    }
+
     pub fn name(&self) -> String {
         self.0.state.lock().unwrap().name.clone()
     }
@@ -456,7 +496,7 @@ fn dial_known(inner: &Arc<Inner>) {
         let dialing = inner.dialing.lock().unwrap();
         s.peers
             .iter()
-            .filter(|p| !p.host.is_empty())
+            .filter(|p| !p.host.is_empty() || s.bluetooth_enabled)
             .filter(|p| !conns.values().any(|c| c.peer == Some(p.key)))
             .filter(|p| {
                 dialing
@@ -500,6 +540,36 @@ fn dial_known(inner: &Arc<Inner>) {
                     Err(e) => last = e,
                 }
             }
+            if !last.is_empty() && !inner.stop.load(Ordering::Relaxed) {
+                let routes = {
+                    let s = inner.state.lock().unwrap();
+                    if !s.bluetooth_enabled {
+                        Vec::new()
+                    } else {
+                        let mut v = Vec::new();
+                        if let Some(p) = s.peer(&key) {
+                            if !p.bluetooth.is_empty() {
+                                v.push(p.bluetooth.clone());
+                            }
+                        }
+                        for d in crate::bluetooth::devices().unwrap_or_default() {
+                            if !v.contains(&d.address) {
+                                v.push(d.address);
+                            }
+                        }
+                        v
+                    }
+                };
+                for address in routes {
+                    match dial_bluetooth(&inner, &address, key) {
+                        Ok(()) => {
+                            last.clear();
+                            break;
+                        }
+                        Err(e) => last = e,
+                    }
+                }
+            }
             if !inner.stop.load(Ordering::Relaxed) {
                 inner.set_error(&key, &last);
                 let retry = if last.is_empty() {
@@ -538,6 +608,29 @@ fn dial(inner: &Arc<Inner>, addr: SocketAddr, pairing: bool) -> Result<(), Strin
     }
 }
 
+fn dial_bluetooth(inner: &Arc<Inner>, address: &str, key: [u8; 32]) -> Result<(), String> {
+    let stream =
+        crate::bluetooth::connect(address, crate::bluetooth::SYNC).map_err(|e| e.to_string())?;
+    let secret = inner.state.lock().unwrap().secret.clone();
+    let sec =
+        channel::connect(stream, &secret, |remote| *remote == key).map_err(|e| e.to_string())?;
+    {
+        let mut s = inner.state.lock().unwrap();
+        if let Some(p) = s.peer_mut(&key) {
+            p.bluetooth = address.to_string();
+        }
+        let _ = inner.host.save_state(&s);
+    }
+    run(
+        inner,
+        sec,
+        true,
+        SocketAddr::from(([127, 0, 0, 1], 0)),
+        false,
+    )
+    .map_or(Ok(()), Err)
+}
+
 /// Runs one authenticated connection. Returns the reason it ended, or `None` after a clean session.
 fn run(
     inner: &Arc<Inner>,
@@ -555,6 +648,7 @@ fn run(
     inner.conns.lock().unwrap().insert(
         id,
         Conn {
+            initiator,
             peer: None,
             input: tx.clone(),
             stream,
@@ -712,15 +806,29 @@ impl Session {
             let initiator = self.initiator;
             if let Some(p) = s.peer_mut(&self.remote) {
                 p.name = their_name;
-                if initiator {
+                if initiator && addr.port() != 0 {
                     p.host = addr.ip().to_string();
                     p.port = addr.port();
                 }
             }
             let _ = self.inner.host.save_state(&s);
         }
-        if let Some(c) = self.inner.conns.lock().unwrap().get_mut(&self.id) {
-            c.peer = Some(self.remote);
+        {
+            let preferred = self.inner.state.lock().unwrap().public < self.remote;
+            let mut conns = self.inner.conns.lock().unwrap();
+            for (id, c) in conns.iter() {
+                if *id != self.id && c.peer == Some(self.remote) {
+                    if self.initiator == preferred && c.initiator != preferred {
+                        let _ = c.input.send(Input::Closed("Superseded connection".into()));
+                        let _ = c.stream.shutdown(std::net::Shutdown::Both);
+                    } else {
+                        return Err("A connection to this device is already open".into());
+                    }
+                }
+            }
+            if let Some(c) = conns.get_mut(&self.id) {
+                c.peer = Some(self.remote);
+            }
         }
         self.inner.set_error(&self.remote, "");
         (self.inner.notify)(Event::Status);
@@ -803,6 +911,7 @@ impl Session {
                 String::new()
             };
             s.peers.push(Peer {
+                bluetooth: String::new(),
                 key: self.remote,
                 name: their_name.into(),
                 host,
