@@ -1,4 +1,4 @@
-# Cairn 0.7.0-rc.1 local checks
+# Cairn 0.7.0-rc.2 local checks
 
 Use an isolated checkout on Windows x64 with Rust stable and MSVC, a JDK compatible with Gradle 8.13, Android platform 35 and Build Tools 35.0.0. The release uses R8. The Android test APK uses the default local debug identity on this machine. Release signing requires a separate approved process.
 
@@ -44,6 +44,25 @@ adb shell settings put system font_scale 1.5
 Start-Sleep -Seconds 3
 adb shell am instrument -w -r app.cairn.notes.test/app.cairn.notes.LauncherChecks
 adb shell settings put system font_scale 1.0
+```
+
+For the optional small-phone and tablet checks, use the same disposable emulator at 440 dpi. Check the result after each run. Leave the fixture at its original display size and text scale.
+
+```powershell
+if ((adb emu avd name | Select-Object -First 1).Trim() -ne 'CairnFixture') { throw 'Wrong emulator' }
+try {
+    adb shell settings put system font_scale 1.5
+    adb shell wm size 880x1760
+    Start-Sleep -Seconds 3
+    adb shell am instrument -w -r app.cairn.notes.test/app.cairn.notes.LauncherChecks
+    adb shell settings put system font_scale 1.0
+    adb shell wm size 2560x1800
+    Start-Sleep -Seconds 3
+    adb shell am instrument -w -r app.cairn.notes.test/app.cairn.notes.LauncherChecks
+} finally {
+    adb shell settings put system font_scale 1.0
+    adb shell wm size reset
+}
 ```
 
 Require `status=passed` each time. The init script applies only when explicitly supplied and produces a debug-signed test copy. Preserve the ordinary unsigned release separately. Run plain `assembleRelease` again to return to unsigned output. Use the existing [signing history](SIGNING.md) to check future update compatibility. Build outputs are `desktop/target/release/cairn.exe` and the APK paths above.

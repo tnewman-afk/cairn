@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 impl App {
     pub fn tools_page(&mut self, ui: &mut Ui, v: &mut Unlocked) {
-        self.header(ui, "Tools", "Create, organize and move your data");
+        self.header(ui, "Tools", "");
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(760.0);
             theme::section_label(ui, "EVERYDAY TOOLS");
@@ -87,7 +87,10 @@ impl App {
     pub fn generator_page(&mut self, ui: &mut Ui) {
         self.sub_header(ui, "Generator", "Tools");
         ui.set_max_width(640.0);
-        self.generator_ui(ui, false);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.set_max_width(640.0);
+            self.generator_ui(ui, false);
+        });
     }
 
     /// Returns true when the person chose to use the value in the open editor.

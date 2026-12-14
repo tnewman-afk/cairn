@@ -1,6 +1,6 @@
 # Security model
 
-Cairn 0.7.0-rc.1 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn 0.7.0-rc.2 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 

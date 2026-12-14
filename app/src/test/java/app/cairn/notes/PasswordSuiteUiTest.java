@@ -84,7 +84,8 @@ public class PasswordSuiteUiTest {
   private void click(String text) {
     View target =
         views(root()).stream()
-            .filter(v -> v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+            .filter(v -> (v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+                        || (v instanceof ImageButton && text.equals(v.getContentDescription())))
             .filter(
                 v ->
                     v.isClickable()
@@ -97,7 +98,7 @@ public class PasswordSuiteUiTest {
   private void clickSection(String section) {
     View pane = root().findViewWithTag("vault-sections");
     assertNotNull(pane);
-    if (pane.getVisibility() != View.VISIBLE) click("☰");
+    if (pane.getVisibility() != View.VISIBLE) click("Open vault sections");
     click(section);
   }
 
@@ -280,7 +281,7 @@ public class PasswordSuiteUiTest {
     config.screenWidthDp = 320;
     a.getResources().updateConfiguration(config, a.getResources().getDisplayMetrics());
     suite();
-    click("☰");
+    click("Open vault sections");
     View panel = root().findViewWithTag("vault-sections");
     assertEquals(View.VISIBLE, panel.getVisibility());
     View node = views(panel).stream().filter(v -> v.getContentDescription() != null &&
@@ -292,6 +293,41 @@ public class PasswordSuiteUiTest {
     open("Weekend plans");
     assertTrue(visible("Copy note"));
     assertTrue(inputByHint("Start writing…").getTextSize() >= a.dp(18));
+  }
+
+  @Test
+  public void phoneSectionsReplaceTheShellAndRestoreSearch() {
+    suite();
+    inputByHint("Search passwords").setText("example");
+    click("Open vault sections");
+    assertEquals(View.GONE, a.root.getVisibility());
+    assertEquals(View.GONE, a.windowRoot.findViewWithTag("bottom-navigation").getVisibility());
+    assertTrue(a.suite.drawer.fullScreen());
+    click("Close vault sections");
+    assertEquals(View.VISIBLE, a.root.getVisibility());
+    assertEquals(View.VISIBLE, a.windowRoot.findViewWithTag("bottom-navigation").getVisibility());
+    assertTrue(root().findViewWithTag("vault-toggle").hasFocus());
+    assertEquals("example", inputByHint("Search passwords").getText().toString());
+    click("Vault");
+    assertTrue(a.suite.drawer.fullScreen());
+    click("Cards");
+    assertTrue(visible("Everyday card"));
+    assertFalse(a.suite.drawer.fullScreen());
+  }
+
+  @Test
+  @Config(qualifiers = "w1024dp-h768dp-xhdpi")
+  public void tabletSectionsDockAndCollapse() {
+    suite();
+    assertFalse(a.suite.drawer.fullScreen());
+    assertEquals(View.VISIBLE, root().findViewWithTag("vault-sections").getVisibility());
+    assertEquals(View.VISIBLE, a.root.getVisibility());
+    click("Collapse vault sections");
+    assertEquals(View.GONE, root().findViewWithTag("vault-sections").getVisibility());
+    click("Open vault sections");
+    click("Cards");
+    assertEquals(View.VISIBLE, root().findViewWithTag("vault-sections").getVisibility());
+    assertTrue(visible("Everyday card"));
   }
 
   @Test
@@ -335,7 +371,7 @@ public class PasswordSuiteUiTest {
     assertFalse(visible("Everyday card"));
     suite();
     assertEquals(View.GONE, root().findViewWithTag("vault-sections").getVisibility());
-    click("☰");
+    click("Open vault sections");
     assertEquals(View.VISIBLE, root().findViewWithTag("vault-sections").getVisibility());
     assertTrue(visible("Cards"));
     a.onBackPressed();

@@ -220,7 +220,7 @@ final class PasswordSuite {
     h.managerMode();
     h.startPage();
     h.scrollPage();
-    h.pageHeading(h.page, title, filter.equals("folder") ? "Folders" : "Password manager");
+    h.pageHeading(h.page, title);
   }
 
   private void nav(Runnable action) {
@@ -518,22 +518,24 @@ final class PasswordSuite {
     h.startPage();
     screen = 1;
     boolean codes = section.equals("authenticator");
-    if (codes || !h.shortWide())
-      h.appHeader(h.root, codes ? "Authenticator" : "Vault", "");
+    if (codes) h.appHeader(h.root, "Codes", "");
     LinearLayout panel = h.column();
     if (codes) h.root.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1));
     else drawer = new VaultDrawer(h, panel, section, SECTIONS, this::sectionTitle,
         s -> (int) h.notes.stream().filter(n -> inSection(n, s)).count(),
         this::showSection, sectionsExpanded);
     results = h.text("", 13, MainActivity.MUTED);
-    panel.addView(results);
-    h.gap(panel, 8);
+
     EditText search =
-        h.input("Search " + sectionTitle(section).toLowerCase(Locale.ROOT), false, 240);
+        h.input(codes ? "Search codes" : "Search " + sectionTitle(section).toLowerCase(Locale.ROOT), false, 240);
     search.setSingleLine(true);
     search.setText(query);
     h.searchRow(panel, search);
-    h.gap(panel, 10);
+    h.gap(panel, h.shortWide() ? 3 : 10);
+    if (!h.shortWide()) {
+      panel.addView(results);
+      h.gap(panel, 10);
+    }
     if (!folder.isEmpty())
       h.fullButton(
           panel,
@@ -558,7 +560,7 @@ final class PasswordSuite {
             render();
           }
         });
-    h.gap(panel, 10);
+    h.gap(panel, h.shortWide() ? 4 : 10);
     if (!section.equals("trash")) {
       String type = section.equals("authenticator") ? "login" : section;
       boolean typed = Arrays.asList(TYPES).contains(type);
@@ -619,11 +621,19 @@ final class PasswordSuite {
       total++;
       if (!Search.matches(text, terms)) continue;
       if (++matches > limit) continue;
+      boolean codes = filter.equals("authenticator");
+      LinearLayout surface = h.row();
+      surface.setPadding(h.dp(14), h.dp(14), h.dp(14), h.dp(14));
+      surface.setBackground(h.controlBackground(MainActivity.WHITE, 0));
+      if (!codes) surface.addView(Symbols.badge(h, n.type));
       LinearLayout card = h.column();
-      card.setPadding(h.dp(18), h.dp(18), h.dp(18), h.dp(18));
-      card.setBackground(h.controlBackground(MainActivity.WHITE, MainActivity.LINE));
-      card.addView(h.heading(displayName(n), 23));
-      h.gap(card, 8);
+      surface.addView(card, new LinearLayout.LayoutParams(0, -2, 1));
+      TextView label = h.text(displayName(n), 18, MainActivity.INK);
+      label.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+      label.setMaxLines(2);
+      label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      card.addView(label);
+      h.gap(card, 5);
       String preview = (n.pinned ? "★  " : "") + typeName(n.type);
       if (n.type.equals("login") && !n.field("username").isEmpty())
         preview += " · " + n.field("username");
@@ -638,15 +648,18 @@ final class PasswordSuite {
             13, MainActivity.MUTED));
       if (!filter.equals("folder") && !n.folder.isEmpty())
         card.addView(h.text(n.folder, 12, MainActivity.MUTED));
-      card.setFocusable(true);
-      card.setContentDescription(displayName(n) + (n.pinned ? ", favourite" : "") + ", open item");
-      card.setOnClickListener(v -> details(n.id));
-      list.addView(card);
-      h.gap(list, 12);
+      surface.setFocusable(true);
+      surface.setContentDescription(displayName(n) + (n.pinned ? ", favourite" : "") + ", open item");
+      surface.setOnClickListener(v -> details(n.id));
+      surface.setFilterTouchesWhenObscured(true);
+      card.setOnClickListener(v -> surface.performClick());
+      card.setFocusable(false);
+      list.addView(surface);
+      h.gap(list, 7);
     }
     if (results != null) results.setText(
         (terms.length == 0 ? "" : matches + " of ") + total + (total == 1 ? " item" : " items")
-            + " · encrypted on this phone");
+            + " · encrypted on this device");
     if (matches > limit) {
       h.fullButton(list, "Show more items", false, () -> { limit += 50; render(); });
     }
@@ -710,11 +723,18 @@ final class PasswordSuite {
             });
     copy.setTextSize(12);
     copy.setPadding(h.dp(10), h.dp(4), h.dp(10), h.dp(4));
-    copy.setMinHeight(h.dp(44));
-    copy.setMinimumHeight(h.dp(44));
+    copy.setMinHeight(h.dp(48));
+    copy.setMinimumHeight(h.dp(48));
     copy.setContentDescription("Copy code for " + note.title);
-    line.addView(copy, new LinearLayout.LayoutParams(-2, h.dp(44)));
-    card.addView(line);
+    if (h.getResources().getConfiguration().fontScale > 1.2f
+        || h.getResources().getConfiguration().screenWidthDp < 365) {
+      card.addView(line);
+      h.gap(card, 8);
+      card.addView(copy, new LinearLayout.LayoutParams(-1, -2));
+    } else {
+      line.addView(copy, new LinearLayout.LayoutParams(-2, -2));
+      card.addView(line);
+    }
   }
 
   private void chooseType() {
@@ -978,7 +998,6 @@ final class PasswordSuite {
                             if (transaction(all -> all.removeIf(x -> x.id.equals(id)))) show();
                           })
                       .create()));
-      h.fullButton(h.page, "Back", false, h::navigateBack);
       return;
     }
     for (Map.Entry<String, String> e : n.fields.entrySet()) {
@@ -1086,17 +1105,22 @@ final class PasswordSuite {
           c.trashedAt = System.currentTimeMillis();
           if (storeCandidate(c)) show();
         });
-    h.fullButton(h.page, "Back", false, h::navigateBack);
   }
 
-  private void field(LinearLayout parent, String label, String value, boolean secret) {
+  private void field(LinearLayout page, String label, String value, boolean secret) {
+    LinearLayout parent = h.column();
+    parent.setBackground(h.shape(MainActivity.WHITE, 0, 14));
+    parent.setPadding(h.dp(14), h.dp(12), h.dp(14), h.dp(10));
+    page.addView(parent);
+    h.gap(page, 9);
     parent.addView(h.text(label, 13, MainActivity.MUTED));
     TextView display = h.text(secret ? "••••••••••••" : value, 18, MainActivity.INK);
+    h.gap(parent, 4);
     parent.addView(display);
     LinearLayout controls = h.row();
     if (secret) {
       boolean[] shown = {false};
-      Button toggle = h.button("Show", false, () -> {});
+      Button toggle = h.compact("Show", () -> {});
       Runnable hide =
           () -> {
             display.setText("••••••••••••");
@@ -1119,10 +1143,12 @@ final class PasswordSuite {
       space.rightMargin = h.dp(8);
       controls.addView(toggle, space);
     }
-    controls.addView(h.button("Copy", false, () -> h.copySecret(value)));
+    Button copy = h.compact("Copy", () -> h.copySecret(value));
+    copy.setContentDescription("Copy " + label);
+    Symbols.leading(h, copy, R.drawable.ic_copy, 17);
+    controls.addView(copy);
     h.gap(parent, 6);
     parent.addView(controls);
-    h.gap(parent, 18);
   }
 
   private void authenticator(Note n) {
@@ -1194,7 +1220,6 @@ final class PasswordSuite {
     }
     if (n.history.isEmpty())
       h.page.addView(h.text("No previous versions.", 16, MainActivity.MUTED));
-    h.fullButton(h.page, "Back", false, h::navigateBack);
   }
 
   void tools() {
@@ -1202,13 +1227,13 @@ final class PasswordSuite {
     h.managerMode();
     h.startPage();
     h.scrollPage();
-    h.appHeader(h.page, "Tools", "Create, organize and move your data");
+    h.appHeader(h.page, "Tools", "");
     screen = 4;
     h.sectionLabel(h.page, "EVERYDAY TOOLS");
     h.actionRow(h.page, "Generator", "Passwords, passphrases and usernames", this::generator);
     h.actionRow(h.page, "Password health", "Review reused and older passwords", this::health);
     h.actionRow(h.page, "Document due dates", "Review upcoming expiries", this::dueDates);
-    h.sectionLabel(h.page, "IMPORT & BACKUP");
+    h.sectionLabel(h.page, "IMPORT");
     h.actionRow(
         h.page,
         "Import NordPass / browser CSV",
@@ -1239,6 +1264,7 @@ final class PasswordSuite {
             h.notice("Scanner unavailable", "Use an encrypted file instead.");
           }
         });
+    h.sectionLabel(h.page, "BACKUP & EXPORT");
     h.actionRow(
         h.page,
         "Encrypted backup / transfer",
@@ -1265,6 +1291,7 @@ final class PasswordSuite {
                                 "Choose destination",
                                 (d, w) -> pick(CSV_EXPORT, "text/csv", "Cairn-export.csv"))
                             .create())));
+    h.sectionLabel(h.page, "SYSTEM");
     h.actionRow(
         h.page,
         "Android autofill",
@@ -1286,18 +1313,20 @@ final class PasswordSuite {
 
   private void dueDates() {
     h.visit("due-dates", "");
-    header("Document due dates");
+    header("Due dates");
     screen = 4;
     h.page.addView(
         h.text(
-            "Dates remain encrypted. This is an in-app review; no background notifications or"
-                + " exposed date index. Use YYYY-MM-DD in document expiry.",
+            "Expiry dates stay encrypted. Check here for upcoming deadlines. Cairn does not send reminders.",
             14,
             MainActivity.MUTED));
+    h.gap(h.page, 20);
+    boolean any = false;
     LocalDate now = LocalDate.now();
     for (Note n : h.notes) {
       if (n.trashedAt != 0 || !n.type.equals("document") || n.field("documentexpiry").isEmpty())
         continue;
+      any = true;
       String status;
       try {
         LocalDate d = LocalDate.parse(n.field("documentexpiry"));
@@ -1308,13 +1337,16 @@ final class PasswordSuite {
       } catch (java.time.format.DateTimeParseException e) {
         status = "Check date format";
       }
-      h.fullButton(
-          h.page,
-          n.title + " · " + n.field("documentexpiry") + " · " + status,
-          false,
+      h.actionRow(h.page, displayName(n), n.field("documentexpiry") + " · " + status,
           () -> details(n.id));
     }
-    h.fullButton(h.page, "Back", false, h::navigateBack);
+    if (!any) {
+      h.page.addView(h.heading("No expiry dates yet", 24));
+      h.gap(h.page, 8);
+      h.page.addView(h.text("Add a date in YYYY-MM-DD format to a document in Vault.", 16, MainActivity.MUTED));
+      h.gap(h.page, 16);
+      h.fullButton(h.page, "Open documents", true, () -> showSection("document"));
+    }
   }
 
   private void health() {
@@ -1323,19 +1355,17 @@ final class PasswordSuite {
     screen = 4;
     h.page.addView(
         h.text(
-            "Local review flags for reuse, short/common patterns and age. No breach monitoring,"
-                + " strength guarantee or cracking-time estimate.",
+            "Checks for reused, old or easily guessed passwords run on this device. This check cannot detect breaches.",
             14,
             MainActivity.MUTED));
+    h.gap(h.page, 16);
     Map<String, List<String>> flags = PasswordTools.review(h.notes);
     for (Map.Entry<String, List<String>> e : flags.entrySet()) {
       Note n = find(e.getKey());
-      h.fullButton(
-          h.page, n.title + " · " + String.join(", ", e.getValue()), false, () -> details(n.id));
+      h.actionRow(h.page, displayName(n), String.join(", ", e.getValue()), () -> details(n.id));
     }
     if (flags.isEmpty())
       h.page.addView(h.text("No passwords were flagged by these checks.", 16, MainActivity.MUTED));
-    h.fullButton(h.page, "Back", false, h::navigateBack);
   }
 
   private void askText(String title, String hint, String initial, Consumer<String> accepted) {
@@ -1450,7 +1480,7 @@ final class PasswordSuite {
     h.managerMode();
     h.startPage();
     screen = 4;
-    h.appHeader(h.root, "Folders", "Keep related items together");
+    h.appHeader(h.root, "Folders", "");
     EditText search = h.input("Search folders", false, 240);
     search.setSingleLine(true);
     search.setText(folderQuery);
@@ -1476,8 +1506,9 @@ final class PasswordSuite {
                         n ->
                             !n.type.equals("folder") && n.trashedAt == 0 && n.folder.equals(actual))
                     .count();
-            h.actionRow(
+            LinearLayout folderRow = h.actionRow(
                 rows, display, count + (count == 1 ? " item" : " items"), () -> showFolder(actual));
+            folderRow.addView(Symbols.badge(h, "folder"), 0);
             matches++;
           }
           if (matches == 0) rows.addView(h.text("No matching folders", 16, MainActivity.MUTED));
@@ -1643,7 +1674,11 @@ final class PasswordSuite {
             h,
             android.R.layout.simple_spinner_dropdown_item,
             new String[] {"Password", "Passphrase", "Username"}));
+    mode.setMinimumHeight(h.dp(52));
     panel.addView(mode);
+    TextView measure = h.text("Characters (12–128)", 14, MainActivity.MUTED);
+    panel.addView(measure);
+    h.gap(panel, 5);
     EditText length = h.input("Characters (12–128)", false, 3);
     length.setInputType(InputType.TYPE_CLASS_NUMBER);
     length.setText("24");
@@ -1657,11 +1692,17 @@ final class PasswordSuite {
       groups[i] = new CheckBox(h);
       groups[i].setText(labels[i]);
       groups[i].setChecked(true);
+      groups[i].setMinHeight(h.dp(48));
       options.addView(groups[i]);
     }
     panel.addView(options);
-    TextView output = h.text("", 21, MainActivity.INK);
+    TextView output = h.text("", 18, MainActivity.INK);
+    output.setTypeface(android.graphics.Typeface.MONOSPACE);
+    output.setBackground(h.shape(MainActivity.WHITE, 0, 14));
+    output.setPadding(h.dp(16), h.dp(16), h.dp(16), h.dp(16));
+    h.gap(panel, 10);
     panel.addView(output);
+    h.gap(panel, 12);
     Runnable generate =
         () -> {
           try {
@@ -1685,6 +1726,7 @@ final class PasswordSuite {
           }
         };
     panel.addView(h.button("Generate", true, generate));
+    h.gap(panel, 10);
     panel.addView(
         h.button(
             "Copy generated value",
@@ -1701,6 +1743,8 @@ final class PasswordSuite {
             options.setVisibility(pos == 0 ? View.VISIBLE : View.GONE);
             length.setVisibility(pos == 2 ? View.GONE : View.VISIBLE);
             length.setHint(pos == 1 ? "Words (6–12)" : "Characters (12–128)");
+            measure.setVisibility(length.getVisibility());
+            measure.setText(length.getHint());
             length.setText(pos == 1 ? "6" : "24");
             generate.run();
           }

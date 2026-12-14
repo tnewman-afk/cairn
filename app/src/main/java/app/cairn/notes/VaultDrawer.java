@@ -1,120 +1,147 @@
 package app.cairn.notes;
 
+import android.graphics.Typeface;
 import android.os.Build;
 import android.view.*;
 import android.widget.*;
 import java.util.function.*;
 
-/** A docked pane on tablets, and a dismissible overlay within the secure window on phones. */
+/** Vault sections replace the whole app surface on phones, or dock beside a tablet list. */
 final class VaultDrawer {
   private final MainActivity host;
-  private final LinearLayout content, rail;
-  private final FrameLayout frame;
-  private final View global;
   private final boolean docked;
-  private final Button toggle;
-  private final ScrollView menu;
-  private final View scrim;
+  private final ImageButton toggle;
+  private final LinearLayout menu;
   private View current;
   private boolean open;
 
   VaultDrawer(MainActivity h, LinearLayout content, String active, String[] sections,
       Function<String, String> name, ToIntFunction<String> count, Consumer<String> choose,
       boolean expanded) {
-    this.host = h;
-    this.content = content;
-    int width = h.getResources().getConfiguration().screenWidthDp;
-    docked = width >= 840;
-    global = h.windowRoot.findViewWithTag(width >= 600 ? "navigation-rail" : "bottom-navigation");
-    frame = new FrameLayout(h);
-    rail = h.row();
-    h.root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
-    frame.addView(rail, new FrameLayout.LayoutParams(-1, -1));
+    host = h;
+    android.content.res.Configuration config = h.getResources().getConfiguration();
+    docked = config.screenWidthDp >= 840 && config.screenHeightDp >= 600;
+    LinearLayout rail = h.row();
+    h.root.addView(rail, new LinearLayout.LayoutParams(-1, 0, 1));
     rail.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
-    toggle = h.compact("☰", () -> setOpen(!open));
-    toggle.setTextSize(21);
+
+    toggle = Symbols.action(h, R.drawable.ic_menu, "Open vault sections", this::toggle);
     toggle.setTag("vault-toggle");
     LinearLayout top = h.row();
     top.addView(toggle);
-    top.addView(new View(h), new LinearLayout.LayoutParams(h.dp(12), 1));
-    top.addView(h.heading(name.apply(active), 25), new LinearLayout.LayoutParams(0, -2, 1));
-    if (h.shortWide()) h.headerActions(top, true);
+    TextView heading = h.heading(name.apply(active), 28);
+    heading.setPadding(h.dp(6), 0, 0, 0);
+    top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+    h.headerActions(top, true);
     content.addView(top);
-    menu = new ScrollView(h);
+    h.gap(content, h.shortWide() ? 4 : 12);
+
+    menu = h.column();
     menu.setTag("vault-sections");
-    menu.setBackground(h.shape(MainActivity.WHITE, MainActivity.LINE, 18));
-    menu.setFillViewport(true);
-    menu.setClickable(true);
+    menu.setFilterTouchesWhenObscured(true);
     if (Build.VERSION.SDK_INT >= 28) menu.setAccessibilityPaneTitle("Vault sections");
+    LinearLayout bar = h.row();
+    if (!docked) bar.addView(Symbols.action(h, R.drawable.ic_back, "Close vault sections", this::dismiss));
+    TextView title = h.heading(docked ? "Sections" : "Vault", docked ? 22 : 32);
+    title.setPadding(h.dp(8), 0, 0, 0);
+    bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+    if (docked) bar.addView(Symbols.action(h, R.drawable.ic_close, "Close vault sections", this::dismiss));
+    else h.headerActions(bar, true);
+    menu.addView(bar);
+    h.gap(menu, h.shortWide() || docked ? 6 : 14);
+    ScrollView scroll = new ScrollView(h);
+    scroll.setDefaultFocusHighlightEnabled(false);
+    scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+    scroll.setFillViewport(true);
+    menu.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     LinearLayout rows = h.column();
-    rows.setPadding(h.dp(10), h.dp(10), h.dp(10), h.dp(14));
-    LinearLayout header = h.row();
-    header.addView(h.heading("Sections", 21), new LinearLayout.LayoutParams(0, -2, 1));
-    Button close = h.compact("×", () -> setOpen(false));
-    close.setContentDescription("Close vault sections");
-    close.setTextSize(21);
-    header.addView(close);
-    rows.addView(header);
-    h.gap(rows, 8);
+    scroll.addView(rows);
+    boolean grid = !docked && config.screenWidthDp >= 600 && config.fontScale <= 1.35f;
+    int columns = grid ? (config.screenWidthDp >= 740 && h.shortWide()
+        && config.fontScale <= 1.1f ? 3 : 2) : 1;
+    LinearLayout group = null;
+    boolean compact = docked && config.screenHeightDp < 800;
+    int column = 0;
     for (String id : sections) {
-      if (id.equals("login") || id.equals("trash")) {
-        h.gap(rows, 6);
-        h.line(rows);
-        h.gap(rows, 6);
+      if (columns != 3 && (id.equals("login") || id.equals("trash"))) {
+        h.gap(rows, h.shortWide() || compact ? 6 : 12);
+        if (id.equals("login") && !h.shortWide() && !compact) {
+          TextView label = h.text("ITEM TYPES", 12, MainActivity.MUTED);
+          label.setTypeface(null, Typeface.BOLD);
+          label.setLetterSpacing(.09f);
+          label.setPadding(h.dp(12), h.dp(6), 0, h.dp(9));
+          if (Build.VERSION.SDK_INT >= 28) label.setAccessibilityHeading(true);
+          rows.addView(label);
+        }
+        column = 0;
+      }
+      if (column == 0) {
+        group = h.row();
+        rows.addView(group);
       }
       boolean selected = active.equals(id);
       LinearLayout row = h.row();
-      row.setMinimumHeight(h.dp(50));
-      row.setPadding(h.dp(12), h.dp(6), h.dp(12), h.dp(6));
+      int height = compact ? 48 : columns == 3 ? 68 : h.shortWide() ? 54 : docked ? 58 : 66;
+      int inset = h.dp(compact ? 4 : 7);
+      row.setMinimumHeight(h.dp(height));
+      row.setPadding(h.dp(12), inset, h.dp(14), inset);
       row.setSelected(selected);
       row.setFocusable(true);
-      row.setFocusableInTouchMode(true);
       row.setFilterTouchesWhenObscured(true);
-      row.setBackground(h.controlBackground(selected ? 0xffe2ecdf : MainActivity.WHITE, 0));
+      row.setBackground(h.controlBackground(selected ? 0xffdcecdf : MainActivity.WHITE, 0));
       int total = count.applyAsInt(id);
-      String title = name.apply(id);
-      row.setContentDescription(title + ", " + total + (total == 1 ? " item" : " items"));
-      TextView label = h.text(title, 15, selected ? MainActivity.GREEN : MainActivity.INK);
-      if (selected) label.setTypeface(null, android.graphics.Typeface.BOLD);
+      String text = name.apply(id);
+      row.setContentDescription(text + ", " + total + (total == 1 ? " item" : " items"));
+      row.addView(Symbols.badge(h, id));
+      TextView label = h.text(text, docked || columns == 3 ? 15 : 17, selected ? MainActivity.GREEN : MainActivity.INK);
+      label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
       row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-      row.addView(h.text(String.valueOf(total), 13, MainActivity.MUTED));
+      if (selected && columns != 3) {
+        ImageView check = new ImageView(h);
+        check.setImageResource(R.drawable.ic_check);
+        check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(check, new LinearLayout.LayoutParams(h.dp(20), h.dp(20)));
+      }
+      TextView number = h.text(String.valueOf(total), 15, MainActivity.MUTED);
+      number.setPadding(h.dp(10), 0, 0, 0);
+      row.addView(number);
       row.setOnClickListener(v -> {
         if (!selected) choose.accept(id);
-        else if (!docked) setOpen(false);
+        else if (!docked) dismiss();
       });
       if (selected) current = row;
-      rows.addView(row);
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+      if (column > 0) params.setMarginStart(h.dp(8));
+      params.bottomMargin = h.dp(compact ? 2 : 4);
+      group.addView(row, params);
+      column = (column + 1) % columns;
     }
-    menu.addView(rows);
-    scrim = new View(h);
-    scrim.setBackground(h.shape(0x65222b25, 0, 18));
-    scrim.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-    scrim.setOnClickListener(v -> setOpen(false));
     if (docked) {
-      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(h.dp(222), -1);
-      params.rightMargin = h.dp(18);
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(h.dp(264), -1);
+      params.setMarginEnd(h.dp(20));
       rail.addView(menu, 0, params);
     } else {
-      frame.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
-      frame.addView(menu, new FrameLayout.LayoutParams(h.dp(Math.min(300,
-          width - (width >= 600 ? 164 : 84))), -1, Gravity.START));
+      int edge = h.dp(config.screenWidthDp < 360 ? 14 : 20);
+      menu.setPadding(edge, h.dp(10), edge, h.dp(12));
+      h.windowRoot.addView(menu, new LinearLayout.LayoutParams(-1, -1));
     }
     display(docked && expanded);
   }
 
   private void display(boolean value) {
     open = value;
-    toggle.setContentDescription(value ? "Collapse vault sections" : "Open vault sections");
+    String description = value ? "Collapse vault sections" : "Open vault sections";
+    toggle.setContentDescription(description);
+    toggle.setTooltipText(description);
     menu.setVisibility(value ? View.VISIBLE : View.GONE);
     if (!docked) {
-      scrim.setVisibility(value ? View.VISIBLE : View.GONE);
-      for (View v : new View[] {content, global}) {
-        if (v == null) continue;
-        v.setImportantForAccessibility(value ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        ((ViewGroup) v).setDescendantFocusability(value ? ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            : ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+      // Remove the list and global navigation from layout, focus order and accessibility.
+      LinearLayout shell = host.windowRoot;
+      for (int i = 0; i < shell.getChildCount(); i++) {
+        View child = shell.getChildAt(i);
+        if (child != menu) child.setVisibility(value ? View.GONE : View.VISIBLE);
       }
+      shell.requestApplyInsets();
     }
   }
 
@@ -123,12 +150,15 @@ final class VaultDrawer {
     display(value);
     if (docked) host.suite.sectionsExpanded = value;
     View target = value ? current : toggle;
-    if (target != null) target.requestFocusFromTouch();
+    if (target != null && !menu.isInTouchMode()) target.requestFocus();
+    else if (!value) toggle.requestFocusFromTouch();
   }
 
+  boolean fullScreen() { return open && !docked; }
+
   boolean dismiss() {
-    if (open) setOpen(false);
-    else return false;
+    if (!open) return false;
+    setOpen(false);
     return true;
   }
 

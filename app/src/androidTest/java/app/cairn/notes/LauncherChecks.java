@@ -47,9 +47,13 @@ public final class LauncherChecks extends Instrumentation {
       click("Unlock notebook");
       waitFor(() -> find("Emulator note") != null, "Opens previous encrypted fixture");
       click("Vault");
-      click("☰");
+      boolean tablet = find("Collapse vault sections") != null;
+      if (!tablet) tap("Open vault sections");
+      waitFor(() -> find("Close vault sections") != null
+          && (tablet || find("Add login") == null), "Sections open with one tap");
       snapshot("launcher-sections");
-      click("Secure notes");
+      tap("Secure notes");
+      waitFor(() -> find("Emulator note") != null, "Section opens with one tap");
       click("Emulator note");
       waitFor(() -> find("North path\nMeet at noon · café") != null, "Secure note keeps saved text");
       click("Open in Notes");
@@ -125,6 +129,7 @@ public final class LauncherChecks extends Instrumentation {
 
   private View locate(View v, String label) {
     if (v.getVisibility() != View.VISIBLE) return null;
+    if (v instanceof ImageButton && label.equals(v.getContentDescription())) return v;
     if (v instanceof TextView && label.contentEquals(((TextView)v).getText())) return v;
     if (v instanceof EditText && label.equals(((EditText)v).getHint())) return v;
     if (v instanceof ViewGroup) {
@@ -141,6 +146,24 @@ public final class LauncherChecks extends Instrumentation {
     AtomicReference<View> result = new AtomicReference<>();
     runOnMainSync(() -> result.set(locate(activity.getWindow().getDecorView(), label)));
     return result.get();
+  }
+
+  private void tap(String label) {
+    View view = Objects.requireNonNull(find(label));
+    runOnMainSync(() -> view.requestRectangleOnScreen(
+        new Rect(0, 0, view.getWidth(), view.getHeight()), true));
+    waitForIdleSync();
+    int[] center = new int[2];
+    runOnMainSync(() -> {
+      Rect visible = new Rect();
+      if (!view.getGlobalVisibleRect(visible)) throw new AssertionError("No visible tap target");
+      center[0] = visible.centerX();
+      center[1] = visible.centerY();
+    });
+    long time = SystemClock.uptimeMillis();
+    touch(center, time, MotionEvent.ACTION_DOWN);
+    touch(center, time, MotionEvent.ACTION_UP);
+    waitForIdleSync();
   }
 
   private void click(String label) {

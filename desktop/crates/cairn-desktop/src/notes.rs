@@ -214,7 +214,7 @@ impl App {
                     ui.spacing_mut().button_padding.x = 8.0;
                     ui.spacing_mut().item_spacing.x = 6.0;
                 }
-                if theme::small(ui, "Done").clicked() {
+                if theme::small_primary(ui, "Done").clicked() {
                     done = true;
                 }
                 if theme::small(ui, "Copy note")
@@ -240,7 +240,7 @@ impl App {
                         self.reading_size + 3.0
                     };
                 }
-                if theme::small(ui, "Delete").clicked() {
+                if theme::destructive(ui, "Delete").clicked() {
                     delete = true;
                 }
             });

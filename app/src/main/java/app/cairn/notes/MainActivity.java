@@ -246,10 +246,15 @@ public class MainActivity extends Activity {
     boolean wide = configuration.screenWidthDp >= 600;
     boolean wasWide = "app-shell-wide".equals(windowRoot.getTag());
     if ((wide != wasWide || suite.drawer != null) && saveEditor() && suite.flush()) {
+      boolean reopen = suite.drawer != null && suite.drawer.fullScreen();
       String passwordEdit = suite.pendingPassword();
       hideKeyboard();
       restoreScreen(navigation.current(suite.navigationContext()));
       suite.restorePendingPassword(passwordEdit);
+      if (reopen && suite.drawer != null
+          && (configuration.screenWidthDp < 840 || configuration.screenHeightDp < 600)) {
+        suite.drawer.toggle();
+      }
     }
   }
 
@@ -322,19 +327,14 @@ public class MainActivity extends Activity {
     parent.addView(v, new LinearLayout.LayoutParams(1, dp(n)));
   }
 
-  void pageHeading(LinearLayout parent, String title, String caption) {
+  void pageHeading(LinearLayout parent, String title) {
     LinearLayout bar = row();
-    Button back = button("‹ Back", false, this::navigateBack);
-    back.setMinHeight(dp(48));
-    back.setMinimumHeight(dp(48));
-    back.setPadding(dp(12), dp(4), dp(12), dp(4));
-    bar.addView(back, new LinearLayout.LayoutParams(-2, -2));
-    TextView context = text(caption, 13, MUTED);
-    context.setGravity(Gravity.END);
-    bar.addView(context, new LinearLayout.LayoutParams(0, -2, 1));
+    bar.addView(Symbols.action(this, R.drawable.ic_back, "Back", this::navigateBack));
+    TextView label = heading(title, 27);
+    label.setPadding(dp(5), 0, 0, 0);
+    bar.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+    headerActions(bar, false);
     parent.addView(bar);
-    gap(parent, 20);
-    parent.addView(heading(title, 32));
     gap(parent, 16);
   }
 
@@ -384,6 +384,9 @@ public class MainActivity extends Activity {
     ScrollView scroll = UiStyle.scrollArea(new ScrollView(this));
     scroll.setFillViewport(true);
     scroll.setClipToPadding(false);
+    // A system focus tint on the entire form looks like a disabled screen.
+    // Individual controls keep their own keyboard focus indicators.
+    scroll.setDefaultFocusHighlightEnabled(false);
     page = column();
     scroll.addView(page);
     root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -447,7 +450,7 @@ public class MainActivity extends Activity {
 
   void fullButton(LinearLayout parent, String label, boolean primary, Runnable click) {
     parent.addView(button(label, primary, click), new LinearLayout.LayoutParams(-1, -2));
-    gap(parent, 12);
+    if (parent != root) gap(parent, 10);
   }
 
   EditText input(String hint, boolean password, int max) {
@@ -692,7 +695,7 @@ public class MainActivity extends Activity {
   private void showGate() {
     startPage();
     scrollPage();
-    brand(page, "OFFLINE NOTES");
+    brand(page, "ENCRYPTED STORAGE");
     boolean existing = store.exists(), importing = importBytes != null;
     if (!existing && !importing && !createChosen) {
       page.addView(heading("Welcome to Cairn", 38));
@@ -727,7 +730,7 @@ public class MainActivity extends Activity {
         heading(
             importing
                 ? "Open your\ntransferred notes"
-                : existing ? "Your notes.\nOn this phone." : "Create your\nprivate notebook",
+                : existing ? "Welcome back" : "Create your vault",
             38));
     gap(page, 18);
     page.addView(
@@ -735,21 +738,11 @@ public class MainActivity extends Activity {
             importing
                 ? "Enter the password used on your existing device."
                 : existing
-                    ? "Enter your password to open Cairn."
+                    ? "Unlock your notes and passwords on this phone."
                     : "Cairn encrypts your notes on this phone. Use at least 12 characters."
                         + " Choose a unique password you can remember. It cannot be reset.",
             16,
             MUTED));
-    if (!existing && !importing) {
-      gap(page, 18);
-      fullButton(page, "Use an existing vault", false, () -> deviceSetup.receive());
-      page.addView(
-          text(
-              "Transfer from a phone or computer and keep its existing password. Or create a new"
-                  + " vault below.",
-              14,
-              MUTED));
-    }
     gap(page, 28);
     EditText password = input("Password", true, 1024);
     password.setSingleLine(true);
@@ -814,14 +807,7 @@ public class MainActivity extends Activity {
     gap(page, 24);
     if (existing && biometricEnabled())
       fullButton(page, "Unlock with biometrics", false, () -> unlockWithBiometrics(false));
-    if (!existing && !importing) {
-      line(page);
-      gap(page, 22);
-      page.addView(text("Moving from another phone?", 15, INK));
-      gap(page, 12);
-      fullButton(page, "Scan transfer codes", false, this::scan);
-      fullButton(page, "Open encrypted backup", false, this::openImport);
-    }
+    if (creating) fullButton(page, "Back to setup", false, this::onBackPressed);
     if (importing)
       fullButton(
           page,
@@ -1101,7 +1087,7 @@ public class MainActivity extends Activity {
     search.setSingleLine(true);
     search.setText(noteQuery);
     searchRow(root, search);
-    gap(root, 8);
+    gap(root, shortWide() ? 0 : 6);
     LinearLayout tools = row();
     Button pinFilter = compact(pinnedOnly ? "All notes" : "Pinned", () -> {
       pinnedOnly = !pinnedOnly;
@@ -1109,6 +1095,8 @@ public class MainActivity extends Activity {
       showNotes();
     });
     pinFilter.setSelected(pinnedOnly);
+    pinFilter.setBackground(controlBackground(pinnedOnly ? 0xffdcecdf : 0, 0));
+    Symbols.leading(this, pinFilter, R.drawable.ic_pin, 17);
     pinFilter.setContentDescription(pinnedOnly ? "Show all notes" : "Show pinned notes only");
     tools.addView(pinFilter);
     tools.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
@@ -1117,6 +1105,8 @@ public class MainActivity extends Activity {
       noteOffset = 0;
       showNotes();
     });
+    Symbols.leading(this, sort, R.drawable.ic_sort, 18);
+    sort.setBackground(controlBackground(0, 0));
     sort.setContentDescription(alphabetical ? "Sorted by title. Sort by recent edits"
         : "Sorted by recent edits. Sort by title");
     tools.addView(sort);
@@ -1124,7 +1114,7 @@ public class MainActivity extends Activity {
     noteResults.setGravity(Gravity.END);
     tools.addView(noteResults, new LinearLayout.LayoutParams(0, -2, 1));
     root.addView(tools);
-    gap(root, 10);
+    gap(root, shortWide() ? 0 : 5);
     ScrollView scroll = UiStyle.scrollArea(new ScrollView(this));
     noteScroll = scroll;
     list = column();
@@ -1143,7 +1133,7 @@ public class MainActivity extends Activity {
             renderNotes(noteQuery);
           }
         });
-    gap(root, 12);
+    gap(root, shortWide() ? 4 : 12);
     fullButton(
         root,
         "New note",
@@ -1175,7 +1165,7 @@ public class MainActivity extends Activity {
     for (Note n : sorted.subList(0, Math.min(noteLimit, matches))) {
       LinearLayout card = column();
       card.setPadding(dp(18), dp(18), dp(18), dp(18));
-      card.setBackground(controlBackground(WHITE, LINE));
+      card.setBackground(controlBackground(WHITE, 0));
       TextView label = heading(blank(n.title) ? "Untitled note" : n.title, 22);
       label.setMaxLines(2);
       label.setEllipsize(TextUtils.TruncateAt.END);
@@ -1185,11 +1175,11 @@ public class MainActivity extends Activity {
       preview.setMaxLines(2);
       preview.setEllipsize(TextUtils.TruncateAt.END);
       card.addView(preview);
-      gap(card, 16);
+      gap(card, 12);
       card.addView(
           text(
               (n.pinned ? "Pinned · " : "") + DateFormat.format("d MMM yyyy · HH:mm", n.modified),
-              11,
+              13,
               MUTED));
       card.setFocusable(true);
       card.setContentDescription((blank(n.title) ? "Untitled note" : n.title) + ", open note");
@@ -1243,36 +1233,90 @@ public class MainActivity extends Activity {
     editing = note;
     dirty = false;
     LinearLayout toolbar = row();
-    toolbar.addView(
-        compact(
-            "Back",
-            () -> {
-              if (saveEditor()) {
-                hideKeyboard();
-                navigateBack();
-              }
-            }),
-        new LinearLayout.LayoutParams(-2, -2));
-    TextView spacer = text("", 12, MUTED);
-    toolbar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-    toolbar.addView(compact("Copy note", () -> copyNote(title.getText(), body.getText())));
-    toolbar.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-    toolbar.addView(
-        compact(
-            note.pinned ? "Unpin" : "Pin",
-            () -> {
-              if (!saveEditor()) return;
-              note.pinned = !note.pinned;
-              try {
-                persist();
-                showEditor(note);
-              } catch (Exception e) {
-                note.pinned = !note.pinned;
-                notice("Could not save", "Check free storage and try again.");
-              }
-            }));
+    ImageButton trash = Symbols.action(this, R.drawable.ic_trash, "Delete", () -> {
+      secureDialog(
+          new AlertDialog.Builder(this)
+              .setTitle("Delete this note?")
+              .setMessage(
+                  "Move this note to Vault → Trash? Older backups keep their"
+                      + " copies.")
+              .setNegativeButton("Cancel", null)
+              .setPositiveButton(
+                  "Delete",
+                  (d, which) -> {
+                    if (!saveEditor()) return;
+                    if (!notes.contains(note)) {
+                      editing = null;
+                      dirty = false;
+                      hideKeyboard();
+                      showNotes();
+                      return;
+                    }
+                    note.trashedAt = System.currentTimeMillis();
+                    try {
+                      persist();
+                      editing = null;
+                      dirty = false;
+                      hideKeyboard();
+                      showNotes();
+                    } catch (Exception e) {
+                      note.trashedAt = 0;
+                      notice("Could not delete", "Check free storage and try again.");
+                    }
+                  })
+              .create());
+    });
+    trash.setColorFilter(RED);
+    ImageButton pin = Symbols.action(this, R.drawable.ic_pin, note.pinned ? "Unpin" : "Pin", () -> {
+      if (!saveEditor()) return;
+      note.pinned = !note.pinned;
+      try {
+        persist();
+        showEditor(note);
+      } catch (Exception e) {
+        note.pinned = !note.pinned;
+        notice("Could not save", "Check free storage and try again.");
+      }
+    });
+    pin.setSelected(note.pinned);
+    if (note.pinned) pin.setBackground(controlBackground(0xffdcecdf, 0));
+    Button typeSize = compact("Aa", () -> {
+      readingSize = readingSize == 18 ? 21 : readingSize == 21 ? 24 : 18;
+      body.setTextSize(readingSize);
+      body.announceForAccessibility("Text size " + readingSize);
+    });
+    typeSize.setContentDescription("Change reading size");
+    typeSize.setBackground(controlBackground(0, 0));
+
+    Button copy = compact("Copy note", () -> copyNote(title.getText(), body.getText()));
+    copy.setBackground(controlBackground(0, 0));
+    if (getResources().getConfiguration().screenWidthDp >= 380
+        && getResources().getConfiguration().fontScale <= 1.1f)
+      Symbols.leading(this, copy, R.drawable.ic_copy, 18);
+    boolean stack = getResources().getConfiguration().screenWidthDp < 350
+        || (getResources().getConfiguration().screenWidthDp < 480
+            && getResources().getConfiguration().fontScale > 1.2f);
+    Button done = compact("Done", () -> {
+      if (saveEditor()) {
+        hideKeyboard();
+        navigateBack();
+      }
+    });
+    done.setTextColor(WHITE);
+    done.setBackground(controlBackground(GREEN, 0));
+    toolbar.addView(done);
+    toolbar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+    toolbar.addView(copy);
+    if (stack) {
+      root.addView(toolbar);
+      toolbar = row();
+      toolbar.setGravity(Gravity.END);
+    }
+    toolbar.addView(pin);
+    toolbar.addView(typeSize);
+    toolbar.addView(trash);
     root.addView(toolbar);
-    gap(root, 8);
+    gap(root, shortWide() ? 0 : 8);
     boolean fresh = !notes.contains(note);
     saveStatus = text(fresh ? "New note" : "Saved on this phone", 13, MUTED);
     saveStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1287,18 +1331,18 @@ public class MainActivity extends Activity {
     gap(root, 4);
     title = noteInput("Title", NoteCodec.MAX_TITLE);
     title.setBackgroundColor(Color.TRANSPARENT);
-    title.setPadding(0, dp(8), 0, dp(12));
+    title.setPadding(0, dp(6), 0, dp(8));
     title.setTypeface(Typeface.create("serif", Typeface.NORMAL));
     title.setTextSize(28);
     title.setSingleLine(false);
-    title.setMaxLines(getResources().getConfiguration().screenHeightDp < 500 ? 1 : 3);
+    title.setMaxLines(shortWide() ? 1 : 3);
     title.setText(note.title);
     root.addView(title);
     line(root);
     gap(root, 4);
     body = noteInput("Start writing…", NoteCodec.MAX_BODY);
     body.setBackgroundColor(Color.TRANSPARENT);
-    body.setPadding(0, dp(10), 0, dp(10));
+    body.setPadding(0, dp(8), 0, dp(18));
     body.setInputType(
         InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -1325,67 +1369,6 @@ public class MainActivity extends Activity {
     title.addTextChangedListener(watcher);
     body.addTextChangedListener(watcher);
     if (fresh) focusKeyboard(title);
-    LinearLayout bottom = row();
-    bottom.addView(
-        button(
-            "Delete",
-            false,
-            () -> {
-              secureDialog(
-                  new AlertDialog.Builder(this)
-                      .setTitle("Delete this note?")
-                      .setMessage(
-                          "Move this note to Vault → Trash? Older backups keep their"
-                              + " copies.")
-                      .setNegativeButton("Cancel", null)
-                      .setPositiveButton(
-                          "Delete",
-                          (d, which) -> {
-                            if (!saveEditor()) return;
-                            if (!notes.contains(note)) {
-                              editing = null;
-                              dirty = false;
-                              hideKeyboard();
-                              showNotes();
-                              return;
-                            }
-                            note.trashedAt = System.currentTimeMillis();
-                            try {
-                              persist();
-                              editing = null;
-                              dirty = false;
-                              hideKeyboard();
-                              showNotes();
-                            } catch (Exception e) {
-                              note.trashedAt = 0;
-                              notice("Could not delete", "Check free storage and try again.");
-                            }
-                          })
-                      .create());
-            }),
-        new LinearLayout.LayoutParams(0, -2, 1));
-    View spacer2 = new View(this);
-    bottom.addView(spacer2, new LinearLayout.LayoutParams(dp(6), 1));
-    Button typeSize = compact("Aa", () -> {
-      readingSize = readingSize == 18 ? 21 : readingSize == 21 ? 24 : 18;
-      body.setTextSize(readingSize);
-      body.announceForAccessibility("Text size " + readingSize);
-    });
-    typeSize.setContentDescription("Change reading size");
-    bottom.addView(typeSize);
-    bottom.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-    bottom.addView(
-        button(
-            "Done",
-            true,
-            () -> {
-              if (saveEditor()) {
-                hideKeyboard();
-                navigateBack();
-              }
-            }),
-        new LinearLayout.LayoutParams(0, -2, 1));
-    root.addView(bottom);
   }
 
   void showTransfer() {
@@ -1393,8 +1376,7 @@ public class MainActivity extends Activity {
     visit("transfer", "");
     startPage();
     scrollPage();
-    pageHeading(page, "Backup & transfer", "Offline files and QR codes");
-    gap(page, 18);
+    pageHeading(page, "Backup & transfer");
     page.addView(
         text(
             "On the new phone, open Cairn and choose Scan transfer codes. Keep both phones close,"
@@ -1430,7 +1412,6 @@ public class MainActivity extends Activity {
             13,
             MUTED));
     gap(page, 18);
-    fullButton(page, "Back", false, this::navigateBack);
   }
 
   private void showQr() {
@@ -1623,6 +1604,12 @@ public class MainActivity extends Activity {
 
   @Override
   public void onBackPressed() {
+    if (key == null && createChosen && !store.exists() && importBytes == null && !busy) {
+      createChosen = false;
+      hideKeyboard();
+      showGate();
+      return;
+    }
     if (key == null) {
       super.onBackPressed();
       return;
@@ -1828,6 +1815,11 @@ public class MainActivity extends Activity {
 
   void searchRow(LinearLayout parent, EditText search) {
     search.setTag("local-search");
+    Symbols.leading(this, search, R.drawable.ic_search, 20);
+    search.setBackground(controlBackground(0xffe8ece5, 0));
+    search.setTextSize(16);
+    search.setPadding(dp(14), dp(11), dp(12), dp(11));
+    search.setMinimumHeight(dp(50));
     LinearLayout bar = row();
     bar.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
     Button clear = compact("×", () -> { search.setText(""); focusKeyboard(search); });
@@ -1852,46 +1844,49 @@ public class MainActivity extends Activity {
 
   void appHeader(LinearLayout parent, String title, String subtitle) {
     LinearLayout header = row();
+    if (title.equals("Settings")) header.addView(Symbols.action(this, R.drawable.ic_back, "Back", this::navigateBack));
     header.addView(heading(title, 30), new LinearLayout.LayoutParams(0, -2, 1));
-    if (getResources().getConfiguration().fontScale > 1.3f
-        && getResources().getConfiguration().screenWidthDp < 500) {
-      parent.addView(header);
-      header = row();
-      header.setGravity(Gravity.END);
-    }
     headerActions(header, !title.equals("Settings"));
     parent.addView(header);
     if (!subtitle.isEmpty()) parent.addView(text(subtitle, 13, MUTED));
-    gap(parent, 12);
+    gap(parent, shortWide() ? 4 : 12);
   }
 
   void headerActions(LinearLayout header, boolean settings) {
-    if (settings) {
-      header.addView(compact("Settings", () -> openDestination("Settings")));
-      header.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
-    }
-    header.addView(compact("Lock", this::lockNow));
+    if (settings) header.addView(Symbols.action(this, R.drawable.ic_settings, "Settings",
+        () -> openDestination("Settings")));
+    header.addView(Symbols.action(this, R.drawable.ic_lock, "Lock", this::lockNow));
   }
 
   void sectionLabel(LinearLayout parent, String label) {
     gap(parent, 18);
     TextView text = text(label, 12, GREEN);
     text.setTypeface(null, Typeface.BOLD);
+    text.setLetterSpacing(.09f);
+    text.setPadding(dp(4), 0, 0, dp(4));
+    if (Build.VERSION.SDK_INT >= 28) text.setAccessibilityHeading(true);
     parent.addView(text);
     gap(parent, 6);
   }
 
-  void actionRow(LinearLayout parent, String label, String description, Runnable action) {
+  LinearLayout actionRow(LinearLayout parent, String label, String description, Runnable action) {
     LinearLayout row = row();
     row.setMinimumHeight(dp(68));
-    row.setPadding(dp(4), dp(10), dp(4), dp(10));
+    row.setBackground(controlBackground(WHITE, 0));
+    row.setPadding(dp(14), dp(13), dp(12), dp(13));
     LinearLayout copy = column();
     TextView title = text(label, 16, INK);
-    title.setTypeface(null, Typeface.BOLD);
+    title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
     copy.addView(title);
-    if (!description.isEmpty()) copy.addView(text(description, 12, MUTED));
+    if (!description.isEmpty()) {
+      gap(copy, 3);
+      copy.addView(text(description, 14, MUTED));
+    }
     row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
-    row.addView(text("›", 24, MUTED));
+    ImageView arrow = new ImageView(this);
+    arrow.setImageResource(R.drawable.ic_right);
+    arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    row.addView(arrow);
     row.setFocusable(true);
     row.setContentDescription(label + ". " + description);
     row.setFilterTouchesWhenObscured(true);
@@ -1910,7 +1905,8 @@ public class MainActivity extends Activity {
     title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     title.setFilterTouchesWhenObscured(true);
     parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
-    line(parent);
+    gap(parent, 5);
+    return row;
   }
 
   void lockNow() {
@@ -1972,7 +1968,7 @@ public class MainActivity extends Activity {
     visit("security", "");
     startPage();
     scrollPage();
-    appHeader(page, "Settings", "Make Cairn work for you");
+    appHeader(page, "Settings", "");
     sectionLabel(page, "PREFERENCES");
     boolean openManager = getPreferences(MODE_PRIVATE).getBoolean("open_password_manager", false);
     actionRow(
@@ -2362,7 +2358,7 @@ public class MainActivity extends Activity {
     public void onTextChanged(CharSequence s, int start, int before, int count) {}
   }
 
-  private static final class Mark extends View {
+  static final class Mark extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     Mark(Context c) {

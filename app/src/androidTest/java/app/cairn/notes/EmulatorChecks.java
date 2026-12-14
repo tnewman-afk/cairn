@@ -29,6 +29,18 @@ public final class EmulatorChecks extends Instrumentation {
     try {
       if (!Build.HARDWARE.equals("ranchu") && !Build.HARDWARE.equals("goldfish"))
         throw new IllegalStateException("These fixture-seeding checks are emulator-only");
+      clearFixture();
+      activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      waitFor(this::active, "Welcome did not appear");
+      waitForIdleSync();
+      capture("welcome");
+      click("Create a new vault");
+      capture("create");
+      click("Back to setup");
+      require(visible("Use an existing vault"), "New vault setup can return to the welcome screen");
+      main(() -> activity.finish());
+      waitForIdleSync();
       seed();
       // Connect the input automation service before launching the app, not at the first Back.
       getUiAutomation();
@@ -37,6 +49,9 @@ public final class EmulatorChecks extends Instrumentation {
               startActivitySync(
                   new Intent(getTargetContext(), MainActivity.class)
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      waitFor(this::active, "Lock screen did not appear");
+      waitForIdleSync();
+      capture("locked");
       unlock();
       require(visible("Emulator note"), "Notes opens by default");
       click("Emulator note");
@@ -80,6 +95,7 @@ public final class EmulatorChecks extends Instrumentation {
           unlocked() && visible("Emulator note"), "Back from Notes settings preserves the session");
       click("Tools");
       click("Encrypted backup / transfer");
+      capture("transfer");
       back();
       require(unlocked() && visible("Generator"), "Back from transfer returns to Tools");
       click("Vault");
@@ -87,18 +103,24 @@ public final class EmulatorChecks extends Instrumentation {
           visible("Add login") && !visible("Daily debit card"),
           "Vault opens directly to saved passwords");
       capture("vault-home");
+      click("Open vault sections");
+      click("All items");
+      capture("all-items");
+      back();
       require(
           activity.windowRoot.findViewWithTag("bottom-navigation") != null,
           "Phone has a persistent bottom navigation bar");
       for (String label : AppNavigation.LABELS)
         require(visible(label), label + " is directly accessible");
-      click("☰");
+      click("Open vault sections");
+      assertFullScreenSections("bottom-navigation");
       capture("vault-drawer");
       systemKey(KeyEvent.KEYCODE_BACK);
       waitFor(() -> activity.windowRoot.findViewWithTag("vault-sections").getVisibility()
           == View.GONE, "Back closes the drawer");
       require(visible("Add login"), "Drawer closes without leaving the section");
-      click("☰");
+      click("Vault");
+      assertFullScreenSections("bottom-navigation");
       click("Cards");
       require(
           visible("Daily debit card") && !visible("Email account"),
@@ -150,7 +172,7 @@ public final class EmulatorChecks extends Instrumentation {
       gestureBack();
       require(
           unlocked() && visible("Add login"), "Android edge Back gesture returns to vault home");
-      click("☰");
+      click("Open vault sections");
       click("Passwords");
       require(visible("Email account") && !visible("Daily debit card"), "Passwords excludes cards");
       click("Email account");
@@ -236,7 +258,7 @@ public final class EmulatorChecks extends Instrumentation {
           new String[] {
             "Identities", "Secure notes", "Documents", "Custom", "Codes", "Favourites", "Trash"
           }) {
-        if (!section.equals("Codes")) click("☰");
+        if (!section.equals("Codes")) click("Open vault sections");
         click(section);
         require(unlocked() && visible(section), section + " opens as its own page");
         back();
@@ -247,6 +269,12 @@ public final class EmulatorChecks extends Instrumentation {
           visible("Copy code") && visible("New code in"), "Codes appear without opening details");
       capture("codes");
       click("Tools");
+      click("Password health");
+      capture("health");
+      back();
+      click("Document due dates");
+      capture("due-dates");
+      back();
       click("Generator");
       require(
           visible("Generate") && activity.windowRoot.findViewWithTag("bottom-navigation") != null,
@@ -270,6 +298,9 @@ public final class EmulatorChecks extends Instrumentation {
       click("Settings");
       chooseStartup(1);
       capture("preferences");
+      click("Sync with computer");
+      capture("sync");
+      back();
       main(() -> activity.lockNow());
       unlock();
       require(visible("Add login"), "Password manager startup preference is honored after unlock");
@@ -303,12 +334,12 @@ public final class EmulatorChecks extends Instrumentation {
       require(unlocked() && visible("Emulator note"), "Rotation preserves the page and session");
       capture("landscape-rail");
       click("Vault");
-      require(activity.windowRoot.findViewWithTag("vault-sections").getVisibility() == View.VISIBLE,
-          "Wide vault docks the section list");
+      click("Open vault sections");
+      assertFullScreenSections("navigation-rail");
       capture("vault-wide");
-      click("☰");
+      click("Close vault sections");
       require(activity.windowRoot.findViewWithTag("vault-sections").getVisibility() == View.GONE,
-          "Wide section list collapses");
+          "Landscape returns to the section list");
       capture("vault-wide-collapsed");
       click("Notes");
       main(
@@ -370,7 +401,7 @@ public final class EmulatorChecks extends Instrumentation {
     return ok.get();
   }
 
-  private void seed() throws Exception {
+  private void clearFixture() throws Exception {
     Context context = getTargetContext();
     for (File file : Objects.requireNonNull(context.getNoBackupFilesDir().listFiles())) {
       if (!file.delete()) throw new IOException("Could not reset emulator fixture");
@@ -378,6 +409,10 @@ public final class EmulatorChecks extends Instrumentation {
     context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).edit().clear().commit();
     // These flows assert immediate locking. Do not inherit the production 45-second grace default.
     SessionGrace.setSeconds(context, 0);
+  }
+
+  private void seed() throws Exception {
+    Context context = getTargetContext();
     List<Note> notes = new ArrayList<>();
     String[] types = {"note", "login", "card", "identity", "document", "custom"};
     String[] titles = {
@@ -473,7 +508,8 @@ public final class EmulatorChecks extends Instrumentation {
           View found =
               views(activity.windowRoot).stream()
                   .filter(
-                      v -> v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+                      v -> (v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+                        || (v instanceof ImageButton && text.equals(v.getContentDescription())))
                   .filter(
                       v ->
                           v.isClickable()
@@ -648,6 +684,19 @@ public final class EmulatorChecks extends Instrumentation {
     if (directory == null) throw new IllegalStateException("No report directory");
     directory.mkdirs();
     return directory;
+  }
+
+  private void assertFullScreenSections(String tag) {
+    waitForIdleSync();
+    main(() -> {
+      View shell = activity.windowRoot;
+      View menu = shell.findViewWithTag("vault-sections");
+      require(menu.isShown() && menu.getWidth() > 0
+          && menu.getWidth() == shell.getWidth() - shell.getPaddingLeft() - shell.getPaddingRight()
+          && menu.getHeight() == shell.getHeight() - shell.getPaddingTop() - shell.getPaddingBottom()
+          && !activity.root.isShown() && !shell.findViewWithTag(tag).isShown(),
+          "Sections occupy the full usable window and hide " + tag);
+    });
   }
 
   private void capture(String name) throws Exception {

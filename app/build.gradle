@@ -7,8 +7,8 @@ android {
         applicationId 'app.cairn.notes'
         minSdk 26
         targetSdk 35
-        versionCode 10
-        versionName '0.7.0-rc.1'
+        versionCode 11
+        versionName '0.7.0-rc.2'
         testInstrumentationRunner project.hasProperty('launcherChecks')
                 ? 'app.cairn.notes.LauncherChecks' : 'app.cairn.notes.EmulatorChecks'
     }

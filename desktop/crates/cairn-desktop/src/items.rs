@@ -185,7 +185,7 @@ impl App {
 
     fn sections(&mut self, ui: &mut Ui, v: &Unlocked, section: &str, docked: bool) {
         ui.horizontal(|ui| {
-            theme::heading(ui, "Sections", 21.0);
+            theme::heading(ui, if docked { "Sections" } else { "Vault sections" }, 21.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !docked && theme::small(ui, "Close").clicked() {
                     self.toggle_sections(docked);
@@ -205,7 +205,7 @@ impl App {
                     let title = section_title(id);
                     let label = format!("{title}, {}", plural(count, "item"));
                     let (rect, r) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), 40.0),
+                        Vec2::new(ui.available_width(), if docked { 44.0 } else { 50.0 }),
                         egui::Sense::click(),
                     );
                     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -220,8 +220,13 @@ impl App {
                             },
                         );
                     }
+                    theme::section_icon(
+                        ui.painter(),
+                        rect.left_center() + Vec2::new(20.0, 0.0),
+                        id,
+                    );
                     ui.painter().text(
-                        rect.left_center() + Vec2::new(10.0, 0.0),
+                        rect.left_center() + Vec2::new(40.0, 0.0),
                         egui::Align2::LEFT_CENTER,
                         title,
                         if selected {
@@ -270,10 +275,10 @@ impl App {
         if docked {
             self.compact_drawer = false;
         }
-        self.header(ui, "Vault", "");
+        self.header(ui, section_title(section), "");
         if docked && self.sections_open {
             egui::Panel::left("vault-sections")
-                .exact_size(210.0)
+                .exact_size(224.0)
                 .resizable(false)
                 .frame(
                     egui::Frame::new()
@@ -288,24 +293,6 @@ impl App {
                 )
                 .show(ui, |ui| self.sections(ui, v, section, true));
         }
-        ui.horizontal(|ui| {
-            let button = theme::small(
-                ui,
-                if docked && self.sections_open {
-                    "Hide sections"
-                } else {
-                    "Sections"
-                },
-            )
-            .on_hover_text("Toggle vault sections (Ctrl+B)");
-            if std::mem::take(&mut self.focus_toggle) {
-                button.request_focus();
-            }
-            if button.clicked() {
-                self.toggle_sections(docked);
-            }
-            theme::heading(ui, section_title(section), 24.0);
-        });
         if self.compact_drawer && self.modal.is_none() {
             let id = egui::Id::unique("vault-drawer");
             let ctx = ui.ctx().clone();
@@ -313,12 +300,14 @@ impl App {
                 .area(
                     egui::Modal::default_area(id)
                         .fade_in(false)
-                        .anchor(egui::Align2::LEFT_TOP, Vec2::new(12.0, 12.0)),
+                        .anchor(egui::Align2::LEFT_TOP, Vec2::ZERO),
                 )
                 .frame(theme::panel_frame())
                 .show(&ctx, |ui| {
-                    ui.set_width(232.0);
-                    ui.set_height((ctx.content_rect().height() - 80.0).max(150.0));
+                    let size = ctx.content_rect().size();
+                    let width = if size.x < 720.0 { size.x - 46.0 } else { 304.0 };
+                    ui.set_width(width);
+                    ui.set_height((size.y - 46.0).max(150.0));
                     self.sections(ui, v, section, false);
                 });
             if modal.should_close() && self.compact_drawer {
@@ -331,7 +320,7 @@ impl App {
     }
 
     pub fn codes_page(&mut self, ui: &mut Ui, v: &mut Unlocked) {
-        self.header(ui, "Authenticator", "Verification codes, ready to copy");
+        self.header(ui, "Codes", "");
         self.split(ui, v, |app, ui, v| app.item_list(ui, v, ListKind::Codes));
     }
 
@@ -466,6 +455,7 @@ impl App {
         ui.add_space(4.0);
         let hint = match folder {
             Some(f) => format!("Search in {}", folder_label(f)),
+            None if codes => "Search codes".to_owned(),
             None => format!("Search {}", section_title(filter).to_lowercase()),
         };
         self.search(ui, &hint);
@@ -564,7 +554,7 @@ impl App {
                     let r = theme::card(ui, selected == n.id, |ui| {
                         ui.label(
                             RichText::new(n.display_title())
-                                .font(theme::serif(20.0))
+                                .font(theme::bold(17.0))
                                 .color(INK),
                         );
                         let mut preview = type_name(&n.kind).to_string();

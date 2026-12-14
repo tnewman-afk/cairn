@@ -4,11 +4,13 @@ The primary jobs are finding saved information and saving intentional changes. N
 
 ## Chosen layout
 
-Phones have five visible bottom destinations: **Vault, Folders, Notes, Codes and Tools**. At 600 dp and wider, these become a persistent 88 dp rail. Settings moves to a labelled header control on top-level pages. This gives folders a permanent place without squeezing six destinations into a phone bar. Tools stays directly accessible for generators, import and backup.
+Phones have five bottom destinations, **Vault, Folders, Notes, Codes and Tools**. At 600 dp and wider these become a scrollable rail. Settings and Lock use labelled icon buttons with 48 dp minimum targets. Subpages lead with Back and their title. The editor groups Done, Copy note, Pin, reading size and Delete in one toolbar that can wrap for larger text. Deletion requires confirmation.
 
-Vault opens to Passwords. A section button opens All items, Favourites, Passwords, Cards, Identities, Documents, Secure notes, Custom and Trash. Each row gives the section count. A drawer saves room on compact screens and a collapsible pane appears from 840 dp on Android or 1,100 logical points on desktop. Back or Escape dismisses a compact drawer. Ctrl+B toggles it and restores focus to the opener on dismissal. Notes has a focused list/editor. Codes shows live values with Copy code. Generator remains a full page.
+Vault opens to Passwords. Open the menu beside the current category or tap the active Vault destination again. On phones the picker takes the whole usable window. The rest of the shell leaves layout and focus order until the picker closes. System insets are respected. Back or Escape returns to the previous list and search. Ctrl+B toggles the picker and Ctrl+F returns to search. Nine sections have distinct symbols, names and counts. The current section has a selected state and tinted background.
 
-## Folder browsing
+A landscape phone uses a grid when space permits. Android docks the section list only with at least 840 dp of width and 600 dp of height. A taller tablet can collapse that pane independently. Desktop windows dock the pane from 1,100 logical points, with a full-window picker below 720 points and a floating side pane between those widths. The desktop toolbar uses the active section as its heading.
+
+## Folder browsing## Folder browsing
 
 - Folder home shows a searchable list of names and item counts, plus Unfiled. There is one New folder action.
 - Opening a folder shows its actual items across types, a search field, Add existing items and New item. Item rows identify their type. Back from an item returns to the same folder.

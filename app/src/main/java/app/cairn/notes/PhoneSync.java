@@ -233,12 +233,12 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
     h.startPage();
     onPage = true;
     h.scrollPage();
-    h.pageHeading(h.page, "Sync with computer", "Wi-Fi sync");
+    h.pageHeading(h.page, "Device sync");
     LinearLayout page = h.page;
     page.addView(
         h.text(
-            "Keep this phone and Cairn on your Windows or Linux computer in step over your own"
-                + " Wi-Fi. Nothing goes through the internet or a server.",
+            "Sync directly over Wi-Fi. For Windows, you can also use Bluetooth with a computer"
+                + " already paired in system settings.",
             15,
             MainActivity.MUTED));
     if (manager != null) {
@@ -296,7 +296,7 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
     }
     h.sectionLabel(page, "ADD ANOTHER DEVICE");
     h.fullButton(page, "Set up another device", false, () -> h.deviceSetup.offer(false));
-    h.fullButton(page, "Bluetooth fallback", false, () -> h.deviceSetup.enableBluetooth());
+    h.sectionLabel(page, "BLUETOOTH");
     h.fullButton(page, "Pair computer over Bluetooth", false, () -> h.deviceSetup.pairBluetooth());
     if (manager != null)
       page.addView(
@@ -304,7 +304,8 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
               "Bluetooth fallback: " + (manager.bluetoothEnabled() ? "On" : "Off"),
               13,
               MainActivity.MUTED));
-    h.sectionLabel(page, "PAIR A COMPUTER");
+    h.fullButton(page, "Bluetooth fallback", false, () -> h.deviceSetup.enableBluetooth());
+    h.sectionLabel(page, "PAIR OVER WI-FI");
     page.addView(
         h.text(
             "1. On the computer, open Cairn and choose Settings > Devices and sync > Pair a phone"

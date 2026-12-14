@@ -196,11 +196,20 @@ pub fn secondary(ui: &mut Ui, label: &str) -> Response {
 }
 
 pub fn small(ui: &mut Ui, label: &str) -> Response {
-    ui.add(styled(label, false, 13.0, 36.0))
+    ui.add(styled(label, false, 14.0, 36.0))
+}
+
+pub fn destructive(ui: &mut Ui, label: &str) -> Response {
+    ui.add(
+        egui::Button::new(RichText::new(label).font(bold(14.0)).color(RED))
+            .fill(Color32::from_rgb(250, 238, 233))
+            .stroke(Stroke::NONE)
+            .min_size(Vec2::new(0.0, 36.0)),
+    )
 }
 
 pub fn small_primary(ui: &mut Ui, label: &str) -> Response {
-    ui.add(styled(label, true, 13.0, 36.0))
+    ui.add(styled(label, true, 14.0, 36.0))
 }
 
 /// Full-width button, as the phone's `fullButton`.
@@ -212,7 +221,7 @@ pub fn full(ui: &mut Ui, label: &str, primary_style: bool) -> Response {
 }
 
 pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    ui.add(styled(label, selected, 12.0, 36.0))
+    ui.add(styled(label, selected, 14.0, 36.0))
 }
 
 fn field_frame() -> egui::Frame {
@@ -313,7 +322,7 @@ pub fn action_row(ui: &mut Ui, title: &str, description: &str) -> Response {
                 ui.set_width(w - 36.0);
                 strong(ui, title, 16.0, INK);
                 if !description.is_empty() {
-                    text(ui, description, 12.5, MUTED);
+                    text(ui, description, 14.0, MUTED);
                 }
                 ui.add_space(8.0);
             });
@@ -444,6 +453,72 @@ pub fn nav_icon(painter: &egui::Painter, rect: Rect, kind: usize, colour: Color3
                     ],
                     stroke,
                 );
+            }
+        }
+    }
+}
+
+/// Outline symbols shared by narrow and docked vault navigation.
+pub fn section_icon(painter: &egui::Painter, center: Pos2, section: &str) {
+    let colour = match section {
+        "card" => Color32::from_rgb(39, 85, 116),
+        "identity" => Color32::from_rgb(104, 69, 138),
+        "document" => Color32::from_rgb(145, 71, 33),
+        "favourites" => Color32::from_rgb(133, 80, 12),
+        "trash" => RED,
+        _ => GREEN,
+    };
+    let rect = Rect::from_center_size(center, Vec2::splat(20.0));
+    let pt = |x: f32, y: f32| center + Vec2::new(x, y);
+    let stroke = Stroke::new(1.55, colour);
+    let line = |a, b| {
+        painter.line_segment([a, b], stroke);
+    };
+    let outline = |a, b| {
+        painter.rect_stroke(
+            Rect::from_min_max(a, b),
+            2,
+            stroke,
+            egui::StrokeKind::Middle,
+        );
+    };
+    match section {
+        "login" => nav_icon(painter, rect, 0, colour),
+        "note" => nav_icon(painter, rect, 2, colour),
+        "custom" => nav_icon(painter, rect, 3, colour),
+        "identity" => {
+            painter.circle_stroke(pt(0., -4.), 3., stroke);
+            outline(pt(-6., 2.), pt(6., 7.));
+        }
+        "card" => {
+            outline(pt(-8., -6.), pt(8., 6.));
+            line(pt(-8., -2.), pt(8., -2.));
+            line(pt(-5., 2.), pt(-2., 2.));
+        }
+        "trash" => {
+            outline(pt(-5., -4.), pt(5., 7.));
+            line(pt(-7., -4.), pt(7., -4.));
+            line(pt(-2., -7.), pt(2., -7.));
+        }
+        "favourites" => {
+            let points = (0..10)
+                .map(|k| {
+                    let angle = (k as f32 * 0.2 - 0.5) * std::f32::consts::PI;
+                    center + Vec2::angled(angle) * if k % 2 == 0 { 9. } else { 4. }
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(points, stroke));
+        }
+        "document" => {
+            outline(pt(-6., -8.), pt(6., 8.));
+            line(pt(-3., 0.), pt(3., 0.));
+            line(pt(-3., 4.), pt(1., 4.));
+        }
+        _ => {
+            for x in [-7., 2.] {
+                for y in [-7., 2.] {
+                    outline(pt(x, y), pt(x + 5., y + 5.));
+                }
             }
         }
     }

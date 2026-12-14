@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 arboard = { version = "3.7.0", default-features = false }
-cairn-core = { version = "0.7.0-rc.1", path = "../cairn-core" }
+cairn-core = { version = "0.7.0-rc.2", path = "../cairn-core" }
 directories = "6.0.0"
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
 if-addrs = "0.15"

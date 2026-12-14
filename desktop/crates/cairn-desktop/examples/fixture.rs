@@ -63,7 +63,7 @@ impl eframe::App for Review {
         let app = &mut self.app;
         match self.frame {
             3 => capture(&ctx, "locked"),
-            5 | 52 => {
+            5 | 68 => {
                 *app.gate.password = FIXTURE.into();
                 app.submit_gate(false);
             }
@@ -76,13 +76,35 @@ impl eframe::App for Review {
             14 => app.navigate(Nav::Go(Page::Notes)),
             15 => app.navigate(Nav::Note(Some(self.note_id.clone()))),
             20 => capture(&ctx, "notes-wide"),
-            22 => ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(560.0, 680.0))),
-            29 => capture(&ctx, "notes-narrow"),
-            31 => app.navigate(Nav::Go(Page::Vault("all".into()))),
-            35 => capture(&ctx, "vault-narrow"),
-            36 => app.toggle_sections(false),
-            42 => capture(&ctx, "drawer"),
-            44 => {
+            21 => {
+                app.navigate(Nav::Go(Page::Folders));
+            }
+            22 => capture(&ctx, "folders"),
+            23 => app.navigate(Nav::Go(Page::Tools)),
+            24 => capture(&ctx, "tools"),
+            25 => app.navigate(Nav::Go(Page::Settings)),
+            26 => capture(&ctx, "settings"),
+            27 => app.navigate(Nav::Go(Page::Devices)),
+            28 => capture(&ctx, "devices"),
+            29 => app.navigate(Nav::Go(Page::Codes)),
+            30 => capture(&ctx, "codes"),
+            31 => app.navigate(Nav::Go(Page::Health)),
+            32 => capture(&ctx, "health"),
+            33 => app.navigate(Nav::Go(Page::DueDates)),
+            34 => capture(&ctx, "documents"),
+            35 => app.navigate(Nav::Go(Page::Generator)),
+            36 => capture(&ctx, "generator"),
+            37 => {
+                app.navigate(Nav::Go(Page::Notes));
+                app.navigate(Nav::Note(Some(self.note_id.clone())));
+            }
+            38 => ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(560.0, 680.0))),
+            45 => capture(&ctx, "notes-narrow"),
+            47 => app.navigate(Nav::Go(Page::Vault("all".into()))),
+            51 => capture(&ctx, "vault-narrow"),
+            52 => app.toggle_sections(false),
+            58 => capture(&ctx, "drawer"),
+            60 => {
                 app.toggle_sections(false);
                 app.navigate(Nav::Go(Page::Notes));
                 app.navigate(Nav::Note(Some(self.note_id.clone())));
@@ -90,9 +112,9 @@ impl eframe::App for Review {
                 n.body.push_str("\nFixture retention check");
                 n.dirty_at = Some(Instant::now());
             }
-            45 => app.lock(),
-            50 => assert!(!app.unlocked() && app.note.is_none()),
-            55 => {
+            61 => app.lock(),
+            66 => assert!(!app.unlocked() && app.note.is_none()),
+            71 => {
                 assert!(app.unlocked());
                 assert!(
                     app.shared
@@ -111,10 +133,10 @@ impl eframe::App for Review {
                 app.paths.dir.push("fresh");
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(920.0, 710.0)));
             }
-            62 => capture(&ctx, "welcome"),
-            63 => app.gate.create_new = true,
-            68 => capture(&ctx, "create"),
-            71 => {
+            78 => capture(&ctx, "welcome"),
+            79 => app.gate.create_new = true,
+            84 => capture(&ctx, "create"),
+            87 => {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             _ => (),

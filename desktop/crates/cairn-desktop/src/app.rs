@@ -982,7 +982,34 @@ impl App {
     /// The page header used by top-level destinations: serif title, Settings and Lock.
     pub fn header(&mut self, ui: &mut Ui, title: &str, subtitle: &str) {
         ui.horizontal(|ui| {
-            theme::heading(ui, title, 30.0);
+            if ui.available_width() < 465.0 {
+                ui.spacing_mut().button_padding.x = 9.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
+            }
+            if matches!(self.page, Page::Vault(_)) {
+                let docked = ui.ctx().content_rect().width() >= 1100.0;
+                let toggle = theme::small(
+                    ui,
+                    if docked && self.sections_open {
+                        "Hide sections"
+                    } else {
+                        "Sections"
+                    },
+                )
+                .on_hover_text("Toggle vault sections (Ctrl+B)");
+                if std::mem::take(&mut self.focus_toggle) {
+                    toggle.request_focus();
+                }
+                if toggle.clicked() {
+                    self.toggle_sections(docked);
+                }
+            }
+            let size = if ui.available_width() < 390.0 {
+                22.0
+            } else {
+                30.0
+            };
+            theme::heading(ui, title, size);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::small(ui, "Lock").clicked() {
                     self.deferred.push(Deferred::Lock);
@@ -1054,7 +1081,7 @@ impl App {
                 ui.set_max_width(440.0);
                 ui.add_space((ui.available_height() * 0.12).max(24.0));
                 ui.vertical(|ui| {
-                    theme::brand(ui, "OFFLINE NOTES");
+                    theme::brand(ui, "ENCRYPTED STORAGE");
                     ui.add_space(30.0);
                     let label = if importing { "RESTORE NOTEBOOK" } else if existing { "NOTEBOOK LOCKED" } else { "WELCOME" };
                     ui.label(RichText::new(label).font(theme::bold(11.0)).color(GREEN).extra_letter_spacing(1.4));
@@ -1064,9 +1091,9 @@ impl App {
                         if importing {
                             "Open your\ntransferred notes"
                         } else if existing {
-                            "Your notes.\nOn this computer."
+                            "Welcome back"
                         } else {
-                            "Create your\nprivate notebook"
+                            "Create your vault"
                         },
                         38.0,
                     );
@@ -1076,7 +1103,7 @@ impl App {
                         if importing {
                             "Enter the password used on your other device."
                         } else if existing {
-                            "Enter your password to open Cairn."
+                            "Unlock your notes and passwords on this computer."
                         } else {
                             "Use at least 12 characters. Choose a unique password you can remember. It cannot be reset."
                         },
@@ -1242,7 +1269,7 @@ impl App {
             let list_hidden = if self.page == Page::Notes {
                 width < 1010.0
             } else {
-                width < 910.0 || (dock && width < 1140.0)
+                width < 910.0 || (dock && width < 1150.0)
             };
             if list_hidden {
                 if self.note.is_some() {

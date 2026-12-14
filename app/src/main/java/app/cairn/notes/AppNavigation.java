@@ -17,15 +17,17 @@ final class AppNavigation {
     shell.setTag(wide ? "app-shell-wide" : "app-shell-phone");
     content.setFitsSystemWindows(false);
     content.setOnApplyWindowInsetsListener(null);
-    content.setPadding(h.dp(20), h.dp(12), h.dp(20), h.dp(12));
+    int edge = h.dp(h.getResources().getConfiguration().screenWidthDp < 360 ? 14 : 20);
+    content.setPadding(edge, h.dp(h.shortWide() ? 6 : 12), edge, h.dp(h.shortWide() ? 4 : 10));
     LinearLayout nav = wide ? h.column() : h.row();
     nav.setTag(wide ? "navigation-rail" : "bottom-navigation");
     nav.setBackgroundColor(MainActivity.WHITE);
     nav.setPadding(h.dp(4), h.dp(8), h.dp(4), h.dp(6));
     if (wide && h.getResources().getConfiguration().screenHeightDp >= 480) {
-      TextView mark = h.heading("c", 32);
-      mark.setGravity(Gravity.CENTER);
-      nav.addView(mark, new LinearLayout.LayoutParams(-1, h.dp(64)));
+      LinearLayout.LayoutParams logo = new LinearLayout.LayoutParams(h.dp(34), h.dp(34));
+      logo.gravity = Gravity.CENTER_HORIZONTAL;
+      logo.topMargin = logo.bottomMargin = h.dp(15);
+      nav.addView(new MainActivity.Mark(h), logo);
     }
     for (int i = 0; i < LABELS.length; i++) {
       String label = LABELS[i];
@@ -44,7 +46,10 @@ final class AppNavigation {
       text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
       if (active) text.setTypeface(null, Typeface.BOLD);
       item.addView(text);
-      item.setOnClickListener(v -> h.openDestination(label));
+      item.setOnClickListener(v -> {
+        if (active && label.equals("Vault") && h.suite.drawer != null) h.suite.drawer.toggle();
+        else h.openDestination(label);
+      });
       item.setAccessibilityDelegate(
           new View.AccessibilityDelegate() {
             @Override
@@ -76,9 +81,12 @@ final class AppNavigation {
               insets.getSystemWindowInsetTop(),
               insets.getSystemWindowInsetRight(),
               insets.getSystemWindowInsetBottom());
-          if (Build.VERSION.SDK_INT >= 30)
-            nav.setVisibility(
-                !wide && insets.isVisible(WindowInsets.Type.ime()) ? View.GONE : View.VISIBLE);
+          if (!wide) {
+            View sections = shell.findViewWithTag("vault-sections");
+            boolean inMenu = sections != null && sections.getVisibility() == View.VISIBLE;
+            boolean keyboard = Build.VERSION.SDK_INT >= 30 && insets.isVisible(WindowInsets.Type.ime());
+            nav.setVisibility(inMenu || keyboard ? View.GONE : View.VISIBLE);
+          }
           return insets;
         });
     return shell;
