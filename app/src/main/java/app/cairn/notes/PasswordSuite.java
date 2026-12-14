@@ -796,7 +796,7 @@ final class PasswordSuite {
     binding = true;
     h.page.addView(h.text("Name", 13, MainActivity.MUTED));
     h.gap(h.page, 4);
-    title = h.input("Title", false, 240);
+    title = draft.type.equals("note") ? h.noteInput("Title", 240) : h.input("Title", false, 240);
     title.setText(draft.title);
     h.page.addView(title);
     h.gap(h.page, 14);
@@ -823,11 +823,15 @@ final class PasswordSuite {
     }
     h.page.addView(h.text("Notes", 13, MainActivity.MUTED));
     h.gap(h.page, 4);
-    body = h.input("Notes", false, NoteCodec.MAX_BODY);
+    body = h.noteInput("Notes", NoteCodec.MAX_BODY);
+    body.setSingleLine(false);
     body.setMinLines(3);
     body.setText(draft.body);
     h.page.addView(body);
     body.addTextChangedListener(watcher);
+    h.gap(h.page, 6);
+    h.fullButton(h.page, "Copy note", false,
+        () -> h.copyNote(draft.type.equals("note") ? title.getText() : "", body.getText()));
     h.gap(h.page, 14);
     h.page.addView(h.text("Tags", 13, MainActivity.MUTED));
     h.gap(h.page, 4);
@@ -986,7 +990,12 @@ final class PasswordSuite {
       field(h.page, label(e.getKey()), e.getValue(), PasswordTools.secret(e.getKey()));
     }
     if (!n.field("totp").isEmpty()) authenticator(n);
-    if (!n.body.isEmpty()) field(h.page, "Notes", n.body, false);
+    if (!n.body.isEmpty() || n.type.equals("note")) {
+      h.page.addView(h.text("Notes", 13, MainActivity.MUTED));
+      h.page.addView(h.noteDisplay(n.body.isEmpty() ? n.title : n.body));
+      h.gap(h.page, 8);
+      h.fullButton(h.page, "Copy note", false, () -> h.copyNote(n.title, n.body));
+    }
     if (!n.tags.isEmpty()) h.page.addView(h.text("Tags: " + n.tags, 14, MainActivity.MUTED));
     h.gap(h.page, 18);
     h.fullButton(h.page, "Edit", true, () -> edit(id));

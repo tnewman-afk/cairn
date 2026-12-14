@@ -395,12 +395,31 @@ public class MainActivity extends Activity {
     return b;
   }
 
+  Button compact(String label, Runnable action) {
+    Button b = button(label, false, action);
+    b.setMinWidth(dp(48));
+    b.setMinimumWidth(dp(48));
+    b.setMinimumHeight(dp(48));
+    b.setMinHeight(dp(48));
+    b.setTextSize(14);
+    b.setPadding(dp(10), dp(6), dp(10), dp(6));
+    return b;
+  }
+
   void fullButton(LinearLayout parent, String label, boolean primary, Runnable click) {
     parent.addView(button(label, primary, click), new LinearLayout.LayoutParams(-1, -2));
     gap(parent, 12);
   }
 
   EditText input(String hint, boolean password, int max) {
+    return input(hint, password, max, false);
+  }
+
+  EditText noteInput(String hint, int max) {
+    return input(hint, false, max, true);
+  }
+
+  private EditText input(String hint, boolean password, int max, boolean noteText) {
     EditText e =
         new EditText(this) {
           @Override
@@ -415,6 +434,7 @@ public class MainActivity extends Activity {
 
           @Override
           public boolean onTextContextMenuItem(int id) {
+            if (noteText && id == android.R.id.copy) return copySelection(this);
             if (id == android.R.id.copy || id == android.R.id.cut || id == android.R.id.shareText)
               return false;
             return super.onTextContextMenuItem(id);
@@ -442,8 +462,12 @@ public class MainActivity extends Activity {
     e.setFreezesText(false);
     e.setFilterTouchesWhenObscured(true);
     e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(max)});
-    e.setCustomSelectionActionModeCallback(noClipboard);
-    e.setCustomInsertionActionModeCallback(noClipboard);
+    if (noteText) {
+      selectableNote(e);
+    } else {
+      e.setCustomSelectionActionModeCallback(noClipboard);
+      e.setCustomInsertionActionModeCallback(noClipboard);
+    }
     e.addTextChangedListener(
         new SimpleWatcher() {
           public void afterTextChanged(Editable text) {
@@ -501,6 +525,68 @@ public class MainActivity extends Activity {
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                 .showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
         });
+  }
+
+  private boolean copySelection(TextView field) {
+    int start = field.getSelectionStart(), end = field.getSelectionEnd();
+    if (key == null || start < 0 || end < 0 || start == end) return false;
+    copySecret(field.getText().subSequence(Math.min(start, end), Math.max(start, end)).toString());
+    return true;
+  }
+
+  private void selectableNote(TextView field) {
+    // Keep Android's native handles, keyboard shortcuts and accessibility selection.
+    // Do not offer Share, Process Text, Autofill or Cut for private text.
+    if (Build.VERSION.SDK_INT >= 28)
+      field.setTextClassifier(android.view.textclassifier.TextClassifier.NO_OP);
+    ActionMode.Callback actions = new ActionMode.Callback() {
+      private boolean prepare(Menu menu) {
+        for (int k = menu.size() - 1; k >= 0; k--) {
+          MenuItem item = menu.getItem(k);
+          int id = item.getItemId();
+          if (id != android.R.id.selectAll && id != android.R.id.copy
+              && id != android.R.id.paste && id != android.R.id.pasteAsPlainText)
+            item.setVisible(false);
+        }
+        return true;
+      }
+      public boolean onCreateActionMode(ActionMode mode, Menu menu) { return prepare(menu); }
+      public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return prepare(menu); }
+      public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+        if (item.getItemId() != android.R.id.copy) return false;
+        copySelection(field);
+        mode.finish();
+        return true;
+      }
+      public void onDestroyActionMode(ActionMode mode) {}
+    };
+    field.setCustomSelectionActionModeCallback(actions);
+    field.setCustomInsertionActionModeCallback(actions);
+  }
+
+  TextView noteDisplay(String value) {
+    TextView field = new TextView(this) {
+      @Override public boolean onTextContextMenuItem(int id) {
+        if (id == android.R.id.copy) return copySelection(this);
+        if (id == android.R.id.shareText || id == android.R.id.cut) return false;
+        return super.onTextContextMenuItem(id);
+      }
+    };
+    field.setSaveEnabled(false);
+    field.setTextSize(18);
+    field.setTextColor(INK);
+    field.setLineSpacing(dp(4), 1);
+    field.setTextIsSelectable(true);
+    field.setText(value);
+    selectableNote(field);
+    return field;
+  }
+
+  void copyNote(CharSequence title, CharSequence body) {
+    String value = body.length() == 0 ? title.toString() : body.toString();
+    if (value.isEmpty()) {
+      Toast.makeText(this, "Write something to copy first.", Toast.LENGTH_SHORT).show();
+    } else copySecret(value);
   }
 
   private final ActionMode.Callback noClipboard =
@@ -587,8 +673,8 @@ public class MainActivity extends Activity {
                 ? "Enter the password used on your old phone."
                 : existing
                     ? "Enter your password to open Cairn."
-                    : "Cairn encrypts your notes on this phone. Choose a long, unique password: it"
-                        + " cannot be reset.",
+                    : "Cairn encrypts your notes on this phone. Use at least 12 characters."
+                        + " Choose a unique password you can remember. It cannot be reset.",
             16,
             MUTED));
     gap(page, 28);
@@ -604,6 +690,7 @@ public class MainActivity extends Activity {
       gap(page, 12);
     }
     TextView error = text("", 14, RED);
+    error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     page.addView(error);
     gap(page, 10);
     Button submit =
@@ -638,6 +725,18 @@ public class MainActivity extends Activity {
               error.setText(creating ? "Creating notebook…" : "Opening notebook…");
               unlock(pass, creating, error);
             });
+    if (creating) {
+      password.setImeOptions(password.getImeOptions() | EditorInfo.IME_ACTION_NEXT);
+      password.setOnEditorActionListener((v, action, event) -> {
+        if (action != EditorInfo.IME_ACTION_NEXT) return false;
+        confirm.requestFocus();
+        return true;
+      });
+    }
+    EditText last = creating ? confirm : password;
+    last.setImeOptions(last.getImeOptions() | EditorInfo.IME_ACTION_DONE);
+    last.setOnEditorActionListener((v, action, event) ->
+        action == EditorInfo.IME_ACTION_DONE && submit.performClick());
     page.addView(submit, new LinearLayout.LayoutParams(-1, -2));
     gap(page, 24);
     if (existing && biometricEnabled())
@@ -981,6 +1080,8 @@ public class MainActivity extends Activity {
         new LinearLayout.LayoutParams(-2, dp(48)));
     TextView spacer = text("", 12, MUTED);
     toolbar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+    toolbar.addView(compact("Copy note", () -> copyNote(title.getText(), body.getText())));
+    toolbar.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
     toolbar.addView(
         button(
             note.pinned ? "Unpin" : "Pin",
@@ -997,12 +1098,13 @@ public class MainActivity extends Activity {
               }
             }));
     root.addView(toolbar);
-    gap(root, 22);
+    gap(root, 8);
     boolean fresh = !notes.contains(note);
-    saveStatus = text(fresh ? "New note" : "Saved on this phone", 12, MUTED);
+    saveStatus = text(fresh ? "New note" : "Saved on this phone", 13, MUTED);
+    saveStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     root.addView(saveStatus);
     gap(root, 12);
-    title = input("Title", false, NoteCodec.MAX_TITLE);
+    title = noteInput("Title", NoteCodec.MAX_TITLE);
     title.setBackgroundColor(Color.TRANSPARENT);
     title.setPadding(0, dp(8), 0, dp(12));
     title.setTypeface(Typeface.create("serif", Typeface.NORMAL));
@@ -1013,7 +1115,7 @@ public class MainActivity extends Activity {
     root.addView(title);
     line(root);
     gap(root, 8);
-    body = input("Start writing…", false, NoteCodec.MAX_BODY);
+    body = noteInput("Start writing…", NoteCodec.MAX_BODY);
     body.setBackgroundColor(Color.TRANSPARENT);
     body.setPadding(0, dp(10), 0, dp(10));
     body.setInputType(
@@ -1049,13 +1151,13 @@ public class MainActivity extends Activity {
                   new AlertDialog.Builder(this)
                       .setTitle("Delete this note?")
                       .setMessage(
-                          "Move this note to Trash in the password suite. Older backups keep their"
+                          "Move this note to Vault → Trash? Older backups keep their"
                               + " copies.")
                       .setNegativeButton("Cancel", null)
                       .setPositiveButton(
                           "Delete",
                           (d, which) -> {
-                            handler.removeCallbacks(autosave);
+                            if (!saveEditor()) return;
                             if (!notes.contains(note)) {
                               editing = null;
                               dirty = false;
@@ -1565,9 +1667,20 @@ public class MainActivity extends Activity {
     lock(true);
   }
 
-  void copySecret(String value) {
-    if (clipboardWarned) {
+  private void putOnClipboard(String value) {
+    try {
       clipboard.copy(value);
+      if (Build.VERSION.SDK_INT < 33)
+        Toast.makeText(this, "Copied. Clears in 30 seconds if possible.", Toast.LENGTH_SHORT).show();
+    } catch (RuntimeException unavailable) {
+      notice("Could not copy", "The clipboard is unavailable. Try again.");
+    }
+  }
+
+  void copySecret(String value) {
+    if (key == null || value.isEmpty()) return;
+    if (clipboardWarned) {
+      putOnClipboard(value);
       return;
     }
     secureDialog(
@@ -1582,7 +1695,7 @@ public class MainActivity extends Activity {
                 (d, w) -> {
                   if (key != null) {
                     clipboardWarned = true;
-                    clipboard.copy(value);
+                    putOnClipboard(value);
                   }
                 })
             .create());
