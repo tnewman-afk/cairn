@@ -11,7 +11,7 @@ final class VaultDrawer {
   private final MainActivity host;
   private final boolean docked;
   private final ImageButton toggle;
-  private final LinearLayout menu;
+  private final LinearLayout menu, rail;
   private View current;
   private boolean open;
 
@@ -21,7 +21,7 @@ final class VaultDrawer {
     host = h;
     android.content.res.Configuration config = h.getResources().getConfiguration();
     docked = config.screenWidthDp >= 840 && config.screenHeightDp >= 600;
-    LinearLayout rail = h.row();
+    rail = docked ? h.row() : new VaultSwipeLayout(h, false, () -> setOpen(true));
     h.root.addView(rail, new LinearLayout.LayoutParams(-1, 0, 1));
     rail.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
 
@@ -36,7 +36,7 @@ final class VaultDrawer {
     content.addView(top);
     h.gap(content, h.shortWide() ? 4 : 12);
 
-    menu = h.column();
+    menu = docked ? h.column() : new VaultSwipeLayout(h, true, () -> setOpen(false));
     menu.setTag("vault-sections");
     menu.setFilterTouchesWhenObscured(true);
     if (Build.VERSION.SDK_INT >= 28) menu.setAccessibilityPaneTitle("Vault sections");
@@ -149,6 +149,12 @@ final class VaultDrawer {
     host.hideKeyboard();
     display(value);
     if (docked) host.suite.sectionsExpanded = value;
+    else {
+      VaultSwipeLayout arriving = (VaultSwipeLayout) (value ? menu : rail);
+      VaultSwipeLayout leaving = (VaultSwipeLayout) (value ? rail : menu);
+      leaving.resetMotion();
+      arriving.enter();
+    }
     View target = value ? current : toggle;
     if (target != null && !menu.isInTouchMode()) target.requestFocus();
     else if (!value) toggle.requestFocusFromTouch();

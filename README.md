@@ -1,6 +1,6 @@
 # Cairn
 
-Version 0.7.0-rc.2 includes **Use an existing vault** on first launch on Windows and Android. Transfer directly from an unlocked phone or computer, compare the code on both screens, and keep the existing master password. No separate empty vault is needed. Optional Bluetooth Classic fallback on Windows and Android shares the same Cairn pairing as Wi-Fi. See [setup and Bluetooth instructions](SYNC.md).
+Android 0.7.0-rc.3 and desktop 0.7.0-rc.2 include **Use an existing vault** on first launch on Windows and Android. Transfer directly from an unlocked phone or computer, compare the code on both screens, and keep the existing master password. No separate empty vault is needed. Optional Bluetooth Classic fallback on Windows and Android shares the same Cairn pairing as Wi-Fi. See [setup and Bluetooth instructions](SYNC.md).
 
 Cairn is a native notes app and password manager with encrypted local storage, for Android and for Windows and Linux. Paired devices sync directly over your own Wi-Fi, with no server or account. Choose Notes or the password manager as the opening screen in **Settings > Open after unlock**. Use the persistent **Vault, Folders, Notes, Codes and Tools** navigation. Phones have a bottom bar; screens at least 600 dp wide have a visible side rail. Settings is directly accessible in the top-level page headers.
 
@@ -24,7 +24,7 @@ Choose a unique master password of at least 12 characters. There is no account o
 
 In Notes, select text and choose Copy or press Ctrl+C. **Copy note** copies the body exactly and uses the title if the body is empty. You can do this from Vault details and editors too. **Open in Notes** opens the same secure note. The **Aa** control cycles through reading sizes. Sort by title or recent edits and filter to pinned notes.
 
-In Vault, tap the menu beside the current section or tap the active Vault tab again. On phones the picker fills the screen. Back returns to the same filtered list. Tablets can dock sections alongside the list. **All items** searches non-secret metadata across categories. A wide window can keep the menu docked. Use Ctrl+B to toggle it, Ctrl+F for list search and Ctrl+L to lock. Settings lists the shortcuts.
+In Vault, swipe left across the phone list to open sections and right to return. You can also tap the menu beside the current section or tap the active Vault tab again. On phones the picker fills the screen. Back returns to the same filtered list. Tablets can dock sections alongside the list. **All items** searches non-secret metadata across categories. A wide window can keep the menu docked. Use Ctrl+B to toggle it, Ctrl+F for list search and Ctrl+L to lock. Settings lists the shortcuts.
 
 Passwords supports logins, payment cards, identities, secure notes, documents and custom items. Passwords, card numbers, CVCs, PINs, IDs and custom secrets are hidden by default. Tap Show to reveal and Hide to mask immediately; automatic masking still occurs after 15 seconds.
 

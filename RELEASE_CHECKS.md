@@ -1,4 +1,4 @@
-# Cairn 0.7.0-rc.2 local checks
+# Cairn Android 0.7.0-rc.3 and desktop 0.7.0-rc.2 local checks
 
 Use an isolated checkout on Windows x64 with Rust stable and MSVC, a JDK compatible with Gradle 8.13, Android platform 35 and Build Tools 35.0.0. The release uses R8. The Android test APK uses the default local debug identity on this machine. Release signing requires a separate approved process.
 
@@ -65,6 +65,6 @@ try {
 }
 ```
 
-Require `status=passed` each time. The init script applies only when explicitly supplied and produces a debug-signed test copy. Preserve the ordinary unsigned release separately. Run plain `assembleRelease` again to return to unsigned output. Use the existing [signing history](SIGNING.md) to check future update compatibility. Build outputs are `desktop/target/release/cairn.exe` and the APK paths above.
+Require `status=passed` each time. On phones the launcher run checks opening and closing by swipe. With animations enabled it also checks for an intermediate frame with both horizontal translation and partial opacity. The init script applies only when explicitly supplied and produces a debug-signed test copy. Preserve the ordinary unsigned release separately. Run plain `assembleRelease` again to return to unsigned output. Use the existing [signing history](SIGNING.md) to check future update compatibility. Build outputs are `desktop/target/release/cairn.exe` and the APK paths above.
 
 Before distribution repeat the checks on physical hardware, including strong biometrics, camera transfer, autofill, keyboard and screen reader use. Test a real Bluetooth Classic pair, loss of Wi-Fi, reconnection, unpairing and lock during transfer. Verify a signed upgrade and backup restore using disposable data. Review lint, platform targeting, code signing and security independently.

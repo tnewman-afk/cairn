@@ -8,6 +8,8 @@ Phones have five bottom destinations, **Vault, Folders, Notes, Codes and Tools**
 
 Vault opens to Passwords. Open the menu beside the current category or tap the active Vault destination again. On phones the picker takes the whole usable window. The rest of the shell leaves layout and focus order until the picker closes. System insets are respected. Back or Escape returns to the previous list and search. Ctrl+B toggles the picker and Ctrl+F returns to search. Nine sections have distinct symbols, names and counts. The current section has a selected state and tinted background.
 
+On Android, a leftward swipe within an undocked Vault list opens the full-screen picker. A rightward swipe there returns to the list. The gesture leaves the screen edges and the search box alone. Dragging shifts the page slightly and fades it. Releasing beyond the threshold brings in the new page over 230 ms. Short drags settle back in 150 ms. Disabling Android animations removes the motion and fade.
+
 A landscape phone uses a grid when space permits. Android docks the section list only with at least 840 dp of width and 600 dp of height. A taller tablet can collapse that pane independently. Desktop windows dock the pane from 1,100 logical points, with a full-window picker below 720 points and a floating side pane between those widths. The desktop toolbar uses the active section as its heading.
 
 ## Folder browsing## Folder browsing

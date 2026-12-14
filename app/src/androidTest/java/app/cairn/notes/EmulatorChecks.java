@@ -103,9 +103,23 @@ public final class EmulatorChecks extends Instrumentation {
           visible("Add login") && !visible("Daily debit card"),
           "Vault opens directly to saved passwords");
       capture("vault-home");
+      swipe(.72f, .55f, .27f, .55f);
+      assertFullScreenSections("bottom-navigation");
+      capture("swipe-open");
+      swipe(.25f, .42f, .8f, .42f);
+      require(!activity.suite.drawer.fullScreen() && visible("Add login"),
+          "Right swipe restores Vault without opening a row");
+      swipe(.60f, .55f, .51f, .55f);
+      require(!activity.suite.drawer.fullScreen(), "Short drag settles on the current page");
       click("Open vault sections");
       click("All items");
       capture("all-items");
+      swipe(.55f, .7f, .48f, .4f);
+      require(!activity.suite.drawer.fullScreen(), "Vertical scrolling keeps Vault visible");
+      swipe(.75f, .45f, .25f, .45f);
+      require(activity.suite.drawer.fullScreen(), "Swipe across a card cancels its tap");
+      systemKey(KeyEvent.KEYCODE_BACK);
+      waitFor(() -> !activity.suite.drawer.fullScreen(), "Back dismisses after swipe");
       back();
       require(
           activity.windowRoot.findViewWithTag("bottom-navigation") != null,
@@ -626,6 +640,23 @@ public final class EmulatorChecks extends Instrumentation {
     }
   }
 
+  private void swipe(float x, float y, float toX, float toY) {
+    waitForIdleSync();
+    int w = activity.windowRoot.getWidth(), h = activity.windowRoot.getHeight();
+    long down = SystemClock.uptimeMillis();
+    for (int i = 0; i <= 10; i++) {
+      int action = i == 0 ? MotionEvent.ACTION_DOWN : i == 10 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+      MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+          (x + (toX - x) * i / 10) * w, (y + (toY - y) * i / 10) * h, 0);
+      event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+      getUiAutomation().injectInputEvent(event, true);
+      event.recycle();
+      SystemClock.sleep(16);
+    }
+    SystemClock.sleep(300);
+    waitForIdleSync();
+  }
+
   private void gestureBack() throws Exception {
     hideIme();
     AtomicReference<View> previous = new AtomicReference<>();
@@ -700,6 +731,7 @@ public final class EmulatorChecks extends Instrumentation {
   }
 
   private void capture(String name) throws Exception {
+    if (activity.suite.drawer != null) SystemClock.sleep(300);
     main(
         () -> {
           View decor = activity.getWindow().getDecorView();

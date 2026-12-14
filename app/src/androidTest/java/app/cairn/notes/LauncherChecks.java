@@ -48,9 +48,13 @@ public final class LauncherChecks extends Instrumentation {
       waitFor(() -> find("Emulator note") != null, "Opens previous encrypted fixture");
       click("Vault");
       boolean tablet = find("Collapse vault sections") != null;
-      if (!tablet) tap("Open vault sections");
+      if (!tablet) {
+        checkSwipe();
+        tap("Open vault sections");
+      }
       waitFor(() -> find("Close vault sections") != null
           && (tablet || find("Add login") == null), "Sections open with one tap");
+      SystemClock.sleep(300);
       snapshot("launcher-sections");
       tap("Secure notes");
       waitFor(() -> find("Emulator note") != null, "Section opens with one tap");
@@ -146,6 +150,47 @@ public final class LauncherChecks extends Instrumentation {
     AtomicReference<View> result = new AtomicReference<>();
     runOnMainSync(() -> result.set(locate(activity.getWindow().getDecorView(), label)));
     return result.get();
+  }
+
+  private void checkSwipe() {
+    View decor = activity.getWindow().getDecorView();
+    View picker = decor.findViewWithTag("vault-sections");
+    java.util.concurrent.atomic.AtomicBoolean moving = new java.util.concurrent.atomic.AtomicBoolean();
+    ViewTreeObserver.OnPreDrawListener sample = () -> {
+      if (picker.isShown() && picker.getTranslationX() > 0
+          && picker.getAlpha() > .25f && picker.getAlpha() < 1f) moving.set(true);
+      return true;
+    };
+    runOnMainSync(() -> decor.getViewTreeObserver().addOnPreDrawListener(sample));
+    try {
+      drag(decor, .75f, .24f);
+      waitFor(() -> {
+        java.util.concurrent.atomic.AtomicBoolean settled = new java.util.concurrent.atomic.AtomicBoolean();
+        runOnMainSync(() -> settled.set(picker.isShown() && picker.getTranslationX() == 0
+            && picker.getAlpha() == 1f));
+        return settled.get();
+      }, "Swipe left settles on fully visible sections");
+      if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        if (!moving.get()) throw new AssertionError("No intermediate frame");
+        passes.add("PASS Partial opacity and horizontal motion observed together");
+      }
+    } finally {
+      runOnMainSync(() -> decor.getViewTreeObserver().removeOnPreDrawListener(sample));
+    }
+    drag(decor, .23f, .76f);
+    waitFor(() -> find("Open vault sections") != null, "Swipe right restores the list");
+    SystemClock.sleep(300);
+  }
+
+  private void drag(View decor, float start, float end) {
+    long time = SystemClock.uptimeMillis();
+    for (int k = 0; k <= 12; k++) {
+      int x = Math.round(decor.getWidth() * (start + (end - start) * k / 12));
+      touch(new int[] {x, decor.getHeight() / 2}, time,
+          k == 0 ? MotionEvent.ACTION_DOWN : k == 12 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE);
+      SystemClock.sleep(16);
+    }
+    waitForIdleSync();
   }
 
   private void tap(String label) {
