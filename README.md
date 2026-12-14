@@ -1,6 +1,6 @@
 # Cairn
 
-**0.7.0-rc.4 passkey preview** · [Setup, transfer and release gates](PASSKEYS.md). Android 14+ and compatible packaged Windows 11 builds include native provider code. System phone QR is a separate option where supported. Use synthetic accounts until physical device and site validation is complete. Passkeys have a separate passphrase and .cairnkeys backup. Ordinary notebook backups and paired sync leave them out.
+**Passkey preview · Android 0.7.0-rc.5 and desktop 0.7.0-rc.4** · [Setup, transfer and release gates](PASSKEYS.md). Android 14+ and compatible packaged Windows 11 builds include native provider code. System phone QR is a separate option where supported. Use synthetic accounts until physical device and site validation is complete. Passkeys have a separate passphrase and .cairnkeys backup. Ordinary notebook backups and paired sync leave them out.
 
 Android and desktop include **Use an existing vault** on first launch on Windows and Android. Transfer directly from an unlocked phone or computer, compare the code on both screens, and keep the existing master password. No separate empty vault is needed. Optional Bluetooth Classic fallback on Windows and Android shares the same Cairn pairing as Wi-Fi. See [setup and Bluetooth instructions](SYNC.md).
 

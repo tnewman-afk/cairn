@@ -99,6 +99,23 @@ public final class LauncherChecks extends Instrumentation {
       click("Passkeys");
       waitFor(() -> action("Open provider settings") != null, "System provider settings are available");
       waitFor(() -> action("Restore from backup") != null, "Passkey restore is available");
+      waitFor(() -> action("Check browser handoff") != null, "Handoff check is available");
+      press("Check browser handoff");
+      waitFor(() -> action("Stop check") != null, "Handoff check starts on demand");
+      press("Stop check");
+      waitFor(() -> action("Check browser handoff") != null, "Handoff check can be stopped");
+      press("Open provider settings");
+      waitFor(() -> {
+        AccessibilityNodeInfo root = service.getRootInActiveWindow();
+        return root != null && "com.android.settings".contentEquals(root.getPackageName());
+      }, "Android opens system provider settings");
+      // Leave with Back without changing any provider selections.
+      if (!service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        throw new AssertionError("System Back failed");
+      waitFor(() -> action("Check again") != null, "Cairn rechecks on return from Settings");
+      press("Check again");
+      waitFor(() -> action("Passkey service   ·   Off") != null,
+          "Leaving Settings without changes does not imply an enabled passkey service");
       result.putString("status", "passed");
     } catch (Throwable failure) {
       passes.add("FAIL " + failure.getClass().getSimpleName() + " at " + failure.getStackTrace()[0]);

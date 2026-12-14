@@ -1,4 +1,4 @@
-# Cairn passkeys · 0.7.0-rc.4 preview
+# Cairn passkeys · Android 0.7.0-rc.5 and Windows 0.7.0-rc.4 preview
 
 Use disposable accounts until system registration, recovery and real site sign-in have passed on the target devices. Keep another working sign-in method.
 
@@ -9,6 +9,18 @@ Open **Tools → Passkeys** or **Settings → Passkeys**. On a new phone the wel
 Start at the website or app, select its create-passkey option, choose Cairn and check the site and account. Set a separate passkey passphrase of at least 12 characters the first time. To log in choose Cairn, check the site, enter the passphrase and select the account. An unlocked notebook, biometrics grace period or unlocked screen never authorizes a signature by itself.
 
 The provider uses Android framework APIs via AndroidX Credentials, without the Play Services adapter. Xiaomi's [HyperOS documentation](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1927) lists mainland China and international managers separately. On a mainland ROM check 智能密码管理 as well as system provider settings. A listed Xiaomi manager does not establish that a third-party provider can be enabled. A phone that lacks the chooser can still use Cairn's encrypted file transfer. Neither native use nor phone QR is guaranteed on that ROM.
+
+### Android RC5 setup check
+
+Open **Tools → Passkeys**. The two status lines refer to Cairn in the current Android profile. Android can combine both services in one settings row. The word “Passkeys” may be missing from that page. Android reports [passkey service status](https://developer.android.com/reference/android/credentials/CredentialManager#isEnabledCredentialProviderService(android.content.ComponentName)) separately from [autofill status](https://developer.android.com/reference/android/view/autofill/AutofillManager#hasEnabledAutofillServices()).
+
+- **Passkey service On** means Android reports that the Cairn provider is enabled. A browser may still use another route.
+- **Passkey service Off** with **Password autofill On** means Android confirms password filling but does not report the passkey service enabled. Check **Additional services** in the system provider screen. On HyperOS, try searching Settings for **Passwords and accounts**, **通行密钥** or **智能密码管理**. Return to Cairn to recheck. Some mainland ROMs may limit provider selection.
+- **Couldn’t check** means the platform check failed. It does not establish that the service is disabled.
+
+For a routing check, tap **Check browser handoff**, switch to one browser, attempt to create a test passkey and cancel the prompt. Return to this page within two minutes. Use one attempt at a time. The check observes create queries from any app in this profile. It cannot identify the caller, prove successful registration, force the browser to use the Android picker or change the phone's settings.
+
+The check is off by default. While active it keeps only an in-memory stage and deadline. It records no site, username, credential data or request contents. Stop the check to clear it immediately. It stops observing after two minutes, and the result expires after two more minutes or when Android ends the process. If the check disappears after switching apps, retry without closing Cairn.
 
 ## Windows
 

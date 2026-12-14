@@ -26,7 +26,11 @@ public final class CairnProvider extends CredentialProviderService {
       result.addCreateEntry(new CreateEntry.Builder("Cairn", launch("app.cairn.CREATE"))
           .setDescription("Save in your encrypted passkey vault").build());
     }
-    if (!signal.isCanceled()) out.onResult(result.build());
+    if (!signal.isCanceled()) {
+      BeginCreateCredentialResponse response = result.build();
+      out.onResult(response);
+      if (!response.getCreateEntries().isEmpty()) ProviderSetup.offered();
+    }
   }
 
   @Override public void onBeginGetCredentialRequest(BeginGetCredentialRequest request,

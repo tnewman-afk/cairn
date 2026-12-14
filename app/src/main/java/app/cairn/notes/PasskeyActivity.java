@@ -27,7 +27,7 @@ public final class PasskeyActivity extends Activity {
   private CallingAppInfo caller;
   private byte[] supplied;
   private volatile int epoch;
-  private boolean refresh;
+  private boolean refresh, returnedFromSettings, settingsUnavailable, onHome;
   private int ink, muted, green, paper;
 
   @Override protected void onCreate(Bundle state) {
@@ -55,6 +55,7 @@ public final class PasskeyActivity extends Activity {
       if ("app.cairn.CREATE".equals(action)) {
         var r = PendingIntentHandler.retrieveProviderCreateCredentialRequest(getIntent());
         var key = (CreatePublicKeyCredentialRequest)r.getCallingRequest();
+        ProviderSetup.chosen();
         caller = r.getCallingAppInfo();
         supplied = key.getClientDataHash();
         request = new WebAuthn(true,key.getRequestJson());
@@ -82,6 +83,7 @@ public final class PasskeyActivity extends Activity {
 
   private void start(String title) {
     busy=false;
+    onHome=false;
     clear();
     ScrollView scroll = new ScrollView(this);
     scroll.setFilterTouchesWhenObscured(true);
@@ -169,22 +171,9 @@ public final class PasskeyActivity extends Activity {
 
   private void home() {
     start("Passkeys");
+    onHome = true;
     if (Build.VERSION.SDK_INT >= 34) {
-      boolean enabled = false;
-      try {
-        enabled = getSystemService(android.credentials.CredentialManager.class)
-            .isEnabledCredentialProviderService(new ComponentName(this,CairnProvider.class));
-      } catch (RuntimeException unavailable) { /* Some OEM builds omit this service. */ }
-      text(enabled ? "Cairn is enabled" : "Check your sign-in provider",21,ink);
-      text("Choose Cairn when an app or website offers to save or use a passkey.",16,muted);
-      if (!enabled) {
-        text("In Passwords and autofill, enable Cairn as a passkey provider.",15,muted);
-        if ("xiaomi".equalsIgnoreCase(Build.MANUFACTURER) || "redmi".equalsIgnoreCase(Build.BRAND)
-            || "poco".equalsIgnoreCase(Build.BRAND)) {
-          text("On HyperOS, also check 智能密码管理. If your ROM only lists Xiaomi, you can still move encrypted backups here. Sign-in needs a system picker that offers Cairn.",15,muted);
-        }
-      }
-      button("Open provider settings",this::settings);
+      providerStatus();
     } else text("Using passkeys requires Android 14 or newer. You can move encrypted backups here.",16,muted);
     text("Move to another device",21,ink);
     text("Passkeys use their own passphrase. They stay out of notebook backups, CSV and device sync. Keep a fresh encrypted copy and store the passphrase separately.",16,muted);
@@ -199,13 +188,75 @@ public final class PasskeyActivity extends Activity {
   }
 
   @androidx.annotation.RequiresApi(34)
+  private void providerStatus() {
+    var keys = ProviderSetup.passkeys(this);
+    var fill = ProviderSetup.autofill(this);
+    text("Passkey service   ·   " + keys.label, 21, ink);
+    text("Password autofill   ·   " + fill.label, 16, muted);
+    text(ProviderSetup.advice(keys, fill, returnedFromSettings), 16, ink);
+    if (keys != ProviderSetup.State.ON && ("xiaomi".equalsIgnoreCase(Build.MANUFACTURER)
+        || "redmi".equalsIgnoreCase(Build.BRAND) || "poco".equalsIgnoreCase(Build.BRAND))) {
+      text("On HyperOS, search Settings for 通行密钥 (passkeys) or 智能密码管理. If Cairn isn’t offered, encrypted backups still work.", 15, muted);
+    }
+    if (settingsUnavailable) {
+      text("This phone didn’t open Android’s provider screen. Search Settings for Passwords and accounts.", 15, muted);
+    } else if (keys == ProviderSetup.State.OFF && !returnedFromSettings) {
+      button("Open provider settings", this::settings);
+    }
+    if (keys != ProviderSetup.State.ON && (returnedFromSettings || settingsUnavailable
+        || keys == ProviderSetup.State.UNKNOWN)) {
+      button("Check again", this::home);
+      if (keys == ProviderSetup.State.OFF && !settingsUnavailable)
+        button("Open provider settings", this::settings);
+    }
+
+    ProviderSetup.Stage stage = ProviderSetup.probe.stage(SystemClock.elapsedRealtime());
+    if (stage == ProviderSetup.Stage.IDLE) {
+      button("Check browser handoff", () -> {
+        ProviderSetup.probe.begin(SystemClock.elapsedRealtime());
+        home();
+      });
+      return;
+    }
+    String message = switch (stage) {
+      case WAITING -> "For two minutes, Cairn checks for a create request. Switch to your browser, try creating a test passkey, cancel the prompt and return here. No account or site details are recorded.";
+      case MISSED -> "No create request reached Cairn in two minutes. Check your phone’s provider options or try another browser.";
+      case OFFERED -> "Android asked Cairn to save a passkey. Cairn replied, but its save screen hasn’t opened. Check the picker for other providers.";
+      case CHOSEN -> "Cairn’s save screen was requested. This confirms the handoff only. You can cancel without saving.";
+      default -> "";
+    };
+    TextView info = text(message, 16, green);
+    info.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    button(stage == ProviderSetup.Stage.WAITING ? "Stop check" : "Dismiss result", () -> {
+      ProviderSetup.probe.stop();
+      home();
+    });
+    // Keep the non-secret diagnostic page visible through the two-minute check.
+    clock.removeCallbacksAndMessages(null);
+    clock.postDelayed(this::finish, 245000);
+    pollHandoff(stage);
+  }
+
+  @androidx.annotation.RequiresApi(34)
+  private void pollHandoff(ProviderSetup.Stage previous) {
+    clock.postDelayed(() -> {
+      if (!onHome || isFinishing() || isDestroyed() || !hasWindowFocus()) return;
+      if (previous != ProviderSetup.probe.stage(SystemClock.elapsedRealtime())) home();
+      else pollHandoff(previous);
+    }, 1000);
+  }
+
+  @androidx.annotation.RequiresApi(34)
   private void settings() {
+    if (ProviderSetup.passkeys(this) != ProviderSetup.State.OFF) {
+      home();
+      return;
+    }
     try {
-      refresh = true;
-      CredentialManager.create(this).createSettingsPendingIntent().send();
-    } catch(Exception unavailable) {
-      try { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); }
-      catch(Exception missing) { error("Search phone settings for Passwords and autofill."); }
+      startActivityForResult(ProviderSetup.settings(this), 14);
+    } catch (RuntimeException unavailable) {
+      settingsUnavailable = true;
+      home();
     }
   }
 
@@ -219,6 +270,13 @@ public final class PasskeyActivity extends Activity {
 
   @Override protected void onActivityResult(int op, int result, Intent data) {
     super.onActivityResult(op,result,data);
+    if (op == 14) {
+      // An OEM may return OK for autofill alone. Always re-read both framework services.
+      returnedFromSettings = true;
+      refresh = false;
+      home();
+      return;
+    }
     if (result!=RESULT_OK || data==null || data.getData()==null) return;
     if (!"content".equals(data.getData().getScheme())) { error("Choose a document from Files."); return; }
     refresh=false;

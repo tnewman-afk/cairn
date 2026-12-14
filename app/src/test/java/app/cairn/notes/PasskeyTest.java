@@ -84,6 +84,57 @@ public class PasskeyTest {
     }
   }
 
+  @Test public void setupDistinguishesAutofillAndPasskeys() {
+    var fill = ProviderSetup.check(() -> true);
+    var keys = ProviderSetup.check(() -> false);
+    var unknown = ProviderSetup.check(() -> { throw new SecurityException(); });
+    assertEquals(ProviderSetup.State.ON,fill);
+    assertEquals(ProviderSetup.State.OFF,keys);
+    assertEquals(ProviderSetup.State.UNKNOWN,unknown);
+    assertTrue(ProviderSetup.advice(keys,fill,false).contains("can fill passwords"));
+    assertTrue(ProviderSetup.advice(keys,fill,true).contains("still reports"));
+    assertTrue(ProviderSetup.advice(unknown,fill,true).contains("didn’t return"));
+    assertTrue(ProviderSetup.advice(fill,keys,false).contains("enabled Cairn"));
+    var context = RuntimeEnvironment.getApplication();
+    var intent = ProviderSetup.settings(context);
+    assertEquals("android.settings.CREDENTIAL_PROVIDER",intent.getAction());
+    assertEquals("package:" + context.getPackageName(),intent.getDataString());
+  }
+
+  @Test public void handoffIsOptInBoundedAndCancellable() {
+    var check = new ProviderSetup.Probe();
+    check.event(ProviderSetup.Stage.OFFERED,100);
+    assertEquals(ProviderSetup.Stage.IDLE,check.stage(100));
+    check.begin(100);
+    assertEquals(ProviderSetup.Stage.WAITING,check.stage(120099));
+    check.event(ProviderSetup.Stage.OFFERED,120100);
+    assertEquals(ProviderSetup.Stage.MISSED,check.stage(120100));
+    assertEquals(ProviderSetup.Stage.IDLE,check.stage(240100));
+    check.begin(300000);
+    check.event(ProviderSetup.Stage.OFFERED,300005);
+    check.event(ProviderSetup.Stage.CHOSEN,300007);
+    assertEquals(ProviderSetup.Stage.CHOSEN,check.stage(300008));
+    check.stop();
+    assertEquals(ProviderSetup.Stage.IDLE,check.stage(300009));
+  }
+
+  @Test public void handoffObservesOnlyUncancelledCreation() {
+    CairnProvider service = Robolectric.setupService(CairnProvider.class);
+    var create = new BeginCreatePublicKeyCredentialRequest(CREATE,null,new Bundle());
+    var cancelled = new CancellationSignal();
+    cancelled.cancel();
+    ProviderSetup.probe.begin(android.os.SystemClock.elapsedRealtime());
+    try {
+      service.onBeginCreateCredentialRequest(create,cancelled,response -> fail());
+      assertEquals(ProviderSetup.Stage.WAITING,
+          ProviderSetup.probe.stage(android.os.SystemClock.elapsedRealtime()));
+      service.onBeginCreateCredentialRequest(create,new CancellationSignal(),
+          response -> assertEquals(1,response.getCreateEntries().size()));
+      assertEquals(ProviderSetup.Stage.OFFERED,
+          ProviderSetup.probe.stage(android.os.SystemClock.elapsedRealtime()));
+    } finally { ProviderSetup.probe.stop(); }
+  }
+
   @Test public void systemQueriesDoNotExposeAccounts() throws Exception {
     CairnProvider service = Robolectric.setupService(CairnProvider.class);
     var create = new BeginCreatePublicKeyCredentialRequest(CREATE,null,new Bundle());
