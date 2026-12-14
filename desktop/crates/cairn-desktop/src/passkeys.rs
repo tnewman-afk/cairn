@@ -13,26 +13,24 @@ use zeroize::Zeroizing;
 #[derive(Default)]
 pub struct Passwords {
     pub local: Zeroizing<String>,
-    confirm: Zeroizing<String>,
+    pub previous: Zeroizing<String>,
 }
 impl Passwords {
-    pub fn draw(&mut self, ui: &mut Ui, new: bool) {
-        if new {
-            theme::muted(
+    pub fn draw(&mut self, ui: &mut Ui, legacy: bool) {
+        theme::input(ui, &mut self.local, "Master password", true, 1024);
+        if legacy {
+            theme::input(
                 ui,
-                "Set a separate passphrase of at least 12 characters. Keep it safe. Cairn cannot reset it.",
+                &mut self.previous,
+                "Previous passkey passphrase",
+                true,
+                256,
             );
         }
-        theme::input(ui, &mut self.local, "Passkey passphrase", true, 256);
-        if new {
-            theme::input(ui, &mut self.confirm, "Confirm new passphrase", true, 256);
-        }
     }
-    pub fn check(&self, new: bool) -> Result<()> {
-        if !(12..=256).contains(&self.local.encode_utf16().count())
-            || (new && self.local != self.confirm)
-        {
-            return Err("Check the passphrase length and confirmation.");
+    pub fn check(&self) -> Result<()> {
+        if self.local.is_empty() {
+            return Err("Enter your Cairn master password.");
         }
         Ok(())
     }
@@ -45,19 +43,20 @@ pub struct Manager {
     file: Option<PathBuf>,
     message: String,
     exporting: bool,
+    legacy: bool,
     #[cfg(windows)]
     state: Option<i32>,
 }
 impl Manager {
-    fn transfer(&self, dir: &Path, new: bool) -> Result<String> {
-        self.pw.check(new)?;
+    fn transfer(&self, dir: &Path) -> Result<String> {
+        self.pw.check()?;
         let path = self.file.as_ref().ok_or(IO)?;
         let local = Locked::get(dir)?;
-        let mut keys = local.unlock(&self.pw.local, new)?;
+        let (mut keys, binding) = local.unlock(&self.pw.local, &self.pw.previous)?;
         if self.exporting {
             // Only create a fresh file. Never truncate a live vault or previous backup.
             use std::io::Write;
-            let bytes = local.file.read().map_err(|_| IO)?;
+            let bytes = keys.seal(&self.pw.local)?;
             let mut dest = File::create_new(path)
                 .map_err(|_| "Choose an unused file name in a writable folder.")?;
             dest.write_all(&bytes)
@@ -70,12 +69,19 @@ impl Manager {
             for e in &mut keys.0 {
                 e.backed = true;
             }
-            local.save(&keys, &self.pw.local)?;
+            local.save(&keys, &binding)?;
             Ok("Encrypted backup saved and verified.".into())
         } else {
-            let backup = Keys::open(&read(path)?, &self.source)?;
+            let backup = Keys::open(
+                &read(path)?,
+                if self.source.is_empty() {
+                    &self.pw.local
+                } else {
+                    &self.source
+                },
+            )?;
             let count = keys.merge(backup)?;
-            local.save(&keys, &self.pw.local)?;
+            local.save(&keys, &binding)?;
             Ok(format!(
                 "Restored {count} new passkeys. {} saved on this device.",
                 keys.0.len()
@@ -102,13 +108,18 @@ impl App {
                 theme::muted(ui,&path.display().to_string());
                 if !mgr.exporting{
                     theme::text(ui,"Only open files you trust. Existing passkeys are kept.",16.0,theme::INK);
-                    theme::input(ui,&mut mgr.source,"Backup passphrase",true,256);
+                    theme::input(ui,&mut mgr.source,"Backup password (if different)",true,1024);
                 }
-                mgr.pw.draw(ui,new);
+                mgr.pw.draw(ui,mgr.legacy);
                 if theme::primary(ui,if mgr.exporting{"Write encrypted backup"}else{"Merge passkeys"}).clicked(){
-                    match mgr.transfer(dir,new){
+                    match mgr.transfer(dir){
                         Ok(message)=>*mgr=Manager{message,..Default::default()},
-                        Err(error)=>mgr.message=error.into(),
+                        Err(error)=>{
+                            mgr.legacy |= error==crate::keyring::LEGACY;
+                            mgr.pw=Default::default();
+                            mgr.source=Default::default();
+                            mgr.message=error.into();
+                        },
                     }
                 }
                 if theme::secondary(ui,"Cancel").clicked(){*mgr=Manager::default();}
@@ -142,7 +153,7 @@ impl App {
                 if status>=0 && theme::small(ui,"Check again").clicked(){mgr.state=None;}
             }
             theme::section_label(ui,"MOVE TO ANOTHER DEVICE");
-            theme::muted(ui,"Use a separate encrypted .cairnkeys backup. Passkeys are excluded from notebook backups, sync and CSV.");
+            theme::muted(ui,"Your master password protects passkeys. Use a separate .cairnkeys backup to move them. Notebook backups, sync and CSV exclude passkeys.");
             if !mgr.message.is_empty(){theme::strong(ui,&mgr.message,16.0,theme::INK);}
             let dialog=||rfd::FileDialog::new().add_filter("Encrypted passkeys",&["cairnkeys"]);
             if !new && theme::secondary(ui,"Back up passkeys").clicked(){

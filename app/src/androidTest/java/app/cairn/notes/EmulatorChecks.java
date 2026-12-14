@@ -32,7 +32,8 @@ public final class EmulatorChecks extends Instrumentation {
       if (!Build.HARDWARE.equals("ranchu") && !Build.HARDWARE.equals("goldfish"))
         throw new IllegalStateException("These fixture-seeding checks are emulator-only");
       if (interop != null) {
-        if ("export".equals(interop)) checkPasskeys();
+        if ("master".equals(interop)) checkMasterPrompt();
+        else if ("export".equals(interop)) checkPasskeys();
         else if ("verify".equals(interop)) verifyWindowsPasskey();
         else throw new AssertionError("Unknown passkey test");
         result.putString("status","passed");
@@ -767,6 +768,57 @@ public final class EmulatorChecks extends Instrumentation {
       verifier.update(digest);
       require(verifier.verify(Base64.getUrlDecoder().decode(signed.getString("signature"))),
           "Android signed with the original Windows passkey");
+    }
+  }
+
+  // Only the synthetic test APK supplies a pre-verified request. No production test entry point.
+  private void checkMasterPrompt() throws Exception {
+    Context ctx = getTargetContext();
+    if (!new VaultStore(ctx).exists()) seed();
+    PasskeyActivity screen = (PasskeyActivity)startActivitySync(
+        new Intent(ctx,PasskeyActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    waitForIdleSync();
+    main(() -> {
+      try {
+        WebAuthn test = new WebAuthn(true,
+            "{\"rp\":{\"id\":\"example.org\",\"name\":\"Test\"},\"user\":{\"name\":\"Fixture\",\"id\":\"AQI\"},"
+            +"\"pubKeyCredParams\":[{\"type\":\"public-key\",\"alg\":-7}],\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+        byte[] hash = new byte[32];
+        test.bind("https://example.org",hash);
+        var request = PasskeyActivity.class.getDeclaredField("request");
+        request.setAccessible(true);
+        request.set(screen,test);
+        var supplied = PasskeyActivity.class.getDeclaredField("supplied");
+        supplied.setAccessible(true);
+        supplied.set(screen,hash);
+        var unlock = PasskeyActivity.class.getDeclaredMethod("unlock",int.class,android.net.Uri.class,String.class);
+        unlock.setAccessible(true);
+        unlock.invoke(screen,0,null,"https://example.org");
+      } catch(Exception error) { throw new AssertionError(error); }
+    });
+    waitForIdleSync();
+    main(() -> {
+      View decor = screen.getWindow().getDecorView();
+      List<View> fields = new ArrayList<>();
+      Button submit = null;
+      for (View v : views(decor)) {
+        if (v instanceof EditText) fields.add(v);
+        if (v instanceof Button && "Save to Cairn".contentEquals(((Button)v).getText())) submit=(Button)v;
+      }
+      require(fields.size()==1 && "Master password".contentEquals(fields.get(0).getContentDescription()),
+          "First creation shows exactly one master password field");
+      Bitmap bitmap = Bitmap.createBitmap(decor.getWidth(),decor.getHeight(),Bitmap.Config.ARGB_8888);
+      decor.draw(new Canvas(bitmap));
+      try (OutputStream out = new FileOutputStream(new File(reportDirectory(),"passkey-master.png"))) {
+        bitmap.compress(Bitmap.CompressFormat.PNG,100,out);
+      } catch(IOException err) { throw new AssertionError(err); }
+      ((EditText)fields.get(0)).setText(PASSWORD);
+      Objects.requireNonNull(submit).performClick();
+    });
+    waitFor(screen::isFinishing, "Save with fixture master password did not finish",30000);
+    try (MasterPasskeys session = MasterPasskeys.open(ctx,PASSWORD.toCharArray(),new char[0])) {
+      require(session.keys.entries.stream().anyMatch(k -> k.rp.equals("example.org")),
+          "Saved passkey reopens with the existing notebook password");
     }
   }
 

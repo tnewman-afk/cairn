@@ -1,6 +1,6 @@
 # Security model
 
-Cairn (Android 0.7.0-rc.5 and desktop 0.7.0-rc.4) has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn (0.7.0-rc.6) has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 
@@ -57,7 +57,7 @@ Parsing is bounded and rejects ambiguous/multiple password forms, new-password h
 
 ## Passkeys
 
-See [provider design and release gates](PASSKEYS.md). A separate encrypted file holds software-based, portable ES256 passkeys. The passkey passphrase is independent of the notebook master password. Changing one does not rotate the other. Local copies and old backups remain valid until the relying party revokes a credential. Anyone who has the file and its passphrase can sign.
+See [provider design and release gates](PASSKEYS.md). A separate encrypted file holds software-based, portable ES256 passkeys. Cairn verifies the notebook master password on each request. The local store uses a distinct HMAC-SHA256 subkey derived from the notebook key. A master password change rotates linked local passkeys along with the notebook. Earlier independent stores need their original passphrase once to link. Portable backups retain the password used at export. Local copies and old backups remain valid until the relying party revokes a credential. Anyone who has a portable backup and its password can sign.
 
 Android native requests require a direct HTTPS association check. This discloses a verification request to the site. Browser requests require a pinned privileged caller and an HTTPS RP match. Windows depends on a trusted package, the OS operation signature and a fresh user gesture. Keep this feature in preview until independent review and real device testing are complete.
 

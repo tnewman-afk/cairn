@@ -5,7 +5,10 @@ use std::{fs, path::Path};
 use zeroize::Zeroizing;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
-pub const BAD: &str = "Check the passphrase and file. Cairn could not open these passkeys.";
+pub const BAD: &str = "Check the backup password and file. Cairn could not open these passkeys.";
+pub const LEGACY: &str =
+    "Enter the previous passkey passphrase once to link existing passkeys to your master password.";
+const MASTER: &str = "Check your Cairn master password and try again.";
 pub const IO: &str = "Could not verify the saved file. Check the location and free space.";
 pub const MAX: usize = 500;
 pub struct Entry {
@@ -50,7 +53,10 @@ impl Keys {
     pub fn open(bytes: &[u8], pw: &str) -> Result<Self> {
         let salt = crypto::salt(bytes).map_err(|_| BAD)?;
         let key = crypto::derive(pw.as_bytes(), &salt);
-        let plain = crypto::decrypt(bytes, &key).map_err(|_| BAD)?;
+        Self::decrypt(bytes, &key)
+    }
+    fn decrypt(bytes: &[u8], key: &crypto::Key) -> Result<Self> {
+        let plain = crypto::decrypt(bytes, key).map_err(|_| BAD)?;
         let mut src = plain.as_slice();
         if take(&mut src, 8)? != b"CRNKEY01" {
             return Err(BAD);
@@ -87,7 +93,14 @@ impl Keys {
         Ok(keys)
     }
     pub fn seal(&self, pw: &str) -> Result<Vec<u8>> {
-        if self.0.len() > MAX || !(12..=256).contains(&pw.encode_utf16().count()) {
+        if pw.is_empty() {
+            return Err(BAD);
+        }
+        let salt = crypto::random_salt();
+        self.encrypt(&crypto::derive(pw.as_bytes(), &salt), &salt)
+    }
+    fn encrypt(&self, key: &crypto::Key, salt: &[u8; 16]) -> Result<Vec<u8>> {
+        if self.0.len() > MAX {
             return Err(BAD);
         }
         let mut out = Zeroizing::new(Vec::with_capacity(10 + 650 * self.0.len()));
@@ -106,8 +119,7 @@ impl Keys {
             let secret = Zeroizing::new(e.key.to_bytes());
             out.extend_from_slice(&secret);
         }
-        let salt = crypto::random_salt();
-        crypto::encrypt(&out, &crypto::derive(pw.as_bytes(), &salt), &salt).map_err(|_| IO)
+        crypto::encrypt(&out, key, salt).map_err(|_| IO)
     }
 
     pub fn merge(&mut self, other: Self) -> Result<usize> {
@@ -143,7 +155,9 @@ impl Keys {
 /// Serialize the desktop and COM process across the entire read/modify/write.
 pub struct Locked {
     _guard: fs::File,
-    pub file: Store,
+    file: Store,
+    notebook: Store,
+    pending: Store,
 }
 impl Locked {
     pub fn get(dir: &Path) -> Result<Self> {
@@ -161,18 +175,118 @@ impl Locked {
         Ok(Self {
             _guard: guard,
             file: Store::new(dir.join("passkeys.cairnkeys")),
+            notebook: Store::new(dir.join("vault.cairn")),
+            pending: Store::new(dir.join("passkeys-rotation.cairnkeys")),
         })
     }
-    pub fn unlock(&self, pw: &str, new: bool) -> Result<Keys> {
-        if new && !self.file.exists() {
-            return Ok(Keys::default());
-        }
-        if new || !self.file.exists() {
-            return Err("The vault changed. Please reopen Passkeys.");
-        }
-        Keys::open(&self.file.read().map_err(|_| IO)?, pw)
+    fn read_notebook(&self) -> Result<Vec<u8>> {
+        // A separate desktop process may be saving a note. Never touch its recovery file.
+        let mut f = fs::File::open(self.notebook.path())
+            .map_err(|_| "Open or create your notebook in Cairn first.")?;
+        cairn_core::store::read_bounded(&mut f).map_err(|_| MASTER)
     }
-    pub fn save(&self, keys: &Keys, pw: &str) -> Result<()> {
-        self.file.write(&keys.seal(pw)?).map_err(|_| IO)
+
+    // The notebook salt determines which write committed, even across a process crash.
+    fn recover(&self, binding: &Binding) -> Result<Option<Vec<u8>>> {
+        let current = if self.file.exists() {
+            Some(self.file.read().map_err(|_| IO)?)
+        } else {
+            None
+        };
+        if !self.pending.exists() {
+            return Ok(current);
+        }
+        if let Some(ref bytes) = current
+            && crypto::salt(bytes).map_err(|_| BAD)? == binding.salt
+        {
+            Keys::decrypt(bytes, &binding.key)?;
+            self.pending.delete().map_err(|_| IO)?;
+            return Ok(current);
+        }
+        let bytes = self.pending.read().map_err(|_| IO)?;
+        if crypto::salt(&bytes).map_err(|_| BAD)? != binding.salt {
+            return Err(IO);
+        }
+        Keys::decrypt(&bytes, &binding.key)?;
+        self.file.write(&bytes).map_err(|_| IO)?;
+        self.pending.delete().map_err(|_| IO)?;
+        Ok(Some(bytes))
+    }
+
+    pub fn unlock(&self, pw: &str, previous: &str) -> Result<(Keys, Binding)> {
+        let vault = self.read_notebook()?;
+        let salt = crypto::salt(&vault).map_err(|_| MASTER)?;
+        let master = crypto::derive(pw.as_bytes(), &salt);
+        drop(crypto::decrypt(&vault, &master).map_err(|_| MASTER)?);
+        let binding = Binding::new(&master, salt);
+        drop(master);
+        let keys = match self.recover(&binding)? {
+            None => Keys::default(),
+            Some(bytes) if crypto::salt(&bytes).map_err(|_| BAD)? == salt => {
+                Keys::decrypt(&bytes, &binding.key)?
+            }
+            Some(bytes) => {
+                let keys = Keys::open(&bytes, if previous.is_empty() { pw } else { previous })
+                    .map_err(|_| LEGACY)?;
+                self.save(&keys, &binding)?;
+                keys
+            }
+        };
+        Ok((keys, binding))
+    }
+
+    pub fn save(&self, keys: &Keys, binding: &Binding) -> Result<()> {
+        if crypto::salt(&self.read_notebook()?).map_err(|_| IO)? != binding.salt {
+            return Err(IO);
+        }
+        self.file
+            .write(&keys.encrypt(&binding.key, &binding.salt)?)
+            .map_err(|_| IO)
+    }
+
+    pub fn rotate(
+        &self,
+        old: &crypto::Key,
+        old_salt: [u8; 16],
+        next: &crypto::Key,
+        new_salt: [u8; 16],
+        notebook: &[u8],
+    ) -> Result<()> {
+        if crypto::salt(&self.read_notebook()?).map_err(|_| IO)? != old_salt
+            || crypto::salt(notebook).map_err(|_| IO)? != new_salt
+        {
+            return Err(IO);
+        }
+        let binding = Binding::new(old, old_salt);
+        let mut staged = None;
+        if let Some(bytes) = self.recover(&binding)?
+            && crypto::salt(&bytes).map_err(|_| BAD)? == old_salt
+        {
+            let keys = Keys::decrypt(&bytes, &binding.key)?;
+            let sealed = keys.encrypt(&crypto::passkey_key(next), &new_salt)?;
+            self.pending.write(&sealed).map_err(|_| IO)?;
+            staged = Some(sealed);
+        }
+        self.notebook.write(notebook).map_err(|_| IO)?;
+        // After notebook commit, leave the verified staging file for recovery on any I/O failure.
+        if let Some(bytes) = staged
+            && self.file.write(&bytes).is_ok()
+        {
+            let _ = self.pending.delete();
+        }
+        Ok(())
+    }
+}
+
+pub struct Binding {
+    key: crypto::Key,
+    salt: [u8; 16],
+}
+impl Binding {
+    fn new(master: &crypto::Key, salt: [u8; 16]) -> Self {
+        Self {
+            key: crypto::passkey_key(master),
+            salt,
+        }
     }
 }

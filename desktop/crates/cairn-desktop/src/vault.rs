@@ -191,9 +191,16 @@ impl Unlocked {
             std::mem::replace(&mut self.key, key),
             std::mem::replace(&mut self.salt, salt),
         );
-        let result = self
-            .seal(&self.notes)
-            .and_then(|s| self.store.write(&s).map_err(|e| e.to_string()));
+        let result = self.seal(&self.notes).and_then(|sealed| {
+            let dir = self
+                .store
+                .path()
+                .parent()
+                .ok_or("Missing notebook folder")?;
+            crate::keyring::Locked::get(dir)?
+                .rotate(&old.0, old.1, &self.key, self.salt, &sealed)
+                .map_err(str::to_owned)
+        });
         if let Err(e) = result {
             self.key = old.0;
             self.salt = old.1;

@@ -24,7 +24,7 @@ public final class CairnProvider extends CredentialProviderService {
     var result = new BeginCreateCredentialResponse.Builder();
     if (request instanceof BeginCreatePublicKeyCredentialRequest) {
       result.addCreateEntry(new CreateEntry.Builder("Cairn", launch("app.cairn.CREATE"))
-          .setDescription("Save in your encrypted passkey vault").build());
+          .setDescription("Save with your Cairn master password").build());
     }
     if (!signal.isCanceled()) {
       BeginCreateCredentialResponse response = result.build();

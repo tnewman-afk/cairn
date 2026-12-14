@@ -1,4 +1,4 @@
-# Cairn passkeys · Android 0.7.0-rc.5 and Windows 0.7.0-rc.4 preview
+# Cairn passkeys · 0.7.0-rc.6 preview
 
 Use disposable accounts until system registration, recovery and real site sign-in have passed on the target devices. Keep another working sign-in method.
 
@@ -6,11 +6,13 @@ Use disposable accounts until system registration, recovery and real site sign-i
 
 Open **Tools → Passkeys** or **Settings → Passkeys**. On a new phone the welcome page also has a Passkeys button. Android 14 or newer is needed to save and use a passkey through [Credential Manager](https://developer.android.com/identity/sign-in/credential-provider). Choose **Open provider settings**, enable Cairn if offered and return to check the status. Enabling autofill alone does not enable passkeys.
 
-Start at the website or app, select its create-passkey option, choose Cairn and check the site and account. Set a separate passkey passphrase of at least 12 characters the first time. To log in choose Cairn, check the site, enter the passphrase and select the account. An unlocked notebook, biometrics grace period or unlocked screen never authorizes a signature by itself.
+Create or restore a notebook in Cairn first. Start at the website or app, select its create-passkey option, choose Cairn and check the site and account. Enter your notebook master password to save. To sign in, choose Cairn, check the site, enter your master password and select the account. An unlocked notebook, biometrics grace period or unlocked screen never authorizes a signature by itself.
+
+**Upgrading from RC4 or RC5** · If your existing passkeys used a different passphrase, enter it once when Cairn asks to link them. Changing the master password then updates the linked passkeys on that device. Keep the original password for older backups.
 
 The provider uses Android framework APIs via AndroidX Credentials, without the Play Services adapter. Xiaomi's [HyperOS documentation](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1927) lists mainland China and international managers separately. On a mainland ROM check 智能密码管理 as well as system provider settings. A listed Xiaomi manager does not establish that a third-party provider can be enabled. A phone that lacks the chooser can still use Cairn's encrypted file transfer. Neither native use nor phone QR is guaranteed on that ROM.
 
-### Android RC5 setup check
+### Android setup check
 
 Open **Tools → Passkeys**. The two status lines refer to Cairn in the current Android profile. Android can combine both services in one settings row. The word “Passkeys” may be missing from that page. Android reports [passkey service status](https://developer.android.com/reference/android/credentials/CredentialManager#isEnabledCredentialProviderService(android.content.ComponentName)) separately from [autofill status](https://developer.android.com/reference/android/view/autofill/AutofillManager#hasEnabledAutofillServices()).
 
@@ -30,21 +32,21 @@ For a phone sign-in, choose the site's passkey option, select another device in 
 
 ## Move passkeys
 
-1. On the source open Passkeys and choose **Back up passkeys**. Select a new file in a trusted location. Enter the passkey passphrase. Wait for readback verification.
-2. Move the encrypted .cairnkeys file. Keep its original passphrase separately. Anyone with both can use the credentials.
-3. On the destination choose **Restore from backup**. Enter the original backup passphrase and the destination passkey passphrase, setting one if needed. Confirm the merge.
+1. On the source open Passkeys and choose **Back up passkeys**. Select a new file in a trusted location. Enter the notebook master password. Wait for readback verification.
+2. Move the encrypted .cairnkeys file. Keep the password used at export separately. Anyone with both can use the credentials.
+3. On the destination choose **Restore from backup**. Enter the destination notebook master password. Supply the password used when the backup was made if it differs. Confirm the merge.
 4. Test a fresh sign-in before retiring the original device. Restoring copies the key. It does not revoke the original or old backups. Revoke a compromised credential at the website and enroll a new one.
 5. Repeat the backup after new enrollments. The notebook backup, CSV, note transfer codes, Bluetooth and Wi-Fi sync do not carry passkeys. Existing hardware-bound or other providers' credentials cannot be converted by opening a Cairn backup. Register a new Cairn passkey at each site instead.
 
 ## Format and trust boundaries
 
-The dedicated passkeys.cairnkeys store reuses the CAIRN001 authenticated envelope with its own random salt, 64 MiB Argon2id derivation, AES-GCM key and fresh nonce. There is no change to notebook or sync formats. Plaintext starts with CRNKEY01 followed by a big-endian u16 count up to 500. Each entry has two u16-length UTF-8 fields (ASCII RP ID, account label), a u8-length user handle of 1–64 bytes, 32-byte credential ID, a byte for backup state and a 32-byte big-endian P-256 private scalar. The importer checks authentication, bounds, duplicate IDs, conflicts, scalar domain and trailing data before committing. The same ID, RP, handle and signing key merge once. Restored entries are marked backed up.
+The local passkeys.cairnkeys store uses a CAIRN001 envelope with the notebook salt and a fresh AES-GCM nonce. Its encryption key is HMAC-SHA256 of the ASCII label Cairn/local-passkeys/v1 under the Argon2id-derived notebook key. During rotation, Cairn stages the encrypted passkeys before writing the notebook. The committed notebook salt identifies which copy to use after an interruption. Portable exports use the same envelope with an independent random salt, 64 MiB Argon2id derivation from the master password and a fresh nonce. Use the backup command for transfer. There is no change to notebook or sync formats. Plaintext starts with CRNKEY01 followed by a big-endian u16 count up to 500. Each entry has two u16-length UTF-8 fields (ASCII RP ID, account label), a u8-length user handle of 1–64 bytes, 32-byte credential ID, a byte for backup state and a 32-byte big-endian P-256 private scalar. The importer checks authentication, bounds, duplicate IDs, conflicts, scalar domain and trailing data before committing. The same ID, RP, handle and signing key merge once. Restored entries are marked backed up.
 
-The supported subset is discoverable ES256, none attestation, backup eligibility, zero counters and explicit user verification by fresh passphrase. Review against [WebAuthn](https://www.w3.org/TR/webauthn-3/) before release. There is no enterprise attestation, PRF, hardware binding, related-origin delegation, password reset, automatic passkey sync, passkey deletion UI or passphrase rotation in this preview.
+The supported subset is discoverable ES256, none attestation, backup eligibility, zero counters and explicit user verification with the notebook master password. Review against [WebAuthn](https://www.w3.org/TR/webauthn-3/) before release. There is no enterprise attestation, PRF, hardware binding, related-origin delegation, password reset, automatic passkey sync or passkey deletion UI in this preview.
 
 Android queries offer generic entries only. Privileged browser origins require a release signing identity from a curated subset of the [published Android list](https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json) and an HTTPS origin within the RP domain. Native Android sign-in checks the installed package signing history against the requested domain's direct HTTPS Digital Asset Links document, without redirects, before opening the vault. This may require internet access and discloses the verification request to that domain. The bundled Mozilla public suffix list includes private rules. Refresh from https://publicsuffix.org/list/public_suffix_list.dat with python validation/normalize_suffixes.py PATH_TO_LIST and review changes to both lists before release.
 
-Windows checks packaged identity, enabled state and the OS signature on the encoded request using the Windows operation public key. Each activation accepts one CTAP request and uses a fresh protected window and passphrase. Windows Hello integration is not included. The app does not register on launch, enable providers or change OS policy. File locking serializes provider and desktop changes.
+Windows checks packaged identity, enabled state and the OS signature on the encoded request using the Windows operation public key. Each activation accepts one CTAP request and uses a protected window and a fresh master password check. Windows Hello integration is not included. The app does not register on launch, enable providers or change OS policy. File locking serializes provider and desktop changes.
 
 ## Deployment gates
 

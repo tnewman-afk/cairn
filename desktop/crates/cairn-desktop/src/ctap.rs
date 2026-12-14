@@ -264,6 +264,67 @@ mod tests {
     }
 
     #[test]
+    fn master_password_controls_first_use_migration_and_rotation() {
+        use crate::{
+            keyring::Locked,
+            vault::{self, Paths, Unlocked},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            dir: dir.path().to_owned(),
+        };
+        let master = "test notebook 🔑";
+        let legacy = "previous test password";
+        let next = "updated fixture password";
+        let opened = vault::open(Zeroizing::new(master.to_string()), None).unwrap();
+        let mut vault = Unlocked::new(&paths, opened, None).unwrap();
+        let old_key;
+        let backup;
+        {
+            let file = Locked::get(dir.path()).unwrap();
+            assert!(file.unlock("wrong", "").is_err());
+            assert!(!dir.path().join("passkeys.cairnkeys").exists());
+            let (mut keys, binding) = file.unlock(master, "").unwrap();
+            make().create(&mut keys).unwrap();
+            old_key = *keys.0[0].key.verifying_key();
+            backup = keys.seal(master).unwrap();
+            file.save(&keys, &binding).unwrap();
+            assert_eq!(
+                *file.unlock(master, "").unwrap().0.0[0].key.verifying_key(),
+                old_key
+            );
+            let before = keys.seal(legacy).unwrap();
+            let passfile = cairn_core::store::Store::new(dir.path().join("passkeys.cairnkeys"));
+            passfile.write(&before).unwrap();
+            assert!(file.unlock(legacy, legacy).is_err());
+            assert!(file.unlock(master, "").is_err());
+            assert_eq!(passfile.read().unwrap(), before);
+            assert_eq!(
+                *file.unlock(master, legacy).unwrap().0.0[0]
+                    .key
+                    .verifying_key(),
+                old_key
+            );
+            assert!(file.unlock(master, "").is_ok());
+        }
+        let salt = cairn_core::crypto::random_salt();
+        let next_key = cairn_core::crypto::derive(next.as_bytes(), &salt);
+        vault.rekey(next_key, salt).unwrap();
+        let file = Locked::get(dir.path()).unwrap();
+        assert!(file.unlock(master, "").is_err());
+        let (reloaded, _) = file.unlock(next, "").unwrap();
+        assert_eq!(*reloaded.0[0].key.verifying_key(), old_key);
+        assert!(login().sign(&reloaded.0[0]).is_ok());
+        assert_eq!(
+            *Keys::open(&backup, master).unwrap().0[0]
+                .key
+                .verifying_key(),
+            old_key
+        );
+        assert!(Keys::open(&backup, next).is_err());
+    }
+
+    #[test]
     fn encrypted_recovery_and_ctap() {
         let mut keys = Keys::default();
         let mut reg = make();

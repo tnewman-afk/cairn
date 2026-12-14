@@ -2283,7 +2283,7 @@ public class MainActivity extends Activity {
         second = input("Confirm new password", true, 1024);
     panel.addView(first);
     panel.addView(second);
-    TextView status = text("Use 12+ characters. Older backups keep their old password.", 13, MUTED);
+    TextView status = text("Use 12+ characters. This also updates linked passkeys. Older backups keep their old password.", 13, MUTED);
     panel.addView(status);
     AlertDialog dialog =
         new AlertDialog.Builder(this)
@@ -2334,7 +2334,8 @@ public class MainActivity extends Activity {
                           try {
                             if (newKey == null) throw new IOException();
                             plain = NoteCodec.encode(notes);
-                            store.write(VaultCrypto.encrypt(plain, newKey, newSalt));
+                            MasterPasskeys.rotate(this, key, salt, newKey, newSalt,
+                                VaultCrypto.encrypt(plain, newKey, newSalt));
                             phoneSync.rekey(newKey, newSalt);
                             Arrays.fill(key, (byte) 0);
                             key = newKey;

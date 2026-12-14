@@ -22,6 +22,12 @@ public final class VaultStore {
   }
 
   public byte[] read() throws IOException {
+    synchronized (VaultStore.class) {
+      return readLocked();
+    }
+  }
+
+  private byte[] readLocked() throws IOException {
     try (InputStream in = file.openRead()) {
       return readBounded(in);
     }
@@ -41,6 +47,12 @@ public final class VaultStore {
   }
 
   public void write(byte[] encrypted) throws IOException {
+    synchronized (VaultStore.class) {
+      writeLocked(encrypted);
+    }
+  }
+
+  private void writeLocked(byte[] encrypted) throws IOException {
     VaultCrypto.validate(encrypted);
     FileOutputStream out = null;
     boolean finished = false;

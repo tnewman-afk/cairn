@@ -1,4 +1,4 @@
-//! One packaged COM activation, one signed operation, one fresh passphrase check.
+//! One packaged COM activation, one signed operation, one fresh master password check.
 use crate::{
     ctap::Request,
     keyring::{Keys, Locked, Result},
@@ -106,6 +106,7 @@ pub fn run() -> eframe::Result {
                     choices: None,
                     protected: false,
                     finished: false,
+                    legacy: false,
                 }))
             }),
         )?;
@@ -124,19 +125,20 @@ struct Prompt {
     choices: Option<(Locked, Keys)>,
     protected: bool,
     finished: bool,
+    legacy: bool,
 }
 impl Prompt {
     fn approve(&mut self) -> Result<()> {
-        self.pw.check(self.new)?;
+        self.pw.check()?;
         let file = Locked::get(&self.dir)?;
-        let mut keys = file.unlock(&self.pw.local, self.new)?;
+        let (mut keys, binding) = file.unlock(&self.pw.local, &self.pw.previous)?;
         let req = &self.pending.request;
         if req.account.is_some() {
             let response = req.create(&mut keys)?;
             if cancelled() || platform::session_locked() {
                 return Err("Request expired.");
             }
-            file.save(&keys, &self.pw.local)?;
+            file.save(&keys, &binding)?;
             self.finish(response);
         } else {
             keys.0.retain(|e| req.matches(e));
@@ -195,9 +197,10 @@ impl eframe::App for Prompt {
                 } else if self.new && !make {
                     theme::muted(ui,"No passkeys here yet. Restore a backup in Cairn or choose your phone in Windows.");
                 } else {
-                    self.pw.draw(ui,self.new);
+                    self.pw.draw(ui,self.legacy);
                     if theme::full(ui,if make{"Save to Cairn"}else{"Choose account"},true).clicked(){
                         self.error=self.approve().err().unwrap_or("");
+                        self.legacy |= self.error==crate::keyring::LEGACY;
                         self.pw=Default::default();
                     }
                 }

@@ -69,7 +69,7 @@ public final class PasskeyActivity extends Activity {
       } else throw new IllegalArgumentException();
       start("Check request");
       text(request.rp,22,green);
-      text("Requested by "+caller.getPackageName()+". Cairn checks the app or browser before you enter your passphrase. For apps this contacts the site over HTTPS.",16,muted);
+      text("Requested by "+caller.getPackageName()+". Cairn checks the app or browser before you enter your master password. For apps this contacts the site over HTTPS.",16,muted);
       button("Verify request",() -> work("Checking the site and caller…", () -> {
         String origin = PasskeyCaller.verify(this,caller,request.rp,supplied);
         request.bind(origin,supplied);
@@ -148,7 +148,7 @@ public final class PasskeyActivity extends Activity {
     field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
     field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
     field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-    field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(256)});
+    field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1024)});
     field.setFilterTouchesWhenObscured(true);
     secrets.add(field);
     page.addView(field);
@@ -176,7 +176,7 @@ public final class PasskeyActivity extends Activity {
       providerStatus();
     } else text("Using passkeys requires Android 14 or newer. You can move encrypted backups here.",16,muted);
     text("Move to another device",21,ink);
-    text("Passkeys use their own passphrase. They stay out of notebook backups, CSV and device sync. Keep a fresh encrypted copy and store the passphrase separately.",16,muted);
+    text("Your master password protects passkeys. Save a separate encrypted backup to move them. Notebook backups, CSV and sync exclude passkeys.",16,muted);
     if (file.exists()) {
       button("Review passkeys",() -> unlock(1,null,null));
       button("Back up passkeys",() -> pick(BACKUP));
@@ -284,6 +284,14 @@ public final class PasskeyActivity extends Activity {
   }
 
   private void unlock(int op, Uri uri, String origin) {
+    unlock(op, uri, origin, false);
+  }
+
+  private void unlock(int op, Uri uri, String origin, boolean migrate) {
+    if (!new VaultStore(this).exists()) {
+      error("Create or restore your Cairn notebook first, then use its master password here.");
+      return;
+    }
     boolean fresh = !file.exists();
     if (fresh && op==0 && !request.create) { error("Restore your passkeys in Cairn first."); return; }
     start(op==0 ? (request.create ? "Save passkey" : "Sign in") :
@@ -294,58 +302,56 @@ public final class PasskeyActivity extends Activity {
       if (request.create) text(request.account,18,ink);
     }
     if (op==RESTORE) text("Adds missing passkeys. Existing accounts are kept. Only open a backup you trust.",16,muted);
-    EditText source = op==RESTORE ? password("Backup passphrase") : null;
-    if (fresh) text("Choose a separate passphrase of at least 12 characters for this passkey vault. Keep it safe. Cairn cannot reset it.",16,muted);
-    EditText local = password(fresh ? "New passkey passphrase" : "Passkey passphrase");
-    EditText confirm = fresh ? password("Confirm passphrase") : null;
+    EditText local = password("Master password");
+    if (migrate) text("Enter your previous passkey passphrase once to link existing passkeys to your master password.",16,muted);
+    EditText old = migrate ? password("Previous passkey passphrase") : null;
+    EditText source = op==RESTORE ? password("Backup password (if different)") : null;
     TextView warning = text("",15,ink);
     button(op==0 ? (request.create ? "Save to Cairn" : "Choose account") :
         op==BACKUP ? "Write backup" : op==RESTORE ? "Merge passkeys" : "Unlock", () -> {
-      char[] password = value(local), second = value(confirm);
-      boolean ok = password.length>=12 && (!fresh || Arrays.equals(password,second));
-      Arrays.fill(second,'\0');
-      if (!ok) {
-        Arrays.fill(password,'\0');
-        warning.setText(fresh ? "Enter matching passphrases of 12 or more characters." : "Check the passphrase length.");
+      if (local.length() == 0 || (old != null && old.length() == 0)) {
+        warning.setText(migrate ? "Enter both passwords." : "Enter your master password.");
         return;
       }
+      char[] password = value(local), previous = value(old);
       char[] from = value(source);
       int session = epoch;
       work("Opening encrypted passkeys…", () -> {
         try {
-          Passkeys.require(fresh == !file.exists());
-          byte[] before = fresh ? null : file.read();
-          try (Passkeys keys = fresh ? new Passkeys() : Passkeys.open(before,password)) {
+          if (session != epoch) throw new IOException();
+          try (MasterPasskeys opened = MasterPasskeys.open(this, password, previous)) {
+            Passkeys keys = opened.keys;
+            byte[] before = opened.snapshot();
             Passkeys.require(session==epoch);
             if (op==RESTORE) {
               int added;
               try (InputStream input = getContentResolver().openInputStream(uri);
-                   Passkeys backup = Passkeys.open(VaultStore.readBounded(input),from)) {
+                   Passkeys backup = Passkeys.open(VaultStore.readBounded(input),from.length==0 ? password : from)) {
                 added = keys.merge(backup);
               }
-              byte[] sealed = keys.seal(password);
               Passkeys.require(session==epoch);
-              file.write(sealed);
+              opened.save();
               return () -> message("Restore complete",added+" passkeys added. Duplicate keys were kept once.");
             }
             if (op==BACKUP) {
               Passkeys.require(session==epoch);
+              byte[] backup = keys.seal(password);
+              Passkeys.require(session==epoch);
               try (OutputStream out = getContentResolver().openOutputStream(uri,"wt")) {
-                out.write(before);
+                out.write(backup);
                 out.flush();
               }
               try (InputStream in = getContentResolver().openInputStream(uri)) {
-                Passkeys.require(Arrays.equals(before,VaultStore.readBounded(in)));
+                Passkeys.require(Arrays.equals(backup,VaultStore.readBounded(in)));
               }
               for (var key : keys.entries) key.backed=true;
-              file.write(keys.seal(password));
-              return () -> message("Backup verified","Use this file and the original passphrase to restore on another device.");
+              opened.save();
+              return () -> message("Backup verified","Restore with the master password you used when making this backup.");
             }
             if (op==0 && request.create) {
               String json = request.register(keys);
-              byte[] sealed = keys.seal(password);
               Passkeys.require(session==epoch);
-              file.write(sealed);
+              opened.save();
               return () -> complete(json);
             }
             List<String> accounts = new ArrayList<>();
@@ -359,11 +365,21 @@ public final class PasskeyActivity extends Activity {
             if (op==1) return () -> review(accounts);
             if (ids.isEmpty()) return () -> error("No matching passkey here. Try another device or restore a backup.");
             // Hand off only the list and a short-lived decryption key. Never keep the password.
-            byte[] unlock = VaultCrypto.derive(password,VaultCrypto.salt(before));
-            return new Choice(accounts,ids,before,unlock);
+            return new Choice(accounts,ids,before,opened.choiceKey());
+          } catch (MasterPasskeys.Legacy previousNeeded) {
+            return () -> {
+              unlock(op,uri,origin,true);
+              if (migrate) android.widget.Toast.makeText(this,"Check the previous passkey passphrase.",android.widget.Toast.LENGTH_LONG).show();
+            };
+          } catch (MasterPasskeys.WrongMaster wrong) {
+            return () -> error("Couldn’t unlock the notebook. Check your Cairn master password.");
           }
-        } finally { Arrays.fill(password,'\0'); Arrays.fill(from,'\0'); }
-      }, "Check the passphrase and file. An unsupported, conflicting or duplicate registration cannot be saved.");
+        } finally {
+          Arrays.fill(password,'\0');
+          Arrays.fill(previous,'\0');
+          Arrays.fill(from,'\0');
+        }
+      }, "Check the backup password and file. An unsupported, conflicting or duplicate registration cannot be saved.");
     });
     cancel();
   }
@@ -391,6 +407,8 @@ public final class PasskeyActivity extends Activity {
           work("Signing in…",() -> {
             try {
               Passkeys.require(Arrays.equals(snapshot,file.read()));
+              Passkeys.require(Arrays.equals(VaultCrypto.salt(snapshot),
+                  VaultCrypto.salt(new VaultStore(PasskeyActivity.this).read())));
               byte[] plain = VaultCrypto.decrypt(snapshot,token);
               try (Passkeys keys = Passkeys.decode(plain)) {
                 for (var entry : keys.entries) if (Arrays.equals(id,entry.id)) {
