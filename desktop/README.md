@@ -2,7 +2,7 @@
 
 The desktop edition of Cairn: the same encrypted notes and password vault as the Android app, with the same look, file format and security rules. It syncs over Wi-Fi with optional Bluetooth fallback on Windows. See [setup instructions](../SYNC.md).
 
-It is a single native executable written in Rust (egui with OpenGL, no web view or runtime). A release build is about 7 MB. It starts quickly and redraws only on input or a running timer, so it uses no CPU while idle.
+The app uses Rust and egui with OpenGL. Windows builds also compile the C++ packaged COM provider using MSVC and Windows SDK 10.0.26100.7175 or later. Run windows/package.ps1 after building the release executable to prepare an unsigned MSIX. The standalone executable includes phone QR instructions and encrypted backup transfer. Windows needs a trusted installed package for native passkey registration. See [passkey setup and limitations](../PASSKEYS.md).
 
 ## Run
 

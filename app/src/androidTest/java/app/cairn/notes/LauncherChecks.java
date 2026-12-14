@@ -89,6 +89,16 @@ public final class LauncherChecks extends Instrumentation {
       click("Vault");
       click("Lock");
       waitFor(() -> find("Unlock notebook") != null, "Manual lock closes the session");
+      runOnMainSync(() -> {
+        EditText password = (EditText) locate(activity.getWindow().getDecorView(), "Password");
+        password.setText("Emulator only testing password 123");
+      });
+      click("Unlock notebook");
+      waitFor(() -> find("Tools") != null, "Passkeys are reachable after unlocking");
+      click("Tools");
+      click("Passkeys");
+      waitFor(() -> action("Open provider settings") != null, "System provider settings are available");
+      waitFor(() -> action("Restore from backup") != null, "Passkey restore is available");
       result.putString("status", "passed");
     } catch (Throwable failure) {
       passes.add("FAIL " + failure.getClass().getSimpleName() + " at " + failure.getStackTrace()[0]);

@@ -719,6 +719,7 @@ public class MainActivity extends Activity {
       gap(page, 18);
       fullButton(page, "Open encrypted backup", false, this::openImport);
       fullButton(page, "Scan transfer codes", false, this::scan);
+      fullButton(page, "Passkeys", false, this::passkeys);
       return;
     }
     TextView label =
@@ -1371,12 +1372,17 @@ public class MainActivity extends Activity {
     if (fresh) focusKeyboard(title);
   }
 
+  void passkeys() {
+    startActivity(new Intent(this, PasskeyActivity.class));
+  }
+
   void showTransfer() {
     if (!saveEditor()) return;
     visit("transfer", "");
     startPage();
     scrollPage();
     pageHeading(page, "Backup & transfer");
+    actionRow(page, "Passkeys", "Back up separately or restore a .cairnkeys file", this::passkeys);
     page.addView(
         text(
             "On the new phone, open Cairn and choose Scan transfer codes. Keep both phones close,"
@@ -1969,6 +1975,7 @@ public class MainActivity extends Activity {
     startPage();
     scrollPage();
     appHeader(page, "Settings", "");
+    actionRow(page, "Passkeys", "Sign-in provider and encrypted backup", this::passkeys);
     sectionLabel(page, "PREFERENCES");
     boolean openManager = getPreferences(MODE_PRIVATE).getBoolean("open_password_manager", false);
     actionRow(

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Only for direct connections to paired computers on the local network (Wi-Fi sync). -->
+    <!-- Paired Wi-Fi sync and HTTPS Digital Asset Links verification for native passkey requests. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -22,6 +22,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".PasskeyActivity" android:exported="false"
+            android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize"
+            android:taskAffinity="" />
+        <service xmlns:tools="http://schemas.android.com/tools" tools:targetApi="34"
+            android:name=".CairnProvider" android:label="Cairn"
+            android:enabled="@bool/has_credentials_api" android:exported="true"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data android:name="android.credentials.provider" android:resource="@xml/passkey_service" />
+        </service>
         <activity android:name=".ScanActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".AutofillActivity" android:exported="false" android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize" />
         <service android:name=".CairnAutofillService" android:label="Cairn" android:permission="android.permission.BIND_AUTOFILL_SERVICE" android:exported="true"><intent-filter><action android:name="android.service.autofill.AutofillService" /></intent-filter><meta-data android:name="android.autofill" android:resource="@xml/autofill_service" /></service>

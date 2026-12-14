@@ -26,6 +26,7 @@ pub enum Page {
     Generator,
     Health,
     DueDates,
+    Passkeys,
     Settings,
     Devices,
 }
@@ -233,6 +234,7 @@ pub struct Generator {
 }
 
 pub struct App {
+    pub passkeys: crate::passkeys::Manager,
     pub paths: Paths,
     pub work_epoch: u64,
     pub settings: Settings,
@@ -284,6 +286,7 @@ impl App {
         let (work_tx, work_rx) = mpsc::channel();
         App {
             paths,
+            passkeys: Default::default(),
             work_epoch: 0,
             settings,
             shared: Arc::new(Mutex::new(None)),
@@ -409,6 +412,7 @@ impl App {
     /// Masks secrets and closes editors when the visible page changes. Unsaved passwords are dropped
     /// only after the person chose to (see `confirm_leave`).
     pub fn leave_page(&mut self) {
+        self.passkeys = Default::default();
         self.revealed.clear();
         self.query.clear();
         self.pane = Pane::Empty;
@@ -599,6 +603,7 @@ impl App {
     }
 
     pub fn lock(&mut self) {
+        self.passkeys = Default::default();
         self.cancel_setup();
         let saved = self.flush_drafts(true);
         self.note = None;
@@ -1330,6 +1335,7 @@ impl App {
         match self.page.clone() {
             Page::Devices => self.devices(ui),
             Page::Settings => self.settings_page(ui),
+            Page::Passkeys => self.passkeys_page(ui),
             Page::Generator => self.generator_page(ui),
             page => {
                 let mut g = shared.lock().unwrap();

@@ -3,12 +3,19 @@
 #![allow(dead_code)]
 #[path = "../src/app.rs"]
 mod app;
+#[cfg(windows)]
+#[path = "../src/ctap.rs"]
+mod ctap;
 #[path = "../src/items.rs"]
 mod items;
+#[path = "../src/keyring.rs"]
+mod keyring;
 #[path = "../src/modals.rs"]
 mod modals;
 #[path = "../src/notes.rs"]
 mod notes;
+#[path = "../src/passkeys.rs"]
+mod passkeys;
 #[path = "../src/platform.rs"]
 mod platform;
 #[path = "../src/settings.rs"]
@@ -21,6 +28,9 @@ mod theme;
 mod tools;
 #[path = "../src/vault.rs"]
 mod vault;
+#[cfg(windows)]
+#[path = "../src/winpass.rs"]
+mod winpass;
 
 use app::{App, Nav, Page, Pane};
 use cairn_core::{note::Note, syncstate::SyncState};
@@ -99,7 +109,9 @@ impl eframe::App for Review {
                 app.navigate(Nav::Note(Some(self.note_id.clone())));
             }
             38 => ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(560.0, 680.0))),
-            45 => capture(&ctx, "notes-narrow"),
+            42 => capture(&ctx, "notes-narrow"),
+            43 => app.navigate(Nav::Go(Page::Passkeys)),
+            46 => capture(&ctx, "passkeys"),
             47 => app.navigate(Nav::Go(Page::Vault("all".into()))),
             51 => capture(&ctx, "vault-narrow"),
             52 => app.toggle_sections(false),

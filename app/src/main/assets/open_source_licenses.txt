@@ -276,3 +276,15 @@ https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
 https://www.eff.org/copyright
 https://creativecommons.org/licenses/by/4.0/
 EFF does not endorse Cairn.
+
+Passkey provider
+
+AndroidX Credentials 1.5.0 and Kotlin standard library, Apache License 2.0 as above.
+Copyright The Android Open Source Project and JetBrains s.r.o. and respective contributors.
+
+The Mozilla Public Suffix List is distributed under MPL 2.0.
+The DNS-normalized list is included in the APK at assets/public_suffix_list.dat.
+Source https://publicsuffix.org/list/public_suffix_list.dat
+License https://mozilla.org/MPL/2.0/
+Browser package and release signing certificate data from
+https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json

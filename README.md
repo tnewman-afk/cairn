@@ -1,6 +1,8 @@
 # Cairn
 
-Android 0.7.0-rc.3 and desktop 0.7.0-rc.2 include **Use an existing vault** on first launch on Windows and Android. Transfer directly from an unlocked phone or computer, compare the code on both screens, and keep the existing master password. No separate empty vault is needed. Optional Bluetooth Classic fallback on Windows and Android shares the same Cairn pairing as Wi-Fi. See [setup and Bluetooth instructions](SYNC.md).
+**0.7.0-rc.4 passkey preview** · [Setup, transfer and release gates](PASSKEYS.md). Android 14+ and compatible packaged Windows 11 builds include native provider code. System phone QR is a separate option where supported. Use synthetic accounts until physical device and site validation is complete. Passkeys have a separate passphrase and .cairnkeys backup. Ordinary notebook backups and paired sync leave them out.
+
+Android and desktop include **Use an existing vault** on first launch on Windows and Android. Transfer directly from an unlocked phone or computer, compare the code on both screens, and keep the existing master password. No separate empty vault is needed. Optional Bluetooth Classic fallback on Windows and Android shares the same Cairn pairing as Wi-Fi. See [setup and Bluetooth instructions](SYNC.md).
 
 Cairn is a native notes app and password manager with encrypted local storage, for Android and for Windows and Linux. Paired devices sync directly over your own Wi-Fi, with no server or account. Choose Notes or the password manager as the opening screen in **Settings > Open after unlock**. Use the persistent **Vault, Folders, Notes, Codes and Tools** navigation. Phones have a bottom bar; screens at least 600 dp wide have a visible side rail. Settings is directly accessible in the top-level page headers.
 
@@ -60,7 +62,7 @@ Biometrics add another local access route and extend trust to the phone's biomet
 
 Open **Tools > Android autofill** to select Cairn in Android settings. Each request opens the private authentication activity. Unlock and choose a login. First use requires confirming a link to the app's exact package name and signing certificate. A different certificate cannot silently inherit that link. Remove the link from the login details if it needs to change.
 
-Only native Android login forms are supported. Browser/WebView autofill, automatic credential capture, payment/address autofill and passkeys are not included. A credential-provider implementation and website-origin verification need separate review.
+Only native Android login forms are supported. Browser/WebView autofill, automatic credential capture, and payment/address autofill are outside this feature. The separate passkey provider uses Credential Manager.
 
 Copying is explicit. Cairn warns before the first copy, marks clipboard data sensitive and tries to clear its own unchanged copy after 30 seconds. It preserves a later copy from another app. The timer is best effort while the process is alive; keyboards and other apps can access clipboard contents under Android's rules. The vault locks when you leave, while the copied value remains briefly available for pasting.
 
@@ -85,7 +87,7 @@ AES-256-GCM encrypts the whole vault, including titles and metadata. Argon2id v1
 
 Cairn locks on ordinary backgrounding, screen-off, losing the top activity in multi-window mode and one idle minute. Only file pickers and the Cairn scanner launched by the unlocked vault receive the bounded one-minute handoff described above. It restricts screenshots/overlays where supported, excludes Android backups, stores ciphertext in private `noBackupFilesDir` and clears session-key arrays and interface text on lock. Android, the keyboard, `String` and the garbage collector may retain copies. A compromised phone or keyboard can read an unlocked vault.
 
-There are no accounts, analytics, ads or crash-reporting SDKs. Android uses Internet permission for local connections and offers optional Bluetooth Classic connections to system-paired devices. Android 12 and later request Nearby devices access when you choose Bluetooth. Cairn does not request Bluetooth scanning, location or broad file access. Camera access, biometric unlock and overlay protection serve the corresponding local features.
+There are no accounts, analytics, ads or crash-reporting SDKs. Android uses Internet permission for local connections and for direct HTTPS site association checks when you verify a native-app passkey request. It offers optional Bluetooth Classic connections to system-paired devices. Android 12 and later request Nearby devices access when you choose Bluetooth. Cairn does not request Bluetooth scanning, location or broad file access. Camera access, biometric unlock and overlay protection serve the corresponding local features.
 
 Limits: 8 MiB per encrypted vault, 3,000 records including folders/Trash, 64 fields per item, 10 password-history entries, 8 attachments per item at 1 MiB each. Titles allow 240 UTF-16 units, notes 262,144, fields 16,384. CSV input is limited to 4 MiB and 3,000 data rows.
 

@@ -2,9 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(any(windows, test))]
+mod ctap;
 mod items;
+mod keyring;
 mod modals;
 mod notes;
+mod passkeys;
 mod platform;
 mod settings;
 mod setup_ui;
@@ -13,8 +17,17 @@ mod tools;
 mod vault;
 #[cfg(test)]
 mod vault_tests;
+#[cfg(windows)]
+mod winpass;
 
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == "--cairn-provider")
+    {
+        return winpass::run();
+    }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Cairn")

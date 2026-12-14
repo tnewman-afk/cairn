@@ -15,11 +15,13 @@ public final class EmulatorChecks extends Instrumentation {
   private static final String PASSWORD = "Emulator only testing password 123";
   private MainActivity activity;
   private int passed;
+  private String interop;
   private final List<String> checks = new ArrayList<>();
 
   @Override
   public void onCreate(Bundle arguments) {
     super.onCreate(arguments);
+    interop = arguments == null ? null : arguments.getString("passkeys");
     start();
   }
 
@@ -29,6 +31,16 @@ public final class EmulatorChecks extends Instrumentation {
     try {
       if (!Build.HARDWARE.equals("ranchu") && !Build.HARDWARE.equals("goldfish"))
         throw new IllegalStateException("These fixture-seeding checks are emulator-only");
+      if (interop != null) {
+        if ("export".equals(interop)) checkPasskeys();
+        else if ("verify".equals(interop)) verifyWindowsPasskey();
+        else throw new AssertionError("Unknown passkey test");
+        result.putString("status","passed");
+        result.putString("stream",String.join("\n",checks));
+        finish(Activity.RESULT_OK,result);
+        return;
+      }
+      if (Build.VERSION.SDK_INT >= 34) checkPasskeys();
       clearFixture();
       activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -67,6 +79,7 @@ public final class EmulatorChecks extends Instrumentation {
       });
       sendKeySync(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON));
       sendKeySync(new KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON));
+      waitFor(() -> !active(), "First-copy confirmation did not take focus");
       waitForIdleSync();
       main(() -> {
         try {
@@ -730,6 +743,82 @@ public final class EmulatorChecks extends Instrumentation {
     });
   }
 
+  private byte[] fixture(String name) throws Exception {
+    return java.nio.file.Files.readAllBytes(new File(reportDirectory(),name).toPath());
+  }
+
+  private void verifyWindowsPasskey() throws Exception {
+    var verifier = java.security.Signature.getInstance("SHA256withECDSA");
+    var factory = java.security.KeyFactory.getInstance("EC");
+    verifier.initVerify(factory.generatePublic(new java.security.spec.X509EncodedKeySpec(fixture("android.spki"))));
+    verifier.update(fixture("win.auth"));
+    byte[] digest = new byte[32];
+    Arrays.fill(digest,(byte)8);
+    verifier.update(digest);
+    require(verifier.verify(fixture("win.sig")),"Windows signed with the original Android passkey");
+    try (var source = Passkeys.open(fixture("windows.cairnkeys"),PASSWORD.toCharArray());
+         var target = new Passkeys()) {
+      require(target.merge(source)==2 && target.merge(source)==0,"Windows to Android merge is idempotent");
+      var login = new WebAuthn(false,"{\"rpId\":\"example.org\",\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+      login.bind("https://example.org",digest);
+      var signed = new org.json.JSONObject(login.assertWith(target.entries.get(1))).getJSONObject("response");
+      verifier.initVerify(factory.generatePublic(new java.security.spec.X509EncodedKeySpec(fixture("windows.spki"))));
+      verifier.update(Base64.getUrlDecoder().decode(signed.getString("authenticatorData")));
+      verifier.update(digest);
+      require(verifier.verify(Base64.getUrlDecoder().decode(signed.getString("signature"))),
+          "Android signed with the original Windows passkey");
+    }
+  }
+
+  private void checkPasskeys() throws Exception {
+    Context ctx = getTargetContext();
+    android.content.pm.ServiceInfo service = ctx.getPackageManager().getServiceInfo(
+        new ComponentName(ctx,CairnProvider.class),android.content.pm.PackageManager.GET_META_DATA);
+    require(service.enabled && "android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE".equals(service.permission)
+        && service.metaData.containsKey("android.credentials.provider"), "System-only credential provider enabled");
+    PasskeyCaller.registrable(ctx.getAssets().open("public_suffix_list.dat"),"example.org");
+    WebAuthn request = new WebAuthn(true,
+        "{\"rp\":{\"id\":\"example.org\",\"name\":\"Test\"},\"user\":{\"name\":\"Fixture\",\"id\":\"AQI\"},"
+        +"\"pubKeyCredParams\":[{\"type\":\"public-key\",\"alg\":-7}],\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+    request.bind("android:apk-key-hash:fixture",null);
+    try (Passkeys keys = new Passkeys()) {
+      org.json.JSONObject created = new org.json.JSONObject(request.register(keys)).getJSONObject("response");
+      byte[] backup = keys.seal(PASSWORD.toCharArray());
+      if ("export".equals(interop)) {
+        java.nio.file.Files.write(new File(reportDirectory(),"android.cairnkeys").toPath(),backup);
+        java.nio.file.Files.write(new File(reportDirectory(),"android.spki").toPath(),
+            Base64.getUrlDecoder().decode(created.getString("publicKey")));
+      }
+      try (Passkeys recovered = Passkeys.open(backup,PASSWORD.toCharArray())) {
+        WebAuthn login = new WebAuthn(false,"{\"rpId\":\"example.org\",\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+        login.bind("android:apk-key-hash:fixture",null);
+        org.json.JSONObject assertion = new org.json.JSONObject(login.assertWith(recovered.entries.get(0)))
+            .getJSONObject("response");
+        var decoder = Base64.getUrlDecoder();
+        var verifier = java.security.Signature.getInstance("SHA256withECDSA");
+        verifier.initVerify(java.security.KeyFactory.getInstance("EC").generatePublic(
+            new java.security.spec.X509EncodedKeySpec(decoder.decode(created.getString("publicKey")))));
+        verifier.update(decoder.decode(assertion.getString("authenticatorData")));
+        verifier.update(WebAuthn.hash(decoder.decode(assertion.getString("clientDataJSON"))));
+        require(verifier.verify(decoder.decode(assertion.getString("signature"))),
+            "Android device ES256 assertion verifies after encrypted restore");
+      }
+    }
+    PasskeyActivity screen = (PasskeyActivity)startActivitySync(new Intent(ctx,PasskeyActivity.class)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    waitForIdleSync();
+    main(() -> {
+      View decor = screen.getWindow().getDecorView();
+      Bitmap bitmap = Bitmap.createBitmap(decor.getWidth(),decor.getHeight(),Bitmap.Config.ARGB_8888);
+      decor.draw(new Canvas(bitmap));
+      try (OutputStream out = new FileOutputStream(new File(reportDirectory(),"passkeys.png"))) {
+        bitmap.compress(Bitmap.CompressFormat.PNG,100,out);
+      } catch(IOException err) { throw new AssertionError(err); }
+      screen.finish();
+    });
+    waitForIdleSync();
+  }
+
   private void capture(String name) throws Exception {
     if (activity.suite.drawer != null) SystemClock.sleep(300);
     main(
@@ -750,7 +839,7 @@ public final class EmulatorChecks extends Instrumentation {
   }
 
   private void writeResults(String text) throws IOException {
-    try (OutputStream out = new FileOutputStream(new File(reportDirectory(), "results.txt"))) {
+    try (OutputStream out = new FileOutputStream(new File(reportDirectory(), interop==null ? "results.txt" : "passkey-results.txt"))) {
       out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
   }

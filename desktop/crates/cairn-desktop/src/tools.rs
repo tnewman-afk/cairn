@@ -13,6 +13,9 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(760.0);
             theme::section_label(ui, "EVERYDAY TOOLS");
+            if theme::action_row(ui, "Passkeys", "Windows sign-in, phone QR and encrypted backups").clicked() {
+                self.deferred.push(Deferred::Nav(Nav::Go(Page::Passkeys)));
+            }
             if theme::action_row(ui, "Generator", "Passwords, passphrases and usernames").clicked() {
                 self.deferred.push(Deferred::Nav(Nav::Go(Page::Generator)));
             }
@@ -41,7 +44,7 @@ impl App {
                         working: false,
                     }));
                 }
-            if theme::action_row(ui, "Save encrypted backup", "A full copy that opens with your master password").clicked() {
+            if theme::action_row(ui, "Save encrypted backup", "Notebook and passwords only. Back up passkeys separately.").clicked() {
                 match v.backup() {
                     Ok(bytes) => self.save_file("Cairn-backup.cairn", "Cairn encrypted file", "cairn", &bytes),
                     Err(_) => self.notice("Could not create backup", "Check the vault and try again."),

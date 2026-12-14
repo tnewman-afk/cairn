@@ -1230,6 +1230,7 @@ final class PasswordSuite {
     h.appHeader(h.page, "Tools", "");
     screen = 4;
     h.sectionLabel(h.page, "EVERYDAY TOOLS");
+    h.actionRow(h.page, "Passkeys", "Set up sign-in or move passkeys", h::passkeys);
     h.actionRow(h.page, "Generator", "Passwords, passphrases and usernames", this::generator);
     h.actionRow(h.page, "Password health", "Review reused and older passwords", this::health);
     h.actionRow(h.page, "Document due dates", "Review upcoming expiries", this::dueDates);
@@ -1268,7 +1269,7 @@ final class PasswordSuite {
     h.actionRow(
         h.page,
         "Encrypted backup / transfer",
-        "Save a full backup or show transfer codes",
+        "Notebook and passwords only • back up passkeys separately",
         h::showTransfer);
     h.actionRow(
         h.page,

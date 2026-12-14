@@ -1,6 +1,6 @@
 # Security model
 
-Cairn 0.7.0-rc.2 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn 0.7.0-rc.4 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 
@@ -53,7 +53,13 @@ Plaintext CSV/attachment exports require master-password verification before the
 
 The exported service requires `BIND_AUTOFILL_SERVICE`; its authentication activity is private, launched through an immutable PendingIntent. The service holds no vault keys or credentials. Each request requires unlock and explicit login choice. App links use exact package plus installed single-signer SHA-256 certificate, checked before selection and before return. First binding requires confirmation. Different/rotated certificates cannot inherit the link. CSV cannot import trusted app bindings.
 
-Parsing is bounded and rejects ambiguous/multiple password forms, new-password hints and web/WebView content. Browser domains are not trusted without association verification. Only native login fill is included. It returns the selected Dataset inside an authenticated FillResponse. Automatic capture, card/address fill and passkeys are deferred.
+Parsing is bounded and rejects ambiguous/multiple password forms, new-password hints and web/WebView content. Browser domains are not trusted without association verification. Only native login fill is included. It returns the selected Dataset inside an authenticated FillResponse. Automatic capture and card/address fill are deferred.
+
+## Passkeys
+
+See [provider design and release gates](PASSKEYS.md). A separate encrypted file holds software-based, portable ES256 passkeys. The passkey passphrase is independent of the notebook master password. Changing one does not rotate the other. Local copies and old backups remain valid until the relying party revokes a credential. Anyone who has the file and its passphrase can sign.
+
+Android native requests require a direct HTTPS association check. This discloses a verification request to the site. Browser requests require a pinned privileged caller and an HTTPS RP match. Windows depends on a trusted package, the OS operation signature and a fresh user gesture. Keep this feature in preview until independent review and real device testing are complete.
 
 ## Imports, QR and authenticator
 

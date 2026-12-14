@@ -1,0 +1,43 @@
+# Cairn passkeys · 0.7.0-rc.4 preview
+
+Use disposable accounts until system registration, recovery and real site sign-in have passed on the target devices. Keep another working sign-in method.
+
+## Android
+
+Open **Tools → Passkeys** or **Settings → Passkeys**. On a new phone the welcome page also has a Passkeys button. Android 14 or newer is needed to save and use a passkey through [Credential Manager](https://developer.android.com/identity/sign-in/credential-provider). Choose **Open provider settings**, enable Cairn if offered and return to check the status. Enabling autofill alone does not enable passkeys.
+
+Start at the website or app, select its create-passkey option, choose Cairn and check the site and account. Set a separate passkey passphrase of at least 12 characters the first time. To log in choose Cairn, check the site, enter the passphrase and select the account. An unlocked notebook, biometrics grace period or unlocked screen never authorizes a signature by itself.
+
+The provider uses Android framework APIs via AndroidX Credentials, without the Play Services adapter. Xiaomi's [HyperOS documentation](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1927) lists mainland China and international managers separately. On a mainland ROM check 智能密码管理 as well as system provider settings. A listed Xiaomi manager does not establish that a third-party provider can be enabled. A phone that lacks the chooser can still use Cairn's encrypted file transfer. Neither native use nor phone QR is guaranteed on that ROM.
+
+## Windows
+
+Use **Tools → Passkeys**. A compatible Windows 11 build and a trusted, installed MSIX are needed for the native provider. Use **Register with Windows** once, then enable Cairn in Windows passkey settings. The desktop EXE on its own supports backup and phone sign-in guidance. The MSIX manifest uses a preview identity. Establish the approved publisher, package identity and provider RP identifier before distribution. See the [Windows plug-in sample and SDK requirements](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/passkeymanager/).
+
+For a phone sign-in, choose the site's passkey option, select another device in the Windows or browser prompt, and choose a phone or tablet. Scan the displayed code with the phone camera, choose Cairn if offered and verify the requested site. Keep both devices nearby, online and with Bluetooth enabled. The OS generates the code for that particular request. Cairn's pairing scanner and encrypted transfer QR codes are separate. See [Microsoft's QR guidance](https://support.microsoft.com/en-gb/accounts-billing/security/troubleshoot-signing-in-with-a-passkey). There is no browser extension or standalone Cairn QR authenticator.
+
+## Move passkeys
+
+1. On the source open Passkeys and choose **Back up passkeys**. Select a new file in a trusted location. Enter the passkey passphrase. Wait for readback verification.
+2. Move the encrypted .cairnkeys file. Keep its original passphrase separately. Anyone with both can use the credentials.
+3. On the destination choose **Restore from backup**. Enter the original backup passphrase and the destination passkey passphrase, setting one if needed. Confirm the merge.
+4. Test a fresh sign-in before retiring the original device. Restoring copies the key. It does not revoke the original or old backups. Revoke a compromised credential at the website and enroll a new one.
+5. Repeat the backup after new enrollments. The notebook backup, CSV, note transfer codes, Bluetooth and Wi-Fi sync do not carry passkeys. Existing hardware-bound or other providers' credentials cannot be converted by opening a Cairn backup. Register a new Cairn passkey at each site instead.
+
+## Format and trust boundaries
+
+The dedicated passkeys.cairnkeys store reuses the CAIRN001 authenticated envelope with its own random salt, 64 MiB Argon2id derivation, AES-GCM key and fresh nonce. There is no change to notebook or sync formats. Plaintext starts with CRNKEY01 followed by a big-endian u16 count up to 500. Each entry has two u16-length UTF-8 fields (ASCII RP ID, account label), a u8-length user handle of 1–64 bytes, 32-byte credential ID, a byte for backup state and a 32-byte big-endian P-256 private scalar. The importer checks authentication, bounds, duplicate IDs, conflicts, scalar domain and trailing data before committing. The same ID, RP, handle and signing key merge once. Restored entries are marked backed up.
+
+The supported subset is discoverable ES256, none attestation, backup eligibility, zero counters and explicit user verification by fresh passphrase. Review against [WebAuthn](https://www.w3.org/TR/webauthn-3/) before release. There is no enterprise attestation, PRF, hardware binding, related-origin delegation, password reset, automatic passkey sync, passkey deletion UI or passphrase rotation in this preview.
+
+Android queries offer generic entries only. Privileged browser origins require a release signing identity from a curated subset of the [published Android list](https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json) and an HTTPS origin within the RP domain. Native Android sign-in checks the installed package signing history against the requested domain's direct HTTPS Digital Asset Links document, without redirects, before opening the vault. This may require internet access and discloses the verification request to that domain. The bundled Mozilla public suffix list includes private rules. Refresh from https://publicsuffix.org/list/public_suffix_list.dat with python validation/normalize_suffixes.py PATH_TO_LIST and review changes to both lists before release.
+
+Windows checks packaged identity, enabled state and the OS signature on the encoded request using the Windows operation public key. Each activation accepts one CTAP request and uses a fresh protected window and passphrase. Windows Hello integration is not included. The app does not register on launch, enable providers or change OS policy. File locking serializes provider and desktop changes.
+
+## Deployment gates
+
+- Perform independent review of request verification, CTAP/CBOR responses, consent, cancellation, memory handling and the backup format. Test failed writes, interrupted saves, wrong passwords, old backups and conflicting imports. Keep a recovery account.
+- Run end-to-end creation and assertion from a trusted browser and a correctly linked native app, plus rejection from an unlinked app. Exercise multiple accounts, lock, background, cancel, screen rotation, connectivity loss, exclusions and restore on a second phone.
+- On a physical HyperOS 4 mainland China build record model, OS and Android API, actual provider chooser, browser and scanner availability. Test with the shipped system components and without installing Google services. Confirm phone QR separately. If absent, document that combination as unsupported.
+- On a clean Windows 11 machine use an authorized signed package. Check packaged COM activation, Windows settings, cancel and timeout, OS operation signature validation, real site registration and authentication, and the alternate system QR flow. Verify recovery between signed Android and Windows installations, including app upgrades and package data paths.
+- Sign only after these checks and review. Do not deploy unsigned packages or test-signed APKs as production releases.

@@ -33,6 +33,9 @@ impl App {
                 self.deferred.push(Deferred::Nav(Nav::Go(Page::Devices)));
             }
             theme::section_label(ui, "SECURITY");
+            if theme::action_row(ui, "Passkeys", "Windows sign-in, phone QR and encrypted backups").clicked() {
+                self.deferred.push(Deferred::Nav(Nav::Go(Page::Passkeys)));
+            }
             if theme::action_row(ui, "Change master password", "Verify your current password first").clicked() {
                 self.verify("Verify master password", AfterVerify::ChangeMaster);
             }
