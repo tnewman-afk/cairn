@@ -13,9 +13,9 @@ import org.bouncycastle.crypto.params.KeyParameter;
 import org.bouncycastle.math.ec.rfc7748.X25519;
 
 /**
- * Noise_XX_25519_ChaChaPoly_SHA256 (Noise rev. 34), initiator side, interoperable with the desktop's
- * {@code snow} implementation. Test vectors from the desktop live in
- * {@code desktop/testdata/noise_vectors.txt}.
+ * Noise_XX_25519_ChaChaPoly_SHA256 (Noise rev. 34), initiator side, interoperable with the
+ * desktop's {@code snow} implementation. Test vectors from the desktop live in {@code
+ * desktop/testdata/noise_vectors.txt}.
  *
  * <p>Frames are a big-endian u16 length and that many bytes. After the three handshake frames,
  * application messages are a u32 length and payload, split across transport frames.
@@ -92,7 +92,8 @@ final class NoiseXX {
     n = 0;
   }
 
-  static byte[] aead(boolean encrypt, byte[] key, long nonce, byte[] ad, byte[] in, int off, int len)
+  static byte[] aead(
+      boolean encrypt, byte[] key, long nonce, byte[] ad, byte[] in, int off, int len)
       throws IOException {
     ChaCha20Poly1305 c = new ChaCha20Poly1305();
     byte[] iv = new byte[12];
@@ -152,6 +153,31 @@ final class NoiseXX {
     return out;
   }
 
+  /** Responder half, used only while an unlocked user explicitly offers a vault transfer. */
+  byte[] respondMessage1(byte[] m) throws IOException {
+    if (m.length != 32) throw new IOException("Unexpected handshake");
+    remoteEphemeral = m.clone();
+    mixHash(remoteEphemeral);
+    decryptAndHash(m, 32, 0);
+    mixHash(ephemeralPublic);
+    mixKey(dh(ephemeralPrivate, remoteEphemeral));
+    byte[] s = encryptAndHash(staticPublic);
+    mixKey(dh(staticPrivate, remoteEphemeral));
+    byte[] payload = encryptAndHash(new byte[0]);
+    byte[] out = Arrays.copyOf(ephemeralPublic, 32 + s.length + payload.length);
+    System.arraycopy(s, 0, out, 32, s.length);
+    System.arraycopy(payload, 0, out, 32 + s.length, payload.length);
+    return out;
+  }
+
+  byte[] readMessage3(byte[] m) throws IOException {
+    if (m.length != 48 + TAG) throw new IOException("Unexpected handshake");
+    remoteStatic = decryptAndHash(m, 0, 48);
+    mixKey(dh(ephemeralPrivate, remoteStatic));
+    decryptAndHash(m, 48, TAG);
+    return remoteStatic.clone();
+  }
+
   byte[] handshakeHash() {
     return h.clone();
   }
@@ -205,7 +231,8 @@ final class NoiseXX {
       plain[2] = (byte) (msg.length >>> 8);
       plain[3] = (byte) msg.length;
       System.arraycopy(msg, 0, plain, 4, msg.length);
-      ByteArrayOutputStream frames = new ByteArrayOutputStream(plain.length + plain.length / 4000 + 64);
+      ByteArrayOutputStream frames =
+          new ByteArrayOutputStream(plain.length + plain.length / 4000 + 64);
       try {
         for (int off = 0; off < plain.length; off += MAX_FRAME - TAG) {
           int len = Math.min(MAX_FRAME - TAG, plain.length - off);

@@ -21,6 +21,8 @@ Your vault is stored in:
 
 ## Moving in
 
+- **First launch:** choose **Use an existing vault**. On your phone or other computer, unlock Cairn and choose **Set up another device** in sync settings. Enter its transfer address (or select Bluetooth on Windows), compare the code on both screens, then unlock here with the same existing password. No separate empty vault is created. Both apps need 0.7.0 or newer.
+
 - **From your phone:** create a notebook on the computer, then pair it with the phone (**Settings > Devices and sync**). Everything copies across and stays in step. See [SYNC.md](../SYNC.md).
 - **Or from a backup:** on the first screen choose **Open encrypted backup** and pick a `.cairn` file saved by the phone. It opens with the phone's master password.
 
@@ -34,6 +36,8 @@ Your vault is stored in:
 - Generators (EFF word list), TOTP codes (SHA-1/256/512, 6/8 digits, 30/60 s), password health, document due dates, folders, attachments, NordPass/browser CSV import, verified CSV export, encrypted backups and encrypted item copies.
 
 ## Desktop security
+
+On Windows, optional Bluetooth Classic fallback uses the same authenticated device identity as Wi-Fi. Pair in system Bluetooth settings, then enable fallback in Cairn on both devices. Wi-Fi is tried first when connecting. Linux currently uses Wi-Fi. See [SYNC.md](../SYNC.md) for first-run setup and transport details.
 
 - Locks when the computer locks (Windows), when minimised (optional), after 1–30 idle minutes (default 5) and on **Lock**. Locking drops the key and records from memory (zeroised where Rust owns the bytes) and stops sync.
 - On Windows the window is excluded from screenshots, recordings and screen sharing (`WDA_EXCLUDEFROMCAPTURE`), like the phone's secure window. Linux has no equivalent.

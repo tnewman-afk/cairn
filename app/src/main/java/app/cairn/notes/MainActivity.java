@@ -32,8 +32,13 @@ public class MainActivity extends Activity {
   private VaultStore store;
   PasswordSuite suite;
   PhoneSync phoneSync;
+  DeviceSetup deviceSetup;
+  private SyncState pendingSetup;
+  private boolean createChosen;
+
   /** Advances with every committed save so sync can tell when the vault changed under it. */
   long vaultVersion = 1;
+
   private BiometricUnlock biometrics;
   private SensitiveClipboard clipboard;
   private boolean managerMode, clipboardWarned;
@@ -78,6 +83,7 @@ public class MainActivity extends Activity {
     store = new VaultStore(this);
     suite = new PasswordSuite(this);
     phoneSync = new PhoneSync(this);
+    deviceSetup = new DeviceSetup(this);
     biometrics = new BiometricUnlock(this);
     clipboard = new SensitiveClipboard(this);
     if (Build.VERSION.SDK_INT >= 33) {
@@ -205,6 +211,7 @@ public class MainActivity extends Activity {
       getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBack);
     generation++;
     phoneSync.stop();
+    if (deviceSetup != null) deviceSetup.stop();
     suite.destroy();
     biometrics.cancel();
     clipboard.clear();
@@ -655,6 +662,30 @@ public class MainActivity extends Activity {
     scrollPage();
     brand(page, "OFFLINE NOTES");
     boolean existing = store.exists(), importing = importBytes != null;
+    if (!existing && !importing && !createChosen) {
+      page.addView(heading("Welcome to Cairn", 38));
+      gap(page, 18);
+      page.addView(
+          text(
+              "Already use Cairn on another device? Bring your vault here and keep the same"
+                  + " password. No separate vault is needed.",
+              16,
+              MUTED));
+      gap(page, 22);
+      fullButton(page, "Use an existing vault", true, () -> deviceSetup.receive());
+      fullButton(
+          page,
+          "Create a new vault",
+          false,
+          () -> {
+            createChosen = true;
+            showGate();
+          });
+      gap(page, 18);
+      fullButton(page, "Open encrypted backup", false, this::openImport);
+      fullButton(page, "Scan transfer codes", false, this::scan);
+      return;
+    }
     TextView label =
         text(importing ? "RESTORE NOTEBOOK" : existing ? "NOTEBOOK LOCKED" : "WELCOME", 11, GREEN);
     label.setLetterSpacing(.13f);
@@ -670,13 +701,23 @@ public class MainActivity extends Activity {
     page.addView(
         text(
             importing
-                ? "Enter the password used on your old phone."
+                ? "Enter the password used on your existing device."
                 : existing
                     ? "Enter your password to open Cairn."
                     : "Cairn encrypts your notes on this phone. Use at least 12 characters."
                         + " Choose a unique password you can remember. It cannot be reset.",
             16,
             MUTED));
+    if (!existing && !importing) {
+      gap(page, 18);
+      fullButton(page, "Use an existing vault", true, () -> deviceSetup.receive());
+      page.addView(
+          text(
+              "Transfer from a phone or computer and keep its existing password. Or create a new"
+                  + " vault below.",
+              14,
+              MUTED));
+    }
     gap(page, 28);
     EditText password = input("Password", true, 1024);
     password.setSingleLine(true);
@@ -755,7 +796,11 @@ public class MainActivity extends Activity {
           "Cancel restore",
           false,
           () -> {
+            generation++;
+            busy = false;
             importBytes = null;
+            if (pendingSetup != null) pendingSetup.wipe();
+            pendingSetup = null;
             showGate();
           });
     gap(page, 20);
@@ -822,6 +867,20 @@ public class MainActivity extends Activity {
                   if (creating || imported != null) {
                     if (store.exists())
                       throw new IOException("A notebook already exists on this phone");
+                    if (pendingSetup != null) {
+                      TreeMap<String, byte[]> base = SyncMerge.manifest(loaded);
+                      for (SyncState.Peer peer : pendingSetup.peers)
+                        peer.base = new TreeMap<>(base);
+                      byte[] encoded = pendingSetup.encode();
+                      try {
+                        new VaultStore(this, "sync.cairn")
+                            .write(VaultCrypto.encrypt(encoded, newKey, newSalt));
+                      } catch (java.security.GeneralSecurityException e) {
+                        throw new IOException("Could not encrypt pairing", e);
+                      } finally {
+                        Arrays.fill(encoded, (byte) 0);
+                      }
+                    }
                     store.write(sealed);
                   }
                 } catch (IOException e) {
@@ -836,6 +895,8 @@ public class MainActivity extends Activity {
                 notes.clear();
                 notes.addAll(loaded);
                 importBytes = null;
+                if (pendingSetup != null) pendingSetup.wipe();
+                pendingSetup = null;
                 failures = 0;
                 retryAfter = 0;
                 SessionGrace.remember(this, key, salt);
@@ -845,9 +906,33 @@ public class MainActivity extends Activity {
         });
   }
 
+  void acceptDeviceSetup(byte[] sealed, SyncState identity) {
+    if (store.exists()) {
+      identity.wipe();
+      return;
+    }
+    if (pendingSetup != null) pendingSetup.wipe();
+    pendingSetup = identity;
+    importBytes = sealed;
+    showGate();
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+    super.onRequestPermissionsResult(request, permissions, results);
+    if (request == DeviceSetup.REQUEST_BLUETOOTH && deviceSetup != null)
+      deviceSetup.permissionResult();
+  }
+
   private void lock(boolean save) {
+    if (pendingSetup != null) {
+      pendingSetup.wipe();
+      pendingSetup = null;
+      importBytes = null;
+    }
     boolean failed = save && (!saveEditor() | !suite.flush());
     phoneSync.stop();
+    if (deviceSetup != null) deviceSetup.stop();
     suite.onLock();
     navigation.clear();
     externalRequest = -1;
@@ -1766,8 +1851,7 @@ public class MainActivity extends Activity {
                       selected,
                       (dialog, which) -> {
                         SessionGrace.setSeconds(this, SessionGrace.CHOICES[which]);
-                        if (SessionGrace.CHOICES[which] > 0)
-                          SessionGrace.remember(this, key, salt);
+                        if (SessionGrace.CHOICES[which] > 0) SessionGrace.remember(this, key, salt);
                         dialog.dismiss();
                         showSecurity();
                       })

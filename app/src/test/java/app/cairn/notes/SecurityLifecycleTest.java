@@ -140,7 +140,7 @@ public class SecurityLifecycleTest {
 
   @Test
   public void onlyLocalSyncNetworkingAndSecureWindow() throws Exception {
-    // Wi-Fi sync needs sockets; it adds no location, Bluetooth or Wi-Fi state access.
+    // Optional classic Bluetooth connects only to system-paired devices; no radio scanning.
     String[] requested =
         activity
             .getPackageManager()
@@ -148,8 +148,12 @@ public class SecurityLifecycleTest {
             .requestedPermissions;
     java.util.List<String> declared = java.util.Arrays.asList(requested);
     assertTrue(declared.contains(Manifest.permission.INTERNET));
+    assertTrue(declared.contains(Manifest.permission.BLUETOOTH_CONNECT));
     for (String p : declared)
-      assertFalse(p, p.matches(".*(LOCATION|BLUETOOTH|WIFI_STATE|NETWORK_STATE|NEARBY).*"));
+      assertFalse(
+          p,
+          p.matches(
+              ".*(LOCATION|BLUETOOTH_SCAN|BLUETOOTH_ADVERTISE|BLUETOOTH_ADMIN|WIFI_STATE|NETWORK_STATE|NEARBY).*"));
     assertTrue(
         (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
   }
