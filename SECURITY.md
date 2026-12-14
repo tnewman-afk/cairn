@@ -1,6 +1,6 @@
 # Security model
 
-Cairn 0.6.0 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn 0.7.0-rc.1 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 
@@ -45,7 +45,7 @@ AtomicFile writes, descriptor sync and committed-byte readback detect applicatio
 
 ## Clipboard and exports
 
-Explicit clipboard copying has a first-copy warning, sensitive flag and 30-second in-process expiry. It clears only Cairn's own unchanged clip, preserving later copies. The clip intentionally survives a vault lock briefly for pasting. Force-stop, process death or background restrictions can prevent clearing; other apps/keyboards can read it under Android's rules.
+Note titles and bodies support native selection in the notebook. Item note text supports selection in the vault. Explicit clipboard copying has a first-copy warning, sensitive flag and 30-second in-process expiry. It clears only Cairn's own unchanged clip, preserving later copies. The clip intentionally survives a vault lock briefly for pasting. Force-stop, process death or background restrictions can prevent clearing; other apps/keyboards can read it under Android's rules.
 
 Plaintext CSV/attachment exports require master-password verification before the picker. They resume within a valid bounded handoff; an expired/locked session requires another unlock. No decrypted temporary file is written. Only the selected URI receives plaintext. An incomplete destination may remain after failure. Providers may have their own network connection. CSV excludes Trash/history/attachments; it is not a full backup. Literal CSV text can be interpreted as formulas by spreadsheet apps.
 
@@ -65,9 +65,9 @@ Whole-vault copying preserves the original password. Item copies use an independ
 
 TOTP follows RFC 6238 for SHA-1/256/512, 6/8 digits and 30/60-second periods, using the phone clock and a supplied secret. Storing seeds with passwords puts both factors behind the same vault access. A separate authenticator keeps them separate. Password-health flags use local heuristics and make no breach or cracking-time claim.
 
-## Wi-Fi sync
+## Device setup and local sync
 
-Sync is off until a computer is paired. Devices pair by comparing a six-digit code derived from the Noise XX handshake hash and committed nonces. After pairing, a device accepts only the static keys it paired with. The sync identity key and per-device merge state live in `sync.cairn`, encrypted with the vault key, and never enter backups or transfers. Sockets open only to private, link-local, loopback, carrier-grade NAT and IPv6 unique-local addresses; phones never listen. Received records pass the vault's strict decoder and apply only to an unchanged vault version. Sync stops and its keys are wiped when the vault locks. A changed master password re-encrypts `sync.cairn`, so pairings survive. Paired devices are fully trusted with vault contents; remove retired devices. The phone now declares `INTERNET`, which Android requires for local sockets. Details and limits: [SYNC.md](SYNC.md).
+A computer can listen for local connections while unlocked. Normal phone sync starts with paired devices. An explicit setup offer can also listen temporarily on Android. Devices pair by comparing a six-digit code derived from the Noise XX handshake hash and committed nonces. After pairing, a device accepts only the static keys it paired with. The sync identity key and per-device merge state live in `sync.cairn`, encrypted with the vault key, and never enter backups or transfers. Sockets open only to private, link-local, loopback, carrier-grade NAT and IPv6 unique-local addresses. Optional Bluetooth Classic uses system-paired devices and the same Noise identity. Setup transfers a sealed vault with a fresh recipient identity. See [SYNC.md](SYNC.md) for confirmation and revocation. Received records pass the vault's strict decoder and apply only to an unchanged vault version. Sync stops and its keys are wiped when the vault locks. A changed master password re-encrypts `sync.cairn`, so pairings survive. Paired devices are fully trusted with vault contents; remove retired devices. The phone now declares `INTERNET`, which Android requires for local sockets. Details and limits: [SYNC.md](SYNC.md).
 
 ## Desktop
 

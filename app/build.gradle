@@ -7,9 +7,10 @@ android {
         applicationId 'app.cairn.notes'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName '0.7.0'
-        testInstrumentationRunner 'app.cairn.notes.EmulatorChecks'
+        versionCode 10
+        versionName '0.7.0-rc.1'
+        testInstrumentationRunner project.hasProperty('launcherChecks')
+                ? 'app.cairn.notes.LauncherChecks' : 'app.cairn.notes.EmulatorChecks'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     // Keep the preview update identity outside the checkout. CI may use its disposable debug key.

@@ -39,21 +39,43 @@ impl SetupUi {
 }
 impl App {
     pub fn setup_choices(&mut self, ui: &mut Ui) {
-        egui::ScrollArea::vertical().show(ui,|ui|{ui.vertical_centered(|ui|{
-            ui.set_max_width(440.0);ui.add_space(50.0);theme::heading(ui,"Welcome to Cairn",38.0);
-            theme::text(ui,"Already use Cairn on another device? Bring your vault here and keep the same password. No separate vault is needed.",16.0,INK);ui.add_space(20.0);
-            if theme::full(ui,"Use an existing vault",true).clicked(){self.setup.joining=true;}
-            if theme::full(ui,"Create a new vault",false).clicked(){self.gate.create_new=true;}
-            if theme::secondary(ui,"Open encrypted backup").clicked(){
-                if let Some(path)=rfd::FileDialog::new().add_filter("Cairn backup",&["cairn"]).pick_file(){
-                    match std::fs::File::open(path).and_then(|mut f|cairn_core::store::read_bounded(&mut f)){
-                        Ok(b)=>{self.gate.importing=Some(b);},Err(_)=>self.gate.error="The backup could not be read. Choose a complete Cairn backup.".into()
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(440.0);
+                ui.add_space((ui.available_height() * 0.12).max(24.0));
+                ui.vertical(|ui| {
+                    theme::brand(ui, "ENCRYPTED STORAGE");
+                    ui.add_space(30.0);
+                    theme::heading(ui, "Welcome to Cairn", 38.0);
+                    theme::text(ui, "Transfer a vault from another device and keep its password, or start a new vault on this computer.", 16.0, INK);
+                    ui.add_space(20.0);
+                    if theme::full(ui, "Use an existing vault", true).clicked() {
+                        self.gate.error.clear();
+                        self.setup.joining = true;
                     }
-                }
-            }
-            if !self.gate.error.is_empty(){theme::text(ui,&self.gate.error,14.0,MUTED);}
-        });});
+                    if theme::full(ui, "Create a new vault", false).clicked() {
+                        self.gate.error.clear();
+                        self.gate.create_new = true;
+                    }
+                    ui.add_space(12.0);
+                    theme::line(ui);
+                    ui.add_space(12.0);
+                    theme::muted(ui, "Already have a .cairn file?");
+                    if theme::full(ui, "Open encrypted backup", false).clicked()
+                        && let Some(path) = rfd::FileDialog::new().add_filter("Cairn backup", &["cairn"]).pick_file() {
+                        match std::fs::File::open(path).and_then(|mut f| cairn_core::store::read_bounded(&mut f)) {
+                            Ok(b) => { self.gate.error.clear(); self.gate.importing = Some(b); }
+                            Err(_) => self.gate.error = "The backup could not be read. Choose a complete Cairn backup.".into(),
+                        }
+                    }
+                    if !self.gate.error.is_empty() {
+                        theme::text(ui, &self.gate.error, 14.0, theme::RED);
+                    }
+                });
+            });
+        });
     }
+
     pub fn cancel_setup(&mut self) {
         self.setup.epoch += 1;
         self.work_epoch += 1;

@@ -93,6 +93,8 @@ pub fn install(ctx: &egui::Context) {
             .insert(egui::TextStyle::Monospace, FontId::monospace(15.0));
         style.spacing.item_spacing = Vec2::new(8.0, 8.0);
         style.spacing.button_padding = Vec2::new(16.0, 8.0);
+        // Only dedicated TextEdit controls should ever supply a selection for copying.
+        style.interaction.selectable_labels = false;
         style.spacing.interact_size.y = 36.0;
         style.spacing.scroll.bar_width = 6.0;
         style.spacing.scroll.floating = true;
@@ -265,7 +267,7 @@ pub fn card(ui: &mut Ui, selected: bool, add: impl FnOnce(&mut Ui)) -> Response 
         inner.response.id.with("card"),
         Sense::click(),
     );
-    if r.hovered() && !selected {
+    if r.has_focus() || (r.hovered() && !selected) {
         ui.painter().rect_stroke(
             inner.response.rect,
             CornerRadius::same(14),

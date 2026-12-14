@@ -37,7 +37,7 @@ final class AppNavigation {
       item.setSelected(active);
       item.setContentDescription(label + (active ? ", selected" : ""));
       item.setFilterTouchesWhenObscured(true);
-      item.setBackground(h.shape(active ? 0xffe2ecdf : MainActivity.WHITE, 0, 18));
+      item.setBackground(h.controlBackground(active ? 0xffe2ecdf : MainActivity.WHITE, 0));
       item.addView(new Icon(h, i, active), new LinearLayout.LayoutParams(h.dp(26), h.dp(26)));
       TextView text = h.text(label, 11, active ? MainActivity.GREEN : MainActivity.MUTED);
       text.setGravity(Gravity.CENTER);
@@ -56,11 +56,14 @@ final class AppNavigation {
           });
       LinearLayout.LayoutParams p =
           wide ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
-      if (wide) item.setMinimumHeight(h.dp(68));
+      if (wide) item.setMinimumHeight(h.dp(h.shortWide() ? 56 : 68));
       nav.addView(item, p);
     }
     if (wide) {
-      shell.addView(nav, new LinearLayout.LayoutParams(h.dp(88), -1));
+      ScrollView rail = UiStyle.scrollArea(new ScrollView(h));
+      rail.setFillViewport(true);
+      rail.addView(nav);
+      shell.addView(rail, new LinearLayout.LayoutParams(h.dp(88), -1));
       shell.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
     } else {
       shell.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));

@@ -1,6 +1,6 @@
 # Cairn for Windows and Linux
 
-The desktop edition of Cairn: the same encrypted notes and password vault as the Android app, with the same look, file format and security rules. It also syncs with your phone over Wi-Fi.
+The desktop edition of Cairn: the same encrypted notes and password vault as the Android app, with the same look, file format and security rules. It syncs over Wi-Fi with optional Bluetooth fallback on Windows. See [setup instructions](../SYNC.md).
 
 It is a single native executable written in Rust (egui with OpenGL, no web view or runtime). A release build is about 7 MB. It starts quickly and redraws only on input or a running timer, so it uses no CPU while idle.
 
@@ -34,6 +34,10 @@ Your vault is stored in:
 - Secrets hidden until **Show**, re-masked after 15 seconds. **Copy** warns first, keeps the value out of Windows clipboard history and cloud clipboard (and KDE's history), and clears Cairn's own copy after 30 seconds.
 - Passwords change only on **Save changes** or **Save and close**; leaving with an unsaved password asks Save, Discard or Keep editing. Other fields save after a 600 ms pause. Ten-version password history.
 - Generators (EFF word list), TOTP codes (SHA-1/256/512, 6/8 digits, 30/60 s), password health, document due dates, folders, attachments, NordPass/browser CSV import, verified CSV export, encrypted backups and encrypted item copies.
+
+## Finding and copying notes
+
+Use **Sections** or Ctrl+B in Vault. Ctrl+1 through Ctrl+5 switch pages and Ctrl+L locks. In Notes, Ctrl+N creates a draft and Ctrl+S saves it. Select text and press Ctrl+C, or use **Copy note** to copy the body. A title-only note copies its title. The first copy asks for confirmation. Cut is disabled so cancellation cannot remove a selection. Searching Vault never examines note bodies or passwords.
 
 ## Desktop security
 

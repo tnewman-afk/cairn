@@ -16,7 +16,7 @@ import org.robolectric.annotation.*;
 import org.robolectric.shadows.ShadowLooper;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 35)
+@Config(shadows = HostAtomicFile.class, sdk = 35)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class DeviceSetupTest {
   ActivityController<MainActivity> controller;
@@ -80,6 +80,19 @@ public class DeviceSetupTest {
     assertTrue(visible("Use an existing vault"));
     assertTrue(visible("Create a new vault"));
     assertFalse(views(activity.windowRoot).stream().anyMatch(v -> v instanceof EditText));
+    assertFalse(new VaultStore(activity).exists());
+  }
+
+  @Test
+  public void creationShowsRequirementBeforeEntryAndSupportsImeNavigation() {
+    click("Create a new vault");
+    assertTrue(views(activity.windowRoot).stream().anyMatch(v -> v instanceof TextView
+        && ((TextView)v).getText().toString().contains("at least 12 characters")));
+    List<View> inputs = views(activity.windowRoot).stream().filter(v -> v instanceof EditText).toList();
+    ((EditText)inputs.get(0)).onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+    assertTrue(inputs.get(1).hasFocus());
+    ((EditText)inputs.get(1)).onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+    assertTrue(visible("Use at least 12 characters. Several random words work well."));
     assertFalse(new VaultStore(activity).exists());
   }
 

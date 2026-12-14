@@ -1,0 +1,164 @@
+package app.cairn.notes;
+
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.os.*;
+import android.view.*;
+import android.view.accessibility.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+
+/** Black-box launcher smoke for an R8 build installed over the emulator fixture. No app internals. */
+public final class LauncherChecks extends Instrumentation {
+  private Activity activity;
+  private File dir;
+  private final ArrayList<String> passes = new ArrayList<>();
+
+  @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+
+  @Override public void onStart() {
+    Bundle result = new Bundle();
+    try {
+      if (!Build.HARDWARE.equals("ranchu") && !Build.HARDWARE.equals("goldfish"))
+        throw new AssertionError("Emulator required");
+      dir = getTargetContext().getExternalFilesDir("ui-checks");
+      try (BufferedReader file = new BufferedReader(new FileReader(new File(dir, "results.txt")))) {
+        if (!file.readLine().startsWith("Cairn emulator checks passed"))
+          throw new AssertionError("Run EmulatorChecks first");
+      }
+      UiAutomation service = getUiAutomation();
+      AccessibilityServiceInfo info = service.getServiceInfo();
+      info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+      service.setServiceInfo(info);
+      Intent intent = getTargetContext().getPackageManager()
+          .getLaunchIntentForPackage(getTargetContext().getPackageName());
+      activity = startActivitySync(Objects.requireNonNull(intent));
+      waitForIdleSync();
+      waitFor(() -> find("Unlock notebook") != null, "Launcher opens locked");
+      runOnMainSync(() -> {
+        EditText password = (EditText) locate(activity.getWindow().getDecorView(), "Password");
+        password.setText("Emulator only testing password 123");
+      });
+      click("Unlock notebook");
+      waitFor(() -> find("Emulator note") != null, "Opens previous encrypted fixture");
+      click("Vault");
+      click("☰");
+      snapshot("launcher-sections");
+      click("Secure notes");
+      click("Emulator note");
+      waitFor(() -> find("North path\nMeet at noon · café") != null, "Secure note keeps saved text");
+      click("Open in Notes");
+      waitFor(() -> find("Copy note") != null, "Opens the same note in Notes");
+      snapshot("launcher-editor");
+      EditText body = (EditText)find("Start writing…");
+      int[] point = new int[2];
+      runOnMainSync(() -> {
+        body.getLocationOnScreen(point);
+        point[0] += body.getTotalPaddingLeft() + (int) body.getLayout().getPrimaryHorizontal(2);
+        point[1] += body.getTotalPaddingTop() + body.getLineHeight()/2;
+      });
+      long start = SystemClock.uptimeMillis();
+      touch(point, start, MotionEvent.ACTION_DOWN);
+      SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 270);
+      touch(point, start, MotionEvent.ACTION_UP);
+      waitFor(() -> action("Copy") != null, "Long press offers native Copy");
+      if (action("Share") != null || action("Cut") != null)
+        throw new AssertionError("Unexpected action in selection menu");
+      press("Copy");
+      waitFor(() -> action("Cancel") != null, "Native Copy opens the first-copy warning");
+      press("Copy");
+      waitFor(() -> {
+        ClipData clip = getTargetContext().getSystemService(ClipboardManager.class).getPrimaryClip();
+        return clip != null && "North".contentEquals(clip.getItemAt(0).getText())
+            && clip.getDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE");
+      }, "Long-press Copy exports only the selected word as sensitive");
+      click("Done");
+      click("Vault");
+      click("Lock");
+      waitFor(() -> find("Unlock notebook") != null, "Manual lock closes the session");
+      result.putString("status", "passed");
+    } catch (Throwable failure) {
+      passes.add("FAIL " + failure.getClass().getSimpleName() + " at " + failure.getStackTrace()[0]);
+      result.putString("status", "failed");
+    }
+    result.putString("stream", String.join("\n", passes) + "\n");
+    finish("passed".equals(result.getString("status")) ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+  }
+
+  private void waitFor(BooleanSupplier check, String message) {
+    long end = SystemClock.elapsedRealtime() + 15000;
+    while (!check.getAsBoolean() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(100);
+    if (!check.getAsBoolean()) { passes.add("FAILED " + message); throw new AssertionError(); }
+    passes.add("PASS " + message);
+    waitForIdleSync();
+  }
+
+  private void touch(int[] p, long down, int action) {
+    MotionEvent e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, p[0], p[1], 0);
+    e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+    getUiAutomation().injectInputEvent(e, true);
+    e.recycle();
+  }
+
+  private AccessibilityNodeInfo action(String label) {
+    for (AccessibilityWindowInfo w : getUiAutomation().getWindows()) {
+      AccessibilityNodeInfo root = w.getRoot();
+      if (root == null) continue;
+      for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(label))
+        if (n.getText() != null && label.equalsIgnoreCase(n.getText().toString())) return n;
+    }
+    return null;
+  }
+
+  private void press(String label) {
+    AccessibilityNodeInfo node = action(label);
+    while (node != null && !node.isClickable()) node = node.getParent();
+    if (node == null || !node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+      throw new AssertionError();
+    waitForIdleSync();
+  }
+
+  private View locate(View v, String label) {
+    if (v.getVisibility() != View.VISIBLE) return null;
+    if (v instanceof TextView && label.contentEquals(((TextView)v).getText())) return v;
+    if (v instanceof EditText && label.equals(((EditText)v).getHint())) return v;
+    if (v instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup)v;
+      for (int k = 0; k < group.getChildCount(); k++) {
+        View found = locate(group.getChildAt(k), label);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private View find(String label) {
+    AtomicReference<View> result = new AtomicReference<>();
+    runOnMainSync(() -> result.set(locate(activity.getWindow().getDecorView(), label)));
+    return result.get();
+  }
+
+  private void click(String label) {
+    View v = Objects.requireNonNull(find(label));
+    runOnMainSync(() -> (v.isClickable() ? v : (View)v.getParent()).performClick());
+    waitForIdleSync();
+  }
+
+  private void snapshot(String name) throws Exception {
+    AtomicReference<Bitmap> image = new AtomicReference<>();
+    runOnMainSync(() -> {
+      View view = activity.getWindow().getDecorView();
+      Bitmap b = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+      view.draw(new Canvas(b));
+      image.set(b);
+    });
+    try (OutputStream out = new FileOutputStream(new File(dir, name + ".png"))) {
+      image.get().compress(Bitmap.CompressFormat.PNG, 100, out);
+    } finally { image.get().recycle(); }
+  }
+}

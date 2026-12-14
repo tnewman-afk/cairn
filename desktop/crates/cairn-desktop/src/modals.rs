@@ -247,7 +247,9 @@ impl App {
                 if ok {
                     self.clipboard.warned = true;
                     if self.clipboard.copy(value) {
-                        self.toast("Copied. Cairn clears it in 30 seconds.");
+                        self.toast("Copied. Clears in 30 seconds if unchanged.");
+                    } else {
+                        self.toast("Clipboard unavailable. Try copying again.");
                     }
                     return Outcome::Close;
                 }
@@ -622,11 +624,23 @@ impl App {
         }
     }
 
-    fn run_action(&mut self, action: Action) {
+    pub(crate) fn run_action(&mut self, action: Action) {
         let shared = self.shared.clone();
         let mut g = shared.lock().unwrap();
         let Some(v) = g.as_mut() else { return };
         match action {
+            Action::TrashNote(id) => {
+                if self.note.as_ref().is_some_and(|d| d.id == id) && self.flush_note_now(v) {
+                    if let Some(mut n) = v.find(&id).cloned() {
+                        n.trashed_at = cairn_core::note::now_ms();
+                        if !self.store(v, n) {
+                            return;
+                        }
+                        self.toast("Moved to Vault → Trash.");
+                    }
+                    self.deferred.push(Deferred::Nav(Nav::Note(None)));
+                }
+            }
             Action::DeletePermanently(id) => {
                 if self.commit(v, |all| all.retain(|n| n.id != id)) {
                     self.deferred.push(Deferred::Nav(Nav::Pane(Pane::Empty)));

@@ -6,7 +6,7 @@ The primary jobs are finding saved information and saving intentional changes. N
 
 Phones have five visible bottom destinations: **Vault, Folders, Notes, Codes and Tools**. At 600 dp and wider, these become a persistent 88 dp rail. Settings moves to a labelled header control on top-level pages. This gives folders a permanent place without squeezing six destinations into a phone bar. Tools stays directly accessible for generators, import and backup.
 
-Vault opens saved passwords, with visible tabs for Passwords, Cards, Identities, Documents, Secure notes, Custom, Favourites and Trash. Notes has a focused list/editor. Codes shows live values with Copy code. Generator remains a full page.
+Vault opens to Passwords. A section button opens All items, Favourites, Passwords, Cards, Identities, Documents, Secure notes, Custom and Trash. Each row gives the section count. A drawer saves room on compact screens and a collapsible pane appears from 840 dp on Android or 1,100 logical points on desktop. Back or Escape dismisses a compact drawer. Ctrl+B toggles it and restores focus to the opener on dismissal. Notes has a focused list/editor. Codes shows live values with Copy code. Generator remains a full page.
 
 ## Folder browsing
 

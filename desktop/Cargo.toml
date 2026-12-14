@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/cairn-core", "crates/cairn-desktop"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.7.0-rc.1"
 edition = "2021"
 license = "MIT"
 

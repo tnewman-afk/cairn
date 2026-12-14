@@ -65,6 +65,8 @@ pub struct NoteDraft {
     pub id: String,
     /// Put the cursor in the title on the first frame, for a fresh note.
     pub focus_title: bool,
+    pub fresh: bool,
+    pub words: usize,
     pub title: String,
     pub body: String,
     pub dirty_at: Option<Instant>,
@@ -135,6 +137,7 @@ pub enum Modal {
 }
 
 pub enum Action {
+    TrashNote(String),
     DeletePermanently(String),
     DeleteFolder(String),
     ExportCsv,
@@ -150,6 +153,7 @@ pub enum Nav {
     Pane(Pane),
     Destination(String),
     Note(Option<String>),
+    NewNote,
 }
 
 pub enum TextAction {
@@ -247,6 +251,15 @@ pub struct App {
     pub draft: Option<Draft>,
     pub note: Option<NoteDraft>,
     pub query: String,
+    pub sections_open: bool,
+    pub compact_drawer: bool,
+    pub focus_sections: bool,
+    pub focus_toggle: bool,
+    pub focus_search: bool,
+    pub last_section: String,
+    pub pinned_only: bool,
+    pub alphabetical: bool,
+    pub reading_size: f32,
     pub folder_query: String,
     pub revealed: HashMap<String, Instant>,
     pub modal: Option<Modal>,
@@ -261,8 +274,11 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> App {
-        theme::install(&cc.egui_ctx);
-        let paths = Paths::locate();
+        Self::with_paths(cc.egui_ctx.clone(), Paths::locate())
+    }
+
+    fn with_paths(ctx: egui::Context, paths: Paths) -> App {
+        theme::install(&ctx);
         let settings = Settings::load(&paths);
         let (sync_tx, sync_rx) = mpsc::channel();
         let (work_tx, work_rx) = mpsc::channel();
@@ -276,7 +292,7 @@ impl App {
             sync_tx,
             work_tx,
             work_rx,
-            ctx: cc.egui_ctx.clone(),
+            ctx,
             gate: Gate::default(),
             setup: crate::setup_ui::SetupUi::new(),
             page: Page::Vault("login".into()),
@@ -285,6 +301,15 @@ impl App {
             draft: None,
             note: None,
             query: String::new(),
+            sections_open: true,
+            compact_drawer: false,
+            focus_sections: false,
+            focus_toggle: false,
+            focus_search: false,
+            last_section: "login".into(),
+            pinned_only: false,
+            alphabetical: false,
+            reading_size: 17.0,
             folder_query: String::new(),
             revealed: HashMap::new(),
             modal: None,
@@ -342,6 +367,9 @@ impl App {
     }
 
     pub fn go(&mut self, page: Page) {
+        if !self.flush_drafts(true) {
+            return;
+        }
         if self.page != page {
             self.history.push(self.page.clone());
             if self.history.len() > 50 {
@@ -349,17 +377,30 @@ impl App {
             }
         }
         self.leave_page();
+        if let Page::Vault(section) = &page {
+            self.last_section = section.clone();
+        }
         self.page = page;
     }
 
     pub fn back(&mut self) {
+        if self.note.is_some() {
+            self.flush_drafts(true);
+            return;
+        }
         if self.pane != Pane::Empty
             && matches!(self.page, Page::Vault(_) | Page::Codes | Page::Folder(_))
         {
             self.close_pane();
             return;
         }
-        if let Some(p) = self.history.pop() {
+        if !self.history.is_empty()
+            && self.flush_drafts(true)
+            && let Some(p) = self.history.pop()
+        {
+            if let Page::Vault(section) = &p {
+                self.last_section = section.clone();
+            }
             self.leave_page();
             self.page = p;
         }
@@ -371,44 +412,32 @@ impl App {
         self.revealed.clear();
         self.query.clear();
         self.pane = Pane::Empty;
-        self.flush_drafts(true);
+        self.compact_drawer = false;
+        self.focus_sections = false;
+        self.focus_search = false;
     }
 
     pub fn close_pane(&mut self) {
         self.revealed.clear();
-        self.flush_drafts(true);
-        self.pane = Pane::Empty;
+        if self.flush_drafts(true) {
+            self.pane = Pane::Empty;
+        }
     }
 
     /// Saves pending non-password edits. With `close`, also ends the editors.
-    pub fn flush_drafts(&mut self, close: bool) {
+    pub fn flush_drafts(&mut self, close: bool) -> bool {
         let shared = self.shared.clone();
         let mut g = shared.lock().unwrap();
         let Some(v) = g.as_mut() else {
             self.draft = None;
             self.note = None;
-            return;
+            return true;
         };
-        if self
-            .draft
-            .as_ref()
-            .map(|d| d.dirty_at.is_some())
-            .unwrap_or(false)
-        {
-            self.save_draft(v, false);
+        if self.draft.as_ref().is_some_and(|d| d.dirty_at.is_some()) && !self.save_draft(v, false) {
+            return false;
         }
-        if let Some(n) = self.note.as_mut()
-            && n.dirty_at.is_some()
-            && let Some(mut existing) = v.find(&n.id).cloned()
-        {
-            existing.title = n.title.clone();
-            existing.body = n.body.clone();
-            existing.modified = cairn_core::note::now_ms();
-            n.dirty_at = None;
-            let _ = v.upsert(existing);
-            if let Some(h) = &self.hub {
-                h.local_changed();
-            }
+        if !self.flush_note_now(v) {
+            return false;
         }
         if close {
             if let Some(d) = self.draft.take() {
@@ -421,6 +450,7 @@ impl App {
                 h.sync_now();
             }
         }
+        true
     }
 
     /// True when a password edit is waiting for a decision; shows the dialog.
@@ -448,13 +478,47 @@ impl App {
                     return;
                 }
                 self.close_pane();
+                if self.pane != Pane::Empty {
+                    return;
+                }
                 if let Pane::Edit(id) = &p {
                     self.start_edit(id);
                 }
                 self.pane = p;
             }
+            Nav::NewNote => {
+                if !self.flush_drafts(true) {
+                    return;
+                }
+                let shared = self.shared.clone();
+                let mut guard = shared.lock().unwrap();
+                let Some(v) = guard.as_mut() else {
+                    return;
+                };
+                if v.notes.len() >= cairn_core::codec::MAX_NOTES {
+                    self.notice(
+                        "Notebook is full",
+                        "Free space in Trash before creating another note.",
+                    );
+                    return;
+                }
+                let id = Note::new("note").id.clone();
+                v.busy.insert(id.clone());
+                self.note = Some(NoteDraft {
+                    id,
+                    fresh: true,
+                    focus_title: true,
+                    words: 0,
+                    title: String::new(),
+                    body: String::new(),
+                    dirty_at: None,
+                    status: "New note".into(),
+                });
+            }
             Nav::Note(id) => {
-                self.flush_drafts(true);
+                if !self.flush_drafts(true) {
+                    return;
+                }
                 if let Some(id) = id {
                     self.open_note(&id);
                 }
@@ -483,6 +547,8 @@ impl App {
         let Some(n) = v.find(id) else { return };
         let draft = NoteDraft {
             id: id.into(),
+            fresh: false,
+            words: crate::notes::words(&n.body),
             focus_title: n.title.is_empty() && n.body.is_empty(),
             title: n.title.clone(),
             body: n.body.clone(),
@@ -505,7 +571,7 @@ impl App {
         let totp = n.field("totp").to_string();
         if !totp.is_empty() && cairn_core::totp::Totp::parse(&totp).is_err() {
             d.status = "Not saved: check the authenticator secret/settings.".into();
-            d.dirty_at = None;
+            d.dirty_at = Some(Instant::now());
             return false;
         }
         n.modified = cairn_core::note::now_ms();
@@ -525,6 +591,7 @@ impl App {
                 true
             }
             Err(_) => {
+                d.dirty_at = Some(Instant::now());
                 d.status = "Not saved. Check storage or shorten this item.".into();
                 false
             }
@@ -533,19 +600,43 @@ impl App {
 
     pub fn lock(&mut self) {
         self.cancel_setup();
-        self.flush_drafts(true);
+        let saved = self.flush_drafts(true);
+        self.note = None;
+        self.draft = None;
+        self.toast = None;
+        self.compact_drawer = false;
+        self.focus_search = false;
+        self.focus_sections = false;
+        self.focus_toggle = false;
+        self.last_section = "login".into();
+        self.alphabetical = false;
+        self.pinned_only = false;
+        // TextEdit undo histories are scoped to the unlocked session.
+        self.ctx.memory_mut(|memory| {
+            if let Some(id) = memory.focused() {
+                memory.surrender_focus(id);
+            }
+            memory.data.clear();
+        });
         if let Some(h) = self.hub.take() {
             h.stop();
         }
         self.modal = None;
         self.revealed.clear();
         self.pane = Pane::Empty;
+        self.page = Page::Notes;
         self.history.clear();
         self.query.clear();
         self.folder_query.clear();
         self.generator.output.zeroize();
         *self.shared.lock().unwrap() = None;
         self.gate = Gate {
+            error: if saved {
+                String::new()
+            } else {
+                "The last edit could not be saved before locking. The previous saved vault remains."
+                    .into()
+            },
             failures: self.gate.failures,
             retry_after: self.gate.retry_after,
             ..Gate::default()
@@ -808,18 +899,13 @@ impl App {
         let item_due = self
             .draft
             .as_ref()
-            .map(|d| due(&d.dirty_at))
-            .unwrap_or(false);
+            .is_some_and(|d| due(&d.dirty_at) && !d.status.starts_with("Not saved"));
         let note_due = self
             .note
             .as_ref()
-            .map(|n| due(&n.dirty_at))
-            .unwrap_or(false);
+            .is_some_and(|n| due(&n.dirty_at) && !n.status.starts_with("Not saved"));
         if item_due || note_due {
             self.flush_drafts(false);
-            if let Some(n) = self.note.as_mut() {
-                n.status = "Saved on this computer".into();
-            }
         }
         let now = Instant::now();
         self.revealed
@@ -861,6 +947,14 @@ impl App {
                     },
                     colour,
                 );
+                if resp.has_focus() {
+                    ui.painter().rect_stroke(
+                        rect,
+                        18.0,
+                        egui::Stroke::new(2.0, GREEN),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 resp.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::Button, true, active, *label)
@@ -880,10 +974,7 @@ impl App {
             "Codes" => Page::Codes,
             "Tools" => Page::Tools,
             "Settings" => Page::Settings,
-            _ => Page::Vault(match &self.page {
-                Page::Vault(s) => s.clone(),
-                _ => "login".into(),
-            }),
+            _ => Page::Vault(self.last_section.clone()),
         };
         self.go(page);
     }
@@ -899,7 +990,9 @@ impl App {
                 if title != "Settings" && theme::small(ui, "Settings").clicked() {
                     self.deferred.push(Deferred::Nav(Nav::Go(Page::Settings)));
                 }
-                if let Some(h) = &self.hub {
+                if ui.available_width() > 145.0
+                    && let Some(h) = &self.hub
+                {
                     let status = h.status();
                     let live = status.iter().filter(|p| p.connected).count();
                     if !status.is_empty() {
@@ -923,7 +1016,9 @@ impl App {
                 }
             });
         });
-        theme::muted(ui, subtitle);
+        if !subtitle.is_empty() {
+            theme::muted(ui, subtitle);
+        }
         ui.add_space(12.0);
     }
 
@@ -983,17 +1078,12 @@ impl App {
                         } else if existing {
                             "Enter your password to open Cairn."
                         } else {
-                            "Cairn encrypts your notes on this computer. Choose a long, unique password: it cannot be reset."
+                            "Use at least 12 characters. Choose a unique password you can remember. It cannot be reset."
                         },
                         16.0,
                         MUTED,
                     );
                     ui.add_space(20.0);
-                    if creating {
-                        if theme::full(ui,"Use an existing vault",true).clicked(){self.setup.joining=true;self.gate.password.zeroize();self.gate.confirm.zeroize();}
-                        theme::text(ui,"Transfer from a phone or computer and keep its existing password. Or create a new vault below.",14.0,MUTED);
-                        ui.add_space(12.0);
-                    }
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let r = theme::input(ui, &mut self.gate.password, "Password", true, 1024);
                     if !self.gate.focused {
@@ -1004,7 +1094,12 @@ impl App {
                     if creating {
                         ui.add_space(4.0);
                         let c = theme::input(ui, &mut self.gate.confirm, "Confirm password", true, 1024);
-                        submit |= enter && (c.lost_focus() || c.has_focus());
+                        if submit {
+                            c.request_focus();
+                            submit = false;
+                        } else {
+                            submit = enter && (c.lost_focus() || c.has_focus());
+                        }
                     }
                     ui.add_space(4.0);
                     if !self.gate.error.is_empty() {
@@ -1017,21 +1112,8 @@ impl App {
                         self.submit_gate(creating);
                     }
                     ui.add_space(16.0);
-                    if creating {
-                        theme::line(ui);
-                        ui.add_space(16.0);
-                        theme::text(ui, "Moving from your phone?", 15.0, INK);
-                        ui.add_space(6.0);
-                        if theme::full(ui, "Open encrypted backup", false).clicked()
-                            && let Some(bytes) = pick_cairn_file() {
-                                self.gate.importing = Some(bytes);
-                            }
-                        theme::text(
-                            ui,
-                            "Or create a notebook here, then pair this computer with your phone in Settings > Devices and sync.",
-                            13.0,
-                            MUTED,
-                        );
+                    if creating && !self.gate.busy && theme::full(ui, "Back to setup", false).clicked() {
+                        self.gate = Gate { failures: self.gate.failures, retry_after: self.gate.retry_after, ..Gate::default() };
                     }
                     if importing && theme::full(ui, "Cancel restore", false).clicked() {
                         self.cancel_setup();
@@ -1043,7 +1125,7 @@ impl App {
                         if creating {
                             "Keep your password somewhere safe. Losing it means losing access to your notes."
                         } else {
-                            "Cairn locks when the computer locks, when minimised, and after a few idle minutes."
+                            "Cairn locks with your computer and according to your idle and minimise settings."
                         },
                         13.0,
                         MUTED,
@@ -1053,7 +1135,7 @@ impl App {
         });
     }
 
-    fn submit_gate(&mut self, creating: bool) {
+    pub(crate) fn submit_gate(&mut self, creating: bool) {
         if let Some(t) = self.gate.retry_after
             && Instant::now() < t
         {
@@ -1103,6 +1185,96 @@ impl App {
             });
             Work::Opened(opened, creating, ticket)
         });
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        let pressed = |k| ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, k));
+        if pressed(Key::L) {
+            self.lock();
+            return;
+        }
+        if self.modal.is_some() {
+            return;
+        }
+        if matches!(self.page, Page::Vault(_)) && pressed(Key::B) {
+            self.toggle_sections(ctx.content_rect().width() >= 1100.0);
+            return;
+        }
+        if self.compact_drawer {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if matches!(self.page, Page::Vault(_))
+                && self.sections_open
+                && ctx.content_rect().width() >= 1100.0
+                && self.pane == Pane::Empty
+            {
+                self.toggle_sections(true);
+            } else {
+                self.navigate(Nav::Back);
+            }
+            return;
+        }
+        for (index, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5]
+            .iter()
+            .enumerate()
+        {
+            if pressed(*key) {
+                self.navigate(Nav::Destination(DESTINATIONS[index].into()));
+                return;
+            }
+        }
+        if self.page == Page::Notes && pressed(Key::N) {
+            self.navigate(Nav::NewNote);
+        }
+        if self.note.is_some() && pressed(Key::S) {
+            self.flush_drafts(false);
+        }
+        if pressed(Key::F)
+            && matches!(
+                self.page,
+                Page::Notes | Page::Vault(_) | Page::Codes | Page::Folder(_)
+            )
+        {
+            let width = ctx.content_rect().width();
+            let dock = matches!(self.page, Page::Vault(_)) && self.sections_open && width >= 1100.0;
+            let list_hidden = if self.page == Page::Notes {
+                width < 1010.0
+            } else {
+                width < 910.0 || (dock && width < 1140.0)
+            };
+            if list_hidden {
+                if self.note.is_some() {
+                    self.navigate(Nav::Note(None));
+                } else if self.pane != Pane::Empty {
+                    self.navigate(Nav::Pane(Pane::Empty));
+                }
+            }
+            self.focus_search = true;
+        }
+    }
+
+    // Take egui's native selection output before eframe forwards it to the normal clipboard.
+    fn protect_selection(&mut self, ctx: &egui::Context) {
+        let mut selection = None;
+        ctx.output_mut(|output| {
+            output.commands.retain_mut(|cmd| {
+                if let egui::OutputCommand::CopyText(text) = cmd {
+                    selection = Some(Zeroizing::new(std::mem::take(text)));
+                    false
+                } else {
+                    true
+                }
+            });
+        });
+        if self.modal.is_none()
+            && self.unlocked()
+            && let Some(value) = selection
+            && !value.is_empty()
+        {
+            self.copy_secret(&value);
+        }
     }
 
     fn run_deferred(&mut self) {
@@ -1181,9 +1353,25 @@ impl eframe::App for App {
             platform::protect_window(frame);
             self.protected = true;
         }
+        self.draw(ui);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.lock();
+        self.clipboard.clear_now();
+    }
+}
+
+impl App {
+    fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.poll();
         self.security_checks(&ctx);
+        if self.unlocked() {
+            self.shortcuts(&ctx);
+        }
+        // Cut must never delete a selection before a cancelled or failed clipboard write.
+        ctx.input_mut(|i| i.events.retain(|event| !matches!(event, egui::Event::Cut)));
         let unlocked = self.unlocked();
         if unlocked {
             self.autosave();
@@ -1210,7 +1398,17 @@ impl eframe::App for App {
                     self.gate_ui(ui);
                 }
             });
+        self.protect_selection(&ctx);
         self.modals(&ctx);
+        // No secondary modal content should bypass the protected clipboard.
+        ctx.output_mut(|out| {
+            out.commands.retain(|cmd| {
+                !matches!(
+                    cmd,
+                    egui::OutputCommand::CopyText(_) | egui::OutputCommand::TextSelectionSettled(_)
+                )
+            })
+        });
         self.show_toast(&ctx);
         self.run_deferred();
         if let Some(wait) = self.clipboard.tick() {
@@ -1218,16 +1416,18 @@ impl eframe::App for App {
         }
         if self.unlocked() {
             // Codes count down and idle locking needs a clock even without input.
-            ctx.request_repaint_after(Duration::from_millis(1000));
+            let writing =
+                self.note
+                    .as_ref()
+                    .is_some_and(|n| n.dirty_at.is_some() && !n.status.starts_with("Not saved"))
+                    || self.draft.as_ref().is_some_and(|d| {
+                        d.dirty_at.is_some() && !d.status.starts_with("Not saved")
+                    });
+            ctx.request_repaint_after(Duration::from_millis(if writing { 200 } else { 1000 }));
         }
         if self.gate.busy {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.lock();
-        self.clipboard.clear_now();
     }
 }
 
@@ -1266,3 +1466,7 @@ pub fn date(ms: i64) -> String {
         .map(|t| t.to_offset(offset).format(&fmt).unwrap_or_default())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "interaction_tests.rs"]
+mod interaction_tests;

@@ -21,6 +21,10 @@ final class PasswordSuite {
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private String filter = "login", folder = "", query = "", detailId = "";
+  VaultDrawer drawer;
+  boolean sectionsExpanded = true;
+  private TextView results;
+  private int limit = 50;
   private String vaultSection = "login";
   private int screen = 1;
   private LinearLayout list;
@@ -67,6 +71,10 @@ final class PasswordSuite {
   }
 
   void onPageChange() {
+    drawer = null;
+    results = null;
+    list = null;
+    limit = 50;
     hideRevealed();
     secretMasks.clear();
     handler.removeCallbacksAndMessages(null);
@@ -493,33 +501,9 @@ final class PasswordSuite {
     showSection(vaultSection);
   }
 
-  private void sectionNavigation() {
-    String[] kinds = {
-      "login", "card", "identity", "document", "note", "custom", "favourites", "trash"
-    };
-    int columns = h.getResources().getConfiguration().screenWidthDp >= 800 ? 8 : 4;
-    for (int r = 0; r < kinds.length / columns; r++) {
-      LinearLayout row = h.row();
-      for (int j = r * columns; j < r * columns + columns; j++) {
-        String section = kinds[j];
-        Button tab =
-            h.button(sectionTitle(section), filter.equals(section), () -> showSection(section));
-        tab.setTextSize(11);
-        tab.setPadding(h.dp(2), h.dp(4), h.dp(2), h.dp(4));
-        tab.setMinWidth(0);
-        tab.setMinimumWidth(0);
-        tab.setMinHeight(h.dp(44));
-        tab.setMinimumHeight(h.dp(44));
-        tab.setSelected(filter.equals(section));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        if (j % columns != columns - 1) params.rightMargin = h.dp(4);
-        row.addView(tab, params);
-      }
-      h.root.addView(row);
-      h.gap(h.root, 4);
-    }
-    h.gap(h.root, 12);
-  }
+  private static final String[] SECTIONS = {
+    "all", "favourites", "login", "card", "identity", "document", "note", "custom", "trash"
+  };
 
   void showSection(String section) {
     if (!h.isUnlocked() || !flush()) return;
@@ -529,35 +513,30 @@ final class PasswordSuite {
       query = "";
     }
     filter = section;
-    if (!section.equals("authenticator") && !section.equals("all")) vaultSection = section;
+    if (!section.equals("authenticator")) vaultSection = section;
     h.managerMode();
     h.startPage();
     screen = 1;
     boolean codes = section.equals("authenticator");
-    h.appHeader(
-        h.root,
-        codes ? "Authenticator" : "Vault",
-        codes ? "Verification codes, ready to copy" : "Everything important, easy to find");
-    if (!codes) {
-      sectionNavigation();
-      h.root.addView(h.heading(sectionTitle(section), 25));
-    }
-    long count = h.notes.stream().filter(n -> inSection(n, section)).count();
-    h.root.addView(
-        h.text(
-            count + (count == 1 ? " item" : " items") + " · encrypted on this phone",
-            12,
-            MainActivity.MUTED));
-    h.gap(h.root, 10);
+    if (codes || !h.shortWide())
+      h.appHeader(h.root, codes ? "Authenticator" : "Vault", "");
+    LinearLayout panel = h.column();
+    if (codes) h.root.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1));
+    else drawer = new VaultDrawer(h, panel, section, SECTIONS, this::sectionTitle,
+        s -> (int) h.notes.stream().filter(n -> inSection(n, s)).count(),
+        this::showSection, sectionsExpanded);
+    results = h.text("", 13, MainActivity.MUTED);
+    panel.addView(results);
+    h.gap(panel, 8);
     EditText search =
         h.input("Search " + sectionTitle(section).toLowerCase(Locale.ROOT), false, 240);
     search.setSingleLine(true);
     search.setText(query);
-    h.root.addView(search);
-    h.gap(h.root, 10);
+    h.searchRow(panel, search);
+    h.gap(panel, 10);
     if (!folder.isEmpty())
       h.fullButton(
-          h.root,
+          panel,
           "Folder: " + folder + " · clear",
           false,
           () -> {
@@ -567,16 +546,19 @@ final class PasswordSuite {
     ScrollView items = UiStyle.scrollArea(new ScrollView(h));
     list = h.column();
     items.addView(list);
-    h.root.addView(items, new LinearLayout.LayoutParams(-1, 0, 1));
+    panel.addView(items, new LinearLayout.LayoutParams(-1, 0, 1));
     render();
     search.addTextChangedListener(
         new MainActivity.SimpleWatcher() {
           public void afterTextChanged(Editable value) {
+            if (!h.isUnlocked() || list == null) return;
             query = value.toString();
+            limit = 50;
+            items.scrollTo(0, 0);
             render();
           }
         });
-    h.gap(h.root, 10);
+    h.gap(panel, 10);
     if (!section.equals("trash")) {
       String type = section.equals("authenticator") ? "login" : section;
       boolean typed = Arrays.asList(TYPES).contains(type);
@@ -585,7 +567,7 @@ final class PasswordSuite {
               ? "Add account"
               : typed ? "Add " + typeName(type).toLowerCase(Locale.ROOT) : "Add item";
       h.fullButton(
-          h.root,
+          panel,
           add,
           true,
           () -> {
@@ -615,11 +597,11 @@ final class PasswordSuite {
     secretMasks.clear();
     list.removeAllViews();
     List<Note> items = new ArrayList<>(h.notes);
-    items.sort(
+    items.sort(filter.equals("trash") ? Comparator.comparingLong((Note n) -> n.trashedAt).reversed() :
         Comparator.comparing((Note n) -> !n.pinned)
             .thenComparing(Comparator.comparingLong((Note n) -> n.modified).reversed()));
-    String q = query.toLowerCase(Locale.ROOT);
-    int matches = 0;
+    String[] terms = Search.terms(query);
+    int matches = 0, total = 0;
     for (Note n : items) {
       if (n.type.equals("folder")) continue;
       if (!inSection(n, filter)) continue;
@@ -634,14 +616,15 @@ final class PasswordSuite {
               + n.field("username")
               + " "
               + n.field("email");
-      if (!text.toLowerCase(Locale.ROOT).contains(q)) continue;
-      matches++;
+      total++;
+      if (!Search.matches(text, terms)) continue;
+      if (++matches > limit) continue;
       LinearLayout card = h.column();
       card.setPadding(h.dp(18), h.dp(18), h.dp(18), h.dp(18));
-      card.setBackground(h.shape(MainActivity.WHITE, MainActivity.LINE, 14));
+      card.setBackground(h.controlBackground(MainActivity.WHITE, MainActivity.LINE));
       card.addView(h.heading(displayName(n), 23));
       h.gap(card, 8);
-      String preview = typeName(n.type);
+      String preview = (n.pinned ? "★  " : "") + typeName(n.type);
       if (n.type.equals("login") && !n.field("username").isEmpty())
         preview += " · " + n.field("username");
       if (n.type.equals("card")) {
@@ -650,20 +633,34 @@ final class PasswordSuite {
       }
       if (filter.equals("authenticator")) codePreview(card, n);
       else card.addView(h.text(preview, 14, MainActivity.MUTED));
+      if (filter.equals("trash"))
+        card.addView(h.text("Deleted " + android.text.format.DateFormat.format("d MMM yyyy · HH:mm", n.trashedAt),
+            13, MainActivity.MUTED));
       if (!filter.equals("folder") && !n.folder.isEmpty())
         card.addView(h.text(n.folder, 12, MainActivity.MUTED));
       card.setFocusable(true);
-      card.setContentDescription(displayName(n) + ", open item");
+      card.setContentDescription(displayName(n) + (n.pinned ? ", favourite" : "") + ", open item");
       card.setOnClickListener(v -> details(n.id));
       list.addView(card);
       h.gap(list, 12);
     }
+    if (results != null) results.setText(
+        (terms.length == 0 ? "" : matches + " of ") + total + (total == 1 ? " item" : " items")
+            + " · encrypted on this phone");
+    if (matches > limit) {
+      h.fullButton(list, "Show more items", false, () -> { limit += 50; render(); });
+    }
     if (matches == 0) {
-      list.addView(h.heading("No items here", 27));
-      h.gap(list, 12);
-      list.addView(
-          h.text(
-              "No matching items in this section. Use Add to create one.", 15, MainActivity.MUTED));
+      h.gap(list, 16);
+      list.addView(h.heading(terms.length > 0 ? "No matching items" : "No items here", 25));
+      h.gap(list, 8);
+      String help = terms.length > 0 ? "Try fewer words or clear your search."
+          : filter.equals("trash") ? "Deleted items will appear here for recovery."
+          : filter.equals("favourites") ? "Open an item and choose Add to favourites."
+          : filter.equals("folder") ? "Add existing items or create a new one in this folder."
+          : filter.equals("authenticator") ? "Add an account with an authenticator key."
+          : "Use Add to create the first item in this section.";
+      list.addView(h.text(help, 15, MainActivity.MUTED));
     }
   }
 
@@ -995,6 +992,8 @@ final class PasswordSuite {
       h.page.addView(h.noteDisplay(n.body.isEmpty() ? n.title : n.body));
       h.gap(h.page, 8);
       h.fullButton(h.page, "Copy note", false, () -> h.copyNote(n.title, n.body));
+      if (n.type.equals("note"))
+        h.fullButton(h.page, "Open in Notes", false, () -> h.showEditor(n));
     }
     if (!n.tags.isEmpty()) h.page.addView(h.text("Tags: " + n.tags, 14, MainActivity.MUTED));
     h.gap(h.page, 18);
@@ -1455,7 +1454,7 @@ final class PasswordSuite {
     EditText search = h.input("Search folders", false, 240);
     search.setSingleLine(true);
     search.setText(folderQuery);
-    h.root.addView(search);
+    h.searchRow(h.root, search);
     h.gap(h.root, 12);
     ScrollView scroll = UiStyle.scrollArea(new ScrollView(h));
     LinearLayout rows = h.column();
@@ -1522,7 +1521,7 @@ final class PasswordSuite {
     EditText search = h.input("Search in " + folderLabel(name), false, 240);
     search.setSingleLine(true);
     search.setText(query);
-    h.page.addView(search);
+    h.searchRow(h.page, search);
     h.gap(h.page, 12);
     list = h.column();
     h.page.addView(list);

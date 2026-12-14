@@ -39,7 +39,42 @@ public final class EmulatorChecks extends Instrumentation {
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       unlock();
       require(visible("Emulator note"), "Notes opens by default");
+      click("Emulator note");
+      setInput("Start writing…", "North path\nMeet at noon · café");
+      waitFor(() -> visible("6 words"), "Word count did not settle");
+      waitFor(() -> visible("Saved on this phone"), "Autosave did not finish");
+      capture("note-editor");
+      main(() -> {
+        EditText body = (EditText) views(activity.root).stream().filter(v -> v instanceof EditText
+            && "Start writing…".contentEquals(((EditText)v).getHint())).findFirst().orElseThrow();
+        body.requestFocus();
+        body.setSelection(0, 5);
+      });
+      sendKeySync(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON));
+      sendKeySync(new KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON));
+      waitForIdleSync();
+      main(() -> {
+        try {
+          java.lang.reflect.Field field = MainActivity.class.getDeclaredField("activeDialog");
+          field.setAccessible(true);
+          AlertDialog dialog = (AlertDialog)field.get(activity);
+          if (dialog == null) throw new AssertionError("Missing first-copy warning");
+          dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        } catch (ReflectiveOperationException ex) { throw new AssertionError(ex); }
+      });
+      waitFor(this::active, "Copy prompt did not close");
+      require(clipMatches("North"), "Ctrl+C sends only the selection with the sensitive flag");
+      click("Copy note");
+      require(clipMatches("North path\nMeet at noon · café"), "Copy note keeps line breaks and Unicode");
+      click("Done");
+      main(() -> activity.lockNow());
+      unlock();
+      click("Emulator note");
+      require(visible("Meet at noon"), "Edited note survives lock and unlock");
+      click("Done");
+      capture("notes-list");
       click("Settings");
+      require(visible("Keyboard shortcuts") && visible("Version "), "Settings shows shortcut help and version");
       back();
       require(
           unlocked() && visible("Emulator note"), "Back from Notes settings preserves the session");
@@ -57,6 +92,13 @@ public final class EmulatorChecks extends Instrumentation {
           "Phone has a persistent bottom navigation bar");
       for (String label : AppNavigation.LABELS)
         require(visible(label), label + " is directly accessible");
+      click("☰");
+      capture("vault-drawer");
+      systemKey(KeyEvent.KEYCODE_BACK);
+      waitFor(() -> activity.windowRoot.findViewWithTag("vault-sections").getVisibility()
+          == View.GONE, "Back closes the drawer");
+      require(visible("Add login"), "Drawer closes without leaving the section");
+      click("☰");
       click("Cards");
       require(
           visible("Daily debit card") && !visible("Email account"),
@@ -108,6 +150,7 @@ public final class EmulatorChecks extends Instrumentation {
       gestureBack();
       require(
           unlocked() && visible("Add login"), "Android edge Back gesture returns to vault home");
+      click("☰");
       click("Passwords");
       require(visible("Email account") && !visible("Daily debit card"), "Passwords excludes cards");
       click("Email account");
@@ -193,6 +236,7 @@ public final class EmulatorChecks extends Instrumentation {
           new String[] {
             "Identities", "Secure notes", "Documents", "Custom", "Codes", "Favourites", "Trash"
           }) {
+        if (!section.equals("Codes")) click("☰");
         click(section);
         require(unlocked() && visible(section), section + " opens as its own page");
         back();
@@ -258,6 +302,15 @@ public final class EmulatorChecks extends Instrumentation {
           "Landscape did not adapt to the navigation rail");
       require(unlocked() && visible("Emulator note"), "Rotation preserves the page and session");
       capture("landscape-rail");
+      click("Vault");
+      require(activity.windowRoot.findViewWithTag("vault-sections").getVisibility() == View.VISIBLE,
+          "Wide vault docks the section list");
+      capture("vault-wide");
+      click("☰");
+      require(activity.windowRoot.findViewWithTag("vault-sections").getVisibility() == View.GONE,
+          "Wide section list collapses");
+      capture("vault-wide-collapsed");
+      click("Notes");
       main(
           () ->
               activity.setRequestedOrientation(
@@ -304,6 +357,17 @@ public final class EmulatorChecks extends Instrumentation {
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  private boolean clipMatches(String expected) {
+    AtomicReference<Boolean> ok = new AtomicReference<>(false);
+    main(() -> {
+      ClipboardManager manager = activity.getSystemService(ClipboardManager.class);
+      ClipData clip = manager.getPrimaryClip();
+      ok.set(clip != null && expected.contentEquals(clip.getItemAt(0).getText())
+          && clip.getDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE"));
+    });
+    return ok.get();
   }
 
   private void seed() throws Exception {
@@ -417,7 +481,7 @@ public final class EmulatorChecks extends Instrumentation {
                                   && ((View) v.getParent()).isClickable())
                   .findFirst()
                   .orElseThrow(
-                      () -> new AssertionError("Missing control: " + text + "; " + screenText()));
+                      () -> new AssertionError("Missing control: " + text));
           View target = found.isClickable() ? found : (View) found.getParent();
           if (!target.performClick()) throw new AssertionError("Not clickable: " + text);
         });
@@ -474,14 +538,6 @@ public final class EmulatorChecks extends Instrumentation {
           }
         });
     if (failure.get() != null) throw new AssertionError("UI action failed", failure.get());
-  }
-
-  private String screenText() {
-    StringBuilder text = new StringBuilder("unlocked=" + activity.isUnlocked());
-    for (View v : views(activity.windowRoot))
-      if (v instanceof TextView && !(v instanceof EditText))
-        text.append(" | ").append(((TextView) v).getText());
-    return text.toString();
   }
 
   private void back() throws Exception {

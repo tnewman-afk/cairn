@@ -86,10 +86,12 @@ final class DeviceSetup implements SetupTransfer.Listener {
     h.fullButton(
         panel, "Connect over Wi-Fi", true, () -> connect(address.getText().toString().trim()));
     h.fullButton(panel, "Connect over Bluetooth", false, () -> permission(this::chooseBluetooth));
+    ScrollView scroll = new ScrollView(h);
+    scroll.addView(panel);
     h.secureDialog(
         new AlertDialog.Builder(h)
             .setTitle("Use an existing vault")
-            .setView(panel)
+            .setView(scroll)
             .setNegativeButton("Cancel", (d, w) -> stop())
             .create());
   }

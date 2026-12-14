@@ -1,15 +1,41 @@
 //! Notes: the notebook list and a distraction-free editor that saves after a short typing pause.
 
-use crate::app::{App, Deferred, Nav};
+use crate::app::{Action, App, Deferred, Modal, Nav};
 use crate::theme::{self, INK, LINE, MUTED};
 use crate::vault::Unlocked;
 use cairn_core::note::{self, Note};
 use eframe::egui::{self, Align, Layout, RichText, TextEdit, Ui, Vec2};
 use std::time::Instant;
 
+pub(crate) fn words(body: &str) -> usize {
+    body.split_whitespace()
+        .filter(|s| s.chars().any(char::is_alphanumeric))
+        .count()
+}
+
+fn preview(body: &str, terms: &[&str]) -> String {
+    let start = if body.len() > 160 && !terms.is_empty() {
+        let lower = body.to_lowercase();
+        terms
+            .iter()
+            .find_map(|term| lower.find(term))
+            .map(|byte| lower[..byte].chars().count().saturating_sub(28))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let text: String = body.chars().skip(start).take(180).collect();
+    let excerpt = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if start > 0 {
+        format!("…{excerpt}")
+    } else {
+        excerpt
+    }
+}
+
 impl App {
     pub fn notes_page(&mut self, ui: &mut Ui, v: &mut Unlocked) {
-        self.header(ui, "Notes", "Your private notebook");
+        self.header(ui, "Notes", "");
         let h = ui.available_height();
         let wide = ui.available_width() >= 860.0;
         if wide {
@@ -41,7 +67,21 @@ impl App {
     }
 
     fn note_list(&mut self, ui: &mut Ui, v: &mut Unlocked) {
-        theme::input(ui, &mut self.query, "Search your notes", false, 240);
+        self.search(ui, "Search your notes");
+        ui.horizontal_wrapped(|ui| {
+            if theme::tab(ui, "Pinned", self.pinned_only)
+                .on_hover_text("Show pinned notes only")
+                .clicked()
+            {
+                self.pinned_only = !self.pinned_only;
+            }
+            if theme::small(ui, if self.alphabetical { "A–Z" } else { "Recent" })
+                .on_hover_text("Switch between title and last edit")
+                .clicked()
+            {
+                self.alphabetical = !self.alphabetical;
+            }
+        });
         ui.add_space(8.0);
         let q = self.query.to_lowercase();
         let open_id = self.note.as_ref().map(|n| n.id.clone()).unwrap_or_default();
@@ -51,8 +91,22 @@ impl App {
             .filter(|n| n.kind == "note" && n.trashed_at == 0)
             .collect();
         let any = !notes.is_empty();
-        notes.retain(|n| n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q));
-        notes.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.modified.cmp(&a.modified)));
+        let terms: Vec<_> = q.split_whitespace().collect();
+        notes.retain(|n| {
+            (!self.pinned_only || n.pinned)
+                && (terms.is_empty()
+                    || crate::items::matches(&format!("{} {}", n.title, n.body), &terms))
+        });
+        notes.sort_by(|a, b| {
+            b.pinned.cmp(&a.pinned).then_with(|| {
+                if self.alphabetical {
+                    a.title.to_lowercase().cmp(&b.title.to_lowercase())
+                } else {
+                    b.modified.cmp(&a.modified)
+                }
+            })
+        });
+        theme::muted(ui, &crate::items::plural(notes.len(), "note"));
         let mut open = None;
         egui::ScrollArea::vertical()
             .id_salt("notes")
@@ -75,7 +129,7 @@ impl App {
                         let preview: String = if body.trim().is_empty() {
                             "Start writing…".into()
                         } else {
-                            body.lines().take(2).collect::<Vec<_>>().join(" ")
+                            preview(body, &terms)
                         };
                         ui.add(
                             egui::Label::new(
@@ -112,7 +166,9 @@ impl App {
                     );
                     theme::text(
                         ui,
-                        if any {
+                        if self.pinned_only {
+                            "Turn off Pinned or pin a note to see it here."
+                        } else if any {
                             "Try a different word or clear the search."
                         } else {
                             "Choose New note to start writing."
@@ -126,16 +182,11 @@ impl App {
             self.deferred.push(Deferred::Nav(Nav::Note(Some(id))));
         }
         ui.add_space(8.0);
-        if theme::full(ui, "New note", true).clicked() {
-            if v.notes.len() >= cairn_core::codec::MAX_NOTES {
-                self.notice("Notebook is full", "Delete a note before creating another.");
-            } else {
-                let n = Note::new("note");
-                let id = n.id.clone();
-                if self.store(v, n) {
-                    self.deferred.push(Deferred::Nav(Nav::Note(Some(id))));
-                }
-            }
+        if theme::full(ui, "New note", true)
+            .on_hover_text("Ctrl+N")
+            .clicked()
+        {
+            self.deferred.push(Deferred::Nav(Nav::NewNote));
         }
     }
 
@@ -148,10 +199,9 @@ impl App {
             });
             return;
         };
-        let Some(stored) = v.find(&id).cloned() else {
-            self.note = None;
-            return;
-        };
+        let pinned = v.find(&id).is_some_and(|stored| stored.pinned);
+        let mut copy = None;
+        let mut save = false;
         let mut done = false;
         let mut pin = false;
         let mut delete = false;
@@ -159,24 +209,54 @@ impl App {
             ui.set_width(ui.available_width());
             ui.set_min_height(ui.available_height() - 46.0);
             let d = self.note.as_mut().unwrap();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.available_width() < 420.0 {
+                    ui.spacing_mut().button_padding.x = 8.0;
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                }
                 if theme::small(ui, "Done").clicked() {
                     done = true;
                 }
-                theme::text(ui, &d.status, 12.0, MUTED);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if theme::small(ui, "Delete").clicked() {
-                        delete = true;
-                    }
-                    if theme::small(ui, if stored.pinned { "Unpin" } else { "Pin" }).clicked() {
-                        pin = true;
-                    }
-                });
+                if theme::small(ui, "Copy note")
+                    .on_hover_text("Copy the body, or the title if the body is empty")
+                    .clicked()
+                {
+                    copy = Some(if d.body.is_empty() {
+                        d.title.clone()
+                    } else {
+                        d.body.clone()
+                    });
+                }
+                if theme::small(ui, if pinned { "Unpin" } else { "Pin" }).clicked() {
+                    pin = true;
+                }
+                if theme::small(ui, "Aa")
+                    .on_hover_text("Change reading size")
+                    .clicked()
+                {
+                    self.reading_size = if self.reading_size >= 23.0 {
+                        17.0
+                    } else {
+                        self.reading_size + 3.0
+                    };
+                }
+                if theme::small(ui, "Delete").clicked() {
+                    delete = true;
+                }
             });
-            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                let failed = d.status.starts_with("Not saved");
+                theme::text(ui, &d.status, 13.0, if failed { theme::RED } else { MUTED });
+                if failed && theme::small(ui, "Retry").clicked() {
+                    save = true;
+                }
+                theme::muted(ui, &crate::items::plural(d.words, "word"));
+            });
+            ui.add_space(8.0);
             let w = ui.available_width();
             let title = ui.add(
                 TextEdit::multiline(&mut d.title)
+                    .id(egui::Id::unique(("note-title", &id)))
                     .hint_text(RichText::new("Title").color(MUTED))
                     .font(theme::serif(30.0))
                     .text_color(INK)
@@ -197,15 +277,15 @@ impl App {
             ui.add_space(8.0);
             let mut body_changed = false;
             egui::ScrollArea::vertical()
-                .id_salt("note-body")
+                .id_salt(("body-scroll", &id))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let rows = ((ui.available_height() / 26.0) as usize).max(8);
-                    let mut job_font = theme::sans(17.0);
-                    job_font.size = 17.0;
+                    let job_font = theme::sans(self.reading_size);
                     body_changed = ui
                         .add(
                             TextEdit::multiline(&mut d.body)
+                                .id(egui::Id::unique(("note-body", &id)))
                                 .hint_text(RichText::new("Start writing…").color(MUTED))
                                 .font(job_font)
                                 .text_color(INK)
@@ -216,27 +296,36 @@ impl App {
                         )
                         .changed();
                 });
+            if body_changed {
+                d.words = words(&d.body);
+            }
             if title.changed() || body_changed {
                 d.dirty_at = Some(Instant::now());
                 d.status = "Saving…".into();
             }
         });
+        if let Some(text) = copy {
+            self.copy_secret(&text);
+        }
+        if (save || pin) && !self.flush_note_now(v) {
+            return;
+        }
         if pin {
-            self.flush_note_now(v);
             if let Some(mut n) = v.find(&id).cloned() {
                 n.pinned = !n.pinned;
+                n.modified = note::now_ms();
                 self.store(v, n);
+            } else {
+                self.toast("Write something before pinning this note.");
             }
         }
         if delete {
-            self.flush_note_now(v);
-            if let Some(mut n) = v.find(&id).cloned() {
-                n.trashed_at = note::now_ms();
-                if self.store(v, n) {
-                    self.toast("Moved to Trash in the Vault.");
-                    self.deferred.push(Deferred::Nav(Nav::Note(None)));
-                }
-            }
+            self.modal = Some(Modal::Confirm {
+                title: "Move this note to Trash?".into(),
+                message: "You can restore the note from Vault → Trash.".into(),
+                confirm: "Move to Trash".into(),
+                action: Action::TrashNote(id),
+            });
         }
         if done {
             self.deferred.push(Deferred::Nav(Nav::Note(None)));
@@ -244,21 +333,55 @@ impl App {
     }
 
     /// Saves the open note while the vault guard is already held.
-    fn flush_note_now(&mut self, v: &mut Unlocked) {
-        let Some(d) = self.note.as_mut() else { return };
-        if d.dirty_at.take().is_none() {
-            return;
+    pub fn flush_note_now(&mut self, v: &mut Unlocked) -> bool {
+        let Some(d) = self.note.as_mut() else {
+            return true;
+        };
+        if d.dirty_at.is_none() {
+            return true;
         }
-        if let Some(mut n) = v.find(&d.id).cloned() {
-            n.title = d.title.clone();
-            n.body = d.body.clone();
-            n.modified = note::now_ms();
-            if v.upsert(n).is_ok() {
-                d.status = "Saved on this computer".into();
-                if let Some(h) = &self.hub {
-                    h.local_changed();
-                }
-            }
+        if d.fresh && d.title.trim().is_empty() && d.body.trim().is_empty() {
+            d.status = "New note".into();
+            d.dirty_at = None;
+            return true;
         }
+        let mut n = if d.fresh {
+            let mut n = Note::new("note");
+            n.id = d.id.clone();
+            n
+        } else if let Some(n) = v.find(&d.id) {
+            n.clone()
+        } else {
+            d.status = "Not saved. The original note is unavailable.".into();
+            return false;
+        };
+        n.title = d.title.clone();
+        n.body = d.body.clone();
+        n.modified = note::now_ms();
+        if v.upsert(n).is_err() {
+            d.status = "Not saved. Check storage or shorten this note.".into();
+            return false;
+        }
+        d.fresh = false;
+        d.dirty_at = None;
+        d.status = "Saved on this computer".into();
+        if let Some(h) = &self.hub {
+            h.local_changed();
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excerpt_finds_body_hits_and_preserves_character_boundaries() {
+        let content = format!("{}\nBridge café", "日".repeat(300));
+        let hit = preview(&content, &["café"]);
+        assert!(hit.contains("Bridge café") && hit.starts_with('…'));
+        assert!(preview(&content, &[]).chars().count() <= 180);
+        assert_eq!(words("  café   ·  東京\nthree"), 3);
     }
 }

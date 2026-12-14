@@ -29,14 +29,19 @@ impl App {
                 self.settings.save(&self.paths);
             }
             theme::section_label(ui, "SYNC");
-            if theme::action_row(ui, "Devices and sync", "Pair your phone and other computers on this Wi-Fi").clicked() {
+            if theme::action_row(ui, "Devices and sync", "Pair devices and manage local connections").clicked() {
                 self.deferred.push(Deferred::Nav(Nav::Go(Page::Devices)));
             }
             theme::section_label(ui, "SECURITY");
             if theme::action_row(ui, "Change master password", "Verify your current password first").clicked() {
                 self.verify("Verify master password", AfterVerify::ChangeMaster);
             }
+            theme::section_label(ui, "KEYBOARD SHORTCUTS");
+            theme::text(ui, "Ctrl+1–5   Switch pages     ·     Ctrl+L   Lock     ·     Esc   Go back", 14.0, INK);
+            theme::text(ui, "Ctrl+B   Toggle sections     ·     Ctrl+F   Search the list", 14.0, INK);
+            theme::text(ui, "In Notes     Ctrl+N   New note     ·     Ctrl+S   Save     ·     Ctrl+C   Copy selection", 14.0, INK);
             theme::section_label(ui, "ABOUT CAIRN");
+            theme::muted(ui, concat!("Version ", env!("CARGO_PKG_VERSION")));
             if theme::action_row(ui, "Open-source licences", "Libraries, fonts and acknowledgements").clicked() {
                 self.modal = Some(Modal::Licences);
             }
@@ -47,8 +52,8 @@ impl App {
             ui.add_space(14.0);
             theme::text(
                 ui,
-                "Encrypted on this device. Sync only talks to devices you paired, on your local network, through an encrypted channel. \
-                 Cairn locks when the computer locks, when minimised and after idle minutes.",
+                "Encrypted on this device. Sync only talks to devices you paired, through an encrypted local connection. \
+                 Cairn locks with your computer and according to your idle and minimise settings.",
                 13.0,
                 MUTED,
             );

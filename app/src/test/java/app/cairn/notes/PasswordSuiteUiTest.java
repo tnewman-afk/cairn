@@ -21,7 +21,7 @@ import org.robolectric.annotation.*;
 import org.robolectric.shadows.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 35, qualifiers = "w393dp-h852dp-xxhdpi")
+@Config(shadows = HostAtomicFile.class, sdk = 35, qualifiers = "w393dp-h852dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class PasswordSuiteUiTest {
@@ -94,6 +94,13 @@ public class PasswordSuiteUiTest {
     (target.isClickable() ? target : (View) target.getParent()).performClick();
   }
 
+  private void clickSection(String section) {
+    View pane = root().findViewWithTag("vault-sections");
+    assertNotNull(pane);
+    if (pane.getVisibility() != View.VISIBLE) click("☰");
+    click(section);
+  }
+
   private boolean atPasswords() {
     return views(root()).stream()
         .anyMatch(
@@ -134,7 +141,7 @@ public class PasswordSuiteUiTest {
           note.type.equals("card")
               ? "Cards"
               : note.type.equals("login") ? "Passwords" : "Secure notes";
-      click(section);
+      clickSection(section);
     }
     View v =
         views(root()).stream()
@@ -161,6 +168,151 @@ public class PasswordSuiteUiTest {
   }
 
   @Test
+  public void selectionAndCopyAreLimitedToNoteFields() {
+    open("Weekend plans");
+    EditText body = inputByHint("Start writing…");
+    body.setSelection(5, 0);
+    assertTrue(body.onTextContextMenuItem(android.R.id.copy));
+    dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    ClipboardManager cm = a.getSystemService(ClipboardManager.class);
+    assertFalse(cm.hasPrimaryClip());
+    body.setSelection(0, 5);
+    assertTrue(body.onTextContextMenuItem(android.R.id.copy));
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    assertTrue("Train".contentEquals(cm.getPrimaryClip().getItemAt(0).getText()));
+    assertTrue(cm.getPrimaryClipDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE"));
+    assertFalse(body.onTextContextMenuItem(android.R.id.cut));
+    assertFalse(body.onTextContextMenuItem(android.R.id.shareText));
+    assertFalse(a.input("Password", true, 40).onTextContextMenuItem(android.R.id.copy));
+    click("Done");
+    suite();
+    clickSection("Secure notes");
+    open("Weekend plans");
+    TextView display = (TextView) views(root()).stream().filter(v -> v instanceof TextView
+        && ((TextView)v).isTextSelectable() && "Train at 9.30".contentEquals(((TextView)v).getText()))
+        .findFirst().orElseThrow();
+    android.text.Selection.setSelection((android.text.Spannable)display.getText(), 6, 8);
+    assertTrue(display.onTextContextMenuItem(android.R.id.copy));
+    assertTrue("at".contentEquals(cm.getPrimaryClip().getItemAt(0).getText()));
+    click("Edit");
+    inputByHint("Notes").setText("Edited\nline two");
+    click("Copy note");
+    assertTrue("Edited\nline two".contentEquals(cm.getPrimaryClip().getItemAt(0).getText()));
+  }
+
+  @Test
+  public void drawerSearchShortcutsAndEmptyStates() {
+    suite();
+    clickSection("All items");
+    assertTrue(visible("3 items"));
+    assertTrue(visible("Everyday card"));
+    EditText search = inputByHint("Search all items");
+    search.setText(" PERSON    account ");
+    assertTrue(visible("1 of 3"));
+    assertFalse(visible("Everyday card"));
+    search.setText("credential-42");
+    assertTrue(visible("No matching items"));
+    views(root()).stream().filter(v -> "Clear search".equals(v.getContentDescription()))
+        .findFirst().orElseThrow().performClick();
+    assertTrue(visible("Everyday card"));
+    clickSection("Trash");
+    assertTrue(visible("Deleted items will appear"));
+    clickSection("Favourites");
+    assertTrue(visible("Open an item and choose"));
+    KeyEvent hotkey = new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B, 0, KeyEvent.META_CTRL_ON);
+    assertTrue(a.onKeyShortcut(KeyEvent.KEYCODE_B, hotkey));
+    assertEquals(View.VISIBLE, root().findViewWithTag("vault-sections").getVisibility());
+    a.onBackPressed();
+    assertTrue(root().findViewWithTag("vault-toggle").hasFocus());
+    assertTrue(a.onKeyShortcut(KeyEvent.KEYCODE_3, hotkey));
+    assertTrue(visible("New note"));
+  }
+
+  @Test
+  public void noteToolsAndQueryAreSessionOnly() throws Exception {
+    inputByHint("Search your notes").setText("TRAIN weekend");
+    open("Weekend plans");
+    assertTrue(visible("3 words"));
+    float size = inputByHint("Start writing…").getTextSize();
+    click("Aa");
+    assertTrue(size < inputByHint("Start writing…").getTextSize());
+    click("Done");
+    assertTrue("TRAIN weekend".contentEquals(inputByHint("Search your notes").getText()));
+    click("Pinned");
+    assertFalse(visible("Weekend plans"));
+    click("All notes");
+    click("Recent");
+    assertTrue(visible("A–Z"));
+    a.lockNow();
+    unlock();
+    assertEquals(0, inputByHint("Search your notes").length());
+    assertTrue(visible("Recent"));
+    assertTrue(Search.excerpt("x".repeat(260) + "train", Search.terms("Train")).contains("train"));
+    assertEquals(3, Search.words("  café  東京\nthree "));
+  }
+
+  @Test
+  public void notesLinkAndTrashKeepTheFinalUnsavedEdit() {
+    suite();
+    clickSection("Secure notes");
+    open("Weekend plans");
+    click("Open in Notes");
+    inputByHint("Start writing…").setText("Last change before moving");
+    click("Delete");
+    dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    ShadowLooper.idleMainLooper();
+    assertFalse(visible("Weekend plans"));
+    click("Vault");
+    clickSection("Trash");
+    assertTrue(visible("Deleted "));
+    open("Weekend plans");
+    click("Restore item");
+    assertTrue(visible("Last change before moving"));
+  }
+
+  @Test
+  public void narrowLargeTextKeepsDrawerAndEditorUsable() {
+    android.content.res.Configuration config =
+        new android.content.res.Configuration(a.getResources().getConfiguration());
+    config.fontScale = 1.5f;
+    config.screenWidthDp = 320;
+    a.getResources().updateConfiguration(config, a.getResources().getDisplayMetrics());
+    suite();
+    click("☰");
+    View panel = root().findViewWithTag("vault-sections");
+    assertEquals(View.VISIBLE, panel.getVisibility());
+    View node = views(panel).stream().filter(v -> v.getContentDescription() != null &&
+        v.getContentDescription().toString().startsWith("Passwords,")).findFirst().orElseThrow();
+    assertTrue(node.isSelected() && node.isFocusable());
+    assertTrue(node.getMinimumHeight() >= a.dp(48));
+    a.onBackPressed();
+    click("Notes");
+    open("Weekend plans");
+    assertTrue(visible("Copy note"));
+    assertTrue(inputByHint("Start writing…").getTextSize() >= a.dp(18));
+  }
+
+  @Test
+  public void longListsLoadInBatches() {
+    for (int k = 0; k < 60; k++) {
+      Note n = new Note();
+      n.title = "Sample " + k;
+      a.notes.add(n);
+    }
+    a.showNotes();
+    assertTrue(visible("Show more notes"));
+    click("Show more notes");
+    assertFalse(visible("Show more notes"));
+    suite();
+    clickSection("All items");
+    assertTrue(visible("Show more items"));
+    click("Show more items");
+    assertFalse(visible("Show more items"));
+  }
+
+  @Test
   public void singleLineSecretFieldsKeepPasswordMask() {
     EditText p = a.input("Secret", true, 100);
     p.setSingleLine(true);
@@ -182,7 +334,12 @@ public class PasswordSuiteUiTest {
     assertTrue(visible("Weekend plans"));
     assertFalse(visible("Everyday card"));
     suite();
+    assertEquals(View.GONE, root().findViewWithTag("vault-sections").getVisibility());
+    click("☰");
+    assertEquals(View.VISIBLE, root().findViewWithTag("vault-sections").getVisibility());
     assertTrue(visible("Cards"));
+    a.onBackPressed();
+    assertTrue(atPasswords());
     assertFalse(visible("Everyday card"));
     assertFalse(visible("Example!test-credential-42"));
     capture("password-suite");
@@ -756,7 +913,7 @@ public class PasswordSuiteUiTest {
       assertEquals("Import", preview.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
       preview.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
       ShadowLooper.idleMainLooper();
-      click("Passwords");
+      clickSection("Passwords");
       assertTrue(visible("Imported account"));
       assertFalse(visible("Imported!long-test-password"));
       assertTrue(
@@ -838,7 +995,7 @@ public class PasswordSuiteUiTest {
   @Test
   public void vaultTabRemembersItemTypeWithinSession() {
     suite();
-    click("Cards");
+    clickSection("Cards");
     click("Notes");
     click("Vault");
     assertTrue(visible("Everyday card"));

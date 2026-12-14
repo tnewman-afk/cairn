@@ -24,7 +24,7 @@ import org.robolectric.annotation.GraphicsMode.Mode;
 import org.robolectric.shadows.ShadowLooper;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 35, qualifiers = "w393dp-h852dp-xxhdpi")
+@Config(shadows = HostAtomicFile.class, sdk = 35, qualifiers = "w393dp-h852dp-xxhdpi")
 @GraphicsMode(Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class SecurityLifecycleTest {

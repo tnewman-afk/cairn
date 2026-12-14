@@ -13,14 +13,15 @@ use eframe::egui::{self, Align, Layout, RichText, Ui, Vec2};
 use std::time::Instant;
 use zeroize::Zeroizing;
 
-pub const SECTIONS: [&str; 8] = [
+pub const SECTIONS: [&str; 9] = [
+    "all",
+    "favourites",
     "login",
     "card",
     "identity",
     "document",
     "note",
     "custom",
-    "favourites",
     "trash",
 ];
 pub const TYPES: [&str; 6] = ["login", "card", "identity", "note", "document", "custom"];
@@ -83,6 +84,29 @@ pub fn folders(notes: &[Note]) -> Vec<String> {
     f
 }
 
+pub fn matches(text: &str, terms: &[&str]) -> bool {
+    if terms.is_empty() {
+        return true;
+    }
+    let lower = text.to_lowercase();
+    terms.iter().all(|term| lower.contains(term))
+}
+
+fn matches_item(n: &Note, terms: &[&str]) -> bool {
+    terms.is_empty()
+        || matches(
+            &format!(
+                "{} {} {} {} {}",
+                n.title,
+                n.folder,
+                n.tags,
+                n.field("username"),
+                n.field("email")
+            ),
+            terms,
+        )
+}
+
 enum ListKind<'a> {
     Section(&'a str),
     Codes,
@@ -91,7 +115,7 @@ enum ListKind<'a> {
 
 impl App {
     fn wide(ui: &Ui) -> bool {
-        ui.available_width() >= 860.0
+        ui.available_width() >= 760.0
     }
 
     /// Lays out a list and the current pane side by side, or one at a time on narrow windows.
@@ -130,20 +154,179 @@ impl App {
         }
     }
 
-    pub fn vault_page(&mut self, ui: &mut Ui, v: &mut Unlocked, section: &str) {
-        self.header(ui, "Vault", "Everything important, easy to find");
-        ui.horizontal_wrapped(|ui| {
-            for s in SECTIONS {
-                if theme::tab(ui, section_title(s), s == section).clicked() && s != section {
-                    self.deferred
-                        .push(Deferred::Nav(Nav::Go(Page::Vault(s.to_string()))));
-                }
+    pub fn search(&mut self, ui: &mut Ui, hint: &str) {
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - if self.query.is_empty() { 0.0 } else { 78.0 };
+            let field = ui
+                .allocate_ui(Vec2::new(width, 42.0), |ui| {
+                    theme::input(ui, &mut self.query, hint, false, 240)
+                })
+                .inner;
+            let clear = !self.query.is_empty() && theme::small(ui, "Clear").clicked();
+            if clear {
+                self.query.clear();
+            }
+            if std::mem::take(&mut self.focus_search) || clear {
+                field.request_focus();
             }
         });
-        ui.add_space(10.0);
-        let section = section.to_string();
+    }
+
+    pub fn toggle_sections(&mut self, docked: bool) {
+        let state = if docked {
+            &mut self.sections_open
+        } else {
+            &mut self.compact_drawer
+        };
+        *state = !*state;
+        self.focus_sections = *state;
+        self.focus_toggle = !*state;
+    }
+
+    fn sections(&mut self, ui: &mut Ui, v: &Unlocked, section: &str, docked: bool) {
+        ui.horizontal(|ui| {
+            theme::heading(ui, "Sections", 21.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !docked && theme::small(ui, "Close").clicked() {
+                    self.toggle_sections(docked);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical()
+            .id_salt("sections-scroll")
+            .show(ui, |ui| {
+                for id in SECTIONS {
+                    if matches!(id, "login" | "trash") {
+                        theme::line(ui);
+                    }
+                    let selected = id == section;
+                    let count = v.notes.iter().filter(|n| in_section(n, id)).count();
+                    let title = section_title(id);
+                    let label = format!("{title}, {}", plural(count, "item"));
+                    let (rect, r) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 40.0),
+                        egui::Sense::click(),
+                    );
+                    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if selected || r.hovered() {
+                        ui.painter().rect_filled(
+                            rect,
+                            10,
+                            if selected {
+                                theme::SELECTED
+                            } else {
+                                theme::PAPER
+                            },
+                        );
+                    }
+                    ui.painter().text(
+                        rect.left_center() + Vec2::new(10.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        title,
+                        if selected {
+                            theme::bold(15.0)
+                        } else {
+                            theme::sans(15.0)
+                        },
+                        if selected { GREEN } else { INK },
+                    );
+                    ui.painter().text(
+                        rect.right_center() - Vec2::new(10.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        count.to_string(),
+                        theme::sans(13.0),
+                        MUTED,
+                    );
+                    r.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label)
+                    });
+                    if selected && std::mem::take(&mut self.focus_sections) {
+                        r.request_focus();
+                    }
+                    if r.has_focus() || r.hovered() {
+                        ui.painter().rect_stroke(
+                            r.rect,
+                            10,
+                            egui::Stroke::new(1.5, GREEN),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if r.clicked() {
+                        if !docked {
+                            self.toggle_sections(false);
+                        }
+                        if !selected {
+                            self.deferred
+                                .push(Deferred::Nav(Nav::Go(Page::Vault(id.to_string()))));
+                        }
+                    }
+                }
+            });
+    }
+
+    pub fn vault_page(&mut self, ui: &mut Ui, v: &mut Unlocked, section: &str) {
+        let docked = ui.ctx().content_rect().width() >= 1100.0;
+        if docked {
+            self.compact_drawer = false;
+        }
+        self.header(ui, "Vault", "");
+        if docked && self.sections_open {
+            egui::Panel::left("vault-sections")
+                .exact_size(210.0)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::WHITE)
+                        .corner_radius(16)
+                        .stroke(egui::Stroke::new(1.0, theme::LINE))
+                        .inner_margin(12)
+                        .outer_margin(egui::Margin {
+                            right: 16,
+                            ..Default::default()
+                        }),
+                )
+                .show(ui, |ui| self.sections(ui, v, section, true));
+        }
+        ui.horizontal(|ui| {
+            let button = theme::small(
+                ui,
+                if docked && self.sections_open {
+                    "Hide sections"
+                } else {
+                    "Sections"
+                },
+            )
+            .on_hover_text("Toggle vault sections (Ctrl+B)");
+            if std::mem::take(&mut self.focus_toggle) {
+                button.request_focus();
+            }
+            if button.clicked() {
+                self.toggle_sections(docked);
+            }
+            theme::heading(ui, section_title(section), 24.0);
+        });
+        if self.compact_drawer && self.modal.is_none() {
+            let id = egui::Id::unique("vault-drawer");
+            let ctx = ui.ctx().clone();
+            let modal = egui::Modal::new(id)
+                .area(
+                    egui::Modal::default_area(id)
+                        .fade_in(false)
+                        .anchor(egui::Align2::LEFT_TOP, Vec2::new(12.0, 12.0)),
+                )
+                .frame(theme::panel_frame())
+                .show(&ctx, |ui| {
+                    ui.set_width(232.0);
+                    ui.set_height((ctx.content_rect().height() - 80.0).max(150.0));
+                    self.sections(ui, v, section, false);
+                });
+            if modal.should_close() && self.compact_drawer {
+                self.toggle_sections(false);
+            }
+        }
         self.split(ui, v, |app, ui, v| {
-            app.item_list(ui, v, ListKind::Section(&section))
+            app.item_list(ui, v, ListKind::Section(section))
         });
     }
 
@@ -267,9 +450,6 @@ impl App {
             ListKind::Folder(f) => ("folder", Some(f)),
         };
         let codes = filter == "authenticator";
-        if let ListKind::Section(s) = kind {
-            theme::heading(ui, section_title(s), 24.0);
-        }
         let count = v
             .notes
             .iter()
@@ -288,27 +468,26 @@ impl App {
             Some(f) => format!("Search in {}", folder_label(f)),
             None => format!("Search {}", section_title(filter).to_lowercase()),
         };
-        theme::input(ui, &mut self.query, &hint, false, 240);
+        self.search(ui, &hint);
         ui.add_space(8.0);
         let q = self.query.to_lowercase();
+        let terms: Vec<_> = q.split_whitespace().collect();
         let mut items: Vec<&Note> = v
             .notes
             .iter()
             .filter(|n| in_section(n, filter) && folder.map(|f| n.folder == f).unwrap_or(true))
-            .filter(|n| {
-                format!(
-                    "{} {} {} {} {}",
-                    n.title,
-                    n.folder,
-                    n.tags,
-                    n.field("username"),
-                    n.field("email")
-                )
-                .to_lowercase()
-                .contains(&q)
-            })
+            .filter(|n| matches_item(n, &terms))
             .collect();
-        items.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.modified.cmp(&a.modified)));
+        if !terms.is_empty() {
+            theme::muted(ui, &format!("{} of {count} items", items.len()));
+        }
+        items.sort_by(|a, b| {
+            if filter == "trash" {
+                b.trashed_at.cmp(&a.trashed_at)
+            } else {
+                b.pinned.cmp(&a.pinned).then(b.modified.cmp(&a.modified))
+            }
+        });
         let selected = match &self.pane {
             Pane::Detail(id) | Pane::Edit(id) | Pane::History(id) => id.clone(),
             Pane::Empty => String::new(),
@@ -403,9 +582,17 @@ impl App {
                             }
                         }
                         if n.pinned {
-                            preview = format!("★ {preview}");
+                            preview = format!("Favourite · {preview}");
                         }
                         theme::text(ui, &preview, 13.5, MUTED);
+                        if filter == "trash" {
+                            theme::text(
+                                ui,
+                                &format!("Deleted {}", crate::app::date(n.trashed_at)),
+                                12.0,
+                                MUTED,
+                            );
+                        }
                         if folder.is_none() && !n.folder.is_empty() {
                             theme::text(ui, &n.folder, 12.0, MUTED);
                         }
@@ -416,10 +603,28 @@ impl App {
                 }
                 if items.is_empty() {
                     ui.add_space(20.0);
-                    theme::heading(ui, "No items here", 26.0);
+                    theme::heading(
+                        ui,
+                        if terms.is_empty() {
+                            "No items here"
+                        } else {
+                            "No matching items"
+                        },
+                        26.0,
+                    );
                     theme::text(
                         ui,
-                        "No matching items in this section. Use Add to create one.",
+                        if !terms.is_empty() {
+                            "Try fewer words or clear your search."
+                        } else {
+                            match filter {
+                                "trash" => "Deleted items will appear here for recovery.",
+                                "favourites" => "Open an item and choose Add to favourites.",
+                                "authenticator" => "Add an account with an authenticator key.",
+                                "folder" => "Add existing items or create an item here.",
+                                _ => "Use Add to create the first item in this section.",
+                            }
+                        },
                         15.0,
                         MUTED,
                     );
@@ -480,7 +685,9 @@ impl App {
                 });
             }
             Pane::Detail(id) => self.details(ui, v, &id),
-            Pane::Edit(id) => self.editor(ui, v, &id),
+            Pane::Edit(id) => {
+                ui.push_id(("item-editor", &id), |ui| self.editor(ui, v, &id));
+            }
             Pane::History(id) => self.history_pane(ui, v, &id),
         }
     }
@@ -581,8 +788,32 @@ impl App {
                 }
                 ui.add_space(14.0);
             }
-            if !n.body.is_empty() {
-                self.field(ui, id, "Notes", "body", &n.body, false);
+            if !n.body.is_empty() || n.kind == "note" {
+                let mut value = if n.body.is_empty() {
+                    n.title.as_str()
+                } else {
+                    n.body.as_str()
+                };
+                theme::muted(ui, "Notes");
+                ui.add(
+                    egui::TextEdit::multiline(&mut value)
+                        .id(egui::Id::unique(("read-note", id)))
+                        .font(theme::sans(17.0))
+                        .desired_rows(1)
+                        .desired_width(ui.available_width())
+                        .frame(egui::Frame::NONE),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if theme::small(ui, "Copy note").clicked() {
+                        self.copy_secret(value);
+                    }
+                    if n.kind == "note" && theme::small(ui, "Open in Notes").clicked() {
+                        self.deferred.push(Deferred::Nav(Nav::Go(Page::Notes)));
+                        self.deferred
+                            .push(Deferred::Nav(Nav::Note(Some(id.into()))));
+                    }
+                });
+                ui.add_space(8.0);
             }
             if !n.tags.is_empty() {
                 theme::text(ui, &format!("Tags: {}", n.tags), 14.0, MUTED);
@@ -755,9 +986,15 @@ impl App {
     }
 
     pub fn copy_secret(&mut self, value: &str) {
+        if value.is_empty() {
+            self.toast("Write something to copy first.");
+            return;
+        }
         if self.clipboard.warned {
             if self.clipboard.copy(value) {
-                self.toast("Copied. Cairn clears it in 30 seconds.");
+                self.toast("Copied. Clears in 30 seconds if unchanged.");
+            } else {
+                self.toast("Clipboard unavailable. Try copying again.");
             }
         } else {
             self.modal = Some(Modal::Copy {
@@ -807,6 +1044,7 @@ impl App {
         if self.draft.as_ref().map(|d| d.id != id).unwrap_or(true) {
             return;
         }
+        let mut copy_note = None;
         let mut save_explicit = false;
         let mut close = false;
         let mut custom = false;
@@ -930,6 +1168,13 @@ impl App {
             )
             .changed();
             ui.add_space(6.0);
+            if theme::small(ui, "Copy note").clicked() {
+                copy_note = Some(if d.note.body.is_empty() && d.note.kind == "note" {
+                    d.note.title.clone()
+                } else {
+                    d.note.body.clone()
+                });
+            }
             theme::text(ui, "Tags", 13.0, MUTED);
             changed |= theme::input(ui, &mut d.note.tags, "Tags", false, 1024).changed();
             ui.add_space(6.0);
@@ -953,6 +1198,9 @@ impl App {
                 close = true;
             }
         });
+        if let Some(value) = copy_note {
+            self.copy_secret(&value);
+        }
         if choose_folder {
             let current = self
                 .draft
@@ -1004,4 +1252,20 @@ pub fn unix_seconds() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[test]
+fn vault_queries_are_metadata_only_and_exclude_trash_and_folders() {
+    let mut n = Note::new("login");
+    n.title = "North library".into();
+    n.folder = "Town".into();
+    n.set_field("password", "secret-only".into());
+    n.body = "private-body".into();
+    assert!(matches_item(&n, &["town", "north"]));
+    assert!(!matches_item(&n, &["secret-only"]));
+    assert!(!matches_item(&n, &["private-body"]));
+    assert!(in_section(&n, "all"));
+    n.trashed_at = 1;
+    assert!(!in_section(&n, "all") && in_section(&n, "trash"));
+    assert!(!in_section(&Note::new("folder"), "all"));
 }
