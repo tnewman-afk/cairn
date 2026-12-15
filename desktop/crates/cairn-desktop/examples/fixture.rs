@@ -158,6 +158,10 @@ impl eframe::App for Review {
     }
 }
 
+#[cfg(windows)]
+#[path = "support/quick_review.rs"]
+mod quick_review;
+
 fn main() -> eframe::Result {
     let dir = tempfile::tempdir().unwrap();
     // Single-threaded startup, before eframe or an app worker can read the environment.
@@ -193,6 +197,11 @@ fn main() -> eframe::Result {
             n.pinned = true;
         }
         vault.upsert(n).unwrap();
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--quick") {
+        drop(vault);
+        return quick_review::run(&paths);
     }
     drop(vault);
     let options = eframe::NativeOptions {

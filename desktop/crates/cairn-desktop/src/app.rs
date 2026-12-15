@@ -13,6 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
+fn valid_totp(n: &Note) -> bool {
+    let totp = n.field("totp");
+    totp.is_empty() || cairn_core::totp::Totp::parse(totp).is_ok()
+}
+
 pub const DESTINATIONS: [&str; 5] = ["Vault", "Folders", "Notes", "Codes", "Tools"];
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -233,7 +238,13 @@ pub struct Generator {
     pub output: Zeroizing<String>,
 }
 
+#[cfg(windows)]
+#[path = "quick.rs"]
+pub mod quick;
+
 pub struct App {
+    #[cfg(windows)]
+    pub quick: quick::Quick,
     pub passkeys: crate::passkeys::Manager,
     pub paths: Paths,
     pub work_epoch: u64,
@@ -285,6 +296,8 @@ impl App {
         let (sync_tx, sync_rx) = mpsc::channel();
         let (work_tx, work_rx) = mpsc::channel();
         App {
+            #[cfg(windows)]
+            quick: quick::Quick::load(&paths.dir),
             paths,
             passkeys: Default::default(),
             work_epoch: 0,
@@ -572,8 +585,7 @@ impl App {
         if explicit {
             n.change_password(&d.password);
         }
-        let totp = n.field("totp").to_string();
-        if !totp.is_empty() && cairn_core::totp::Totp::parse(&totp).is_err() {
+        if !valid_totp(&n) {
             d.status = "Not saved: check the authenticator secret/settings.".into();
             d.dirty_at = Some(Instant::now());
             return false;
@@ -603,6 +615,11 @@ impl App {
     }
 
     pub fn lock(&mut self) {
+        #[cfg(windows)]
+        {
+            self.quick.clear();
+            self.clipboard.clear_now();
+        }
         self.passkeys = Default::default();
         self.cancel_setup();
         let saved = self.flush_drafts(true);
@@ -877,9 +894,6 @@ impl App {
     fn security_checks(&mut self, ctx: &egui::Context) {
         let input =
             ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving() || i.pointer.any_down());
-        if input {
-            self.last_input = Instant::now();
-        }
         if !self.unlocked() {
             return;
         }
@@ -893,6 +907,24 @@ impl App {
         }
         if idle || locked || (minimised && self.settings.lock_minimised) {
             self.lock();
+        } else if input
+            && (!cfg!(windows)
+                || ctx.input(|i| {
+                    i.focused
+                        && (i.pointer.is_moving()
+                            || i.pointer.any_down()
+                            || i.events.iter().any(|ev| {
+                                matches!(
+                                    ev,
+                                    egui::Event::Key { pressed: true, .. }
+                                        | egui::Event::Text(_)
+                                        | egui::Event::MouseWheel { .. }
+                                        | egui::Event::Paste(_)
+                                )
+                            }))
+                }))
+        {
+            self.last_input = Instant::now();
         }
     }
 
@@ -1381,6 +1413,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    #[cfg(windows)]
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.quick_logic(ctx, frame);
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         if !self.protected {
             platform::protect_window(frame);
@@ -1391,6 +1428,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.lock();
+        #[cfg(windows)]
+        self.quick.stop();
         self.clipboard.clear_now();
     }
 }

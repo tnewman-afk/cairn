@@ -28,6 +28,8 @@ impl App {
                 self.settings.lock_minimised = !self.settings.lock_minimised;
                 self.settings.save(&self.paths);
             }
+            #[cfg(windows)]
+            self.quick_settings(ui);
             theme::section_label(ui, "SYNC");
             if theme::action_row(ui, "Devices and sync", "Pair devices and manage local connections").clicked() {
                 self.deferred.push(Deferred::Nav(Nav::Go(Page::Devices)));

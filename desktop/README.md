@@ -4,6 +4,14 @@ The desktop edition of Cairn: the same encrypted notes and password vault as the
 
 The app uses Rust and egui with OpenGL. Windows builds also compile the C++ packaged COM provider using MSVC and Windows SDK 10.0.26100.7175 or later. Run windows/package.ps1 after building the release executable to prepare an unsigned MSIX. The standalone executable includes phone QR instructions and encrypted backup transfer. Windows needs a trusted installed package for native passkey registration. See [passkey setup and limitations](../PASSKEYS.md).
 
+## Windows Quick Search preview
+
+Open **Settings → Quick Search**. Closing to the notification area, minimising there and enabling a shortcut are independent and off by default. Right-click the tray icon for Open Cairn, Quick Search, Lock and Exit. Lock when minimised also applies to hiding in the tray. Leave that protection on for an immediate lock. Turning it off permits reuse of an unlocked session until manual, Windows session or idle lock. The panel does not reset the idle timer.
+
+The suggested shortcut is **Ctrl+Alt+Space**. Choose Space or a letter with one of the listed modifier combinations. Windows registers only the chosen chord. Cairn uses no keyboard hook. Alt or Ctrl+Alt alone would interfere with ordinary modifier use. If a chord is unavailable, choose another and enable again. A locked invocation brings up the normal unlock screen. Invoke again after unlocking.
+
+Drag the header to move the panel. Search titles, usernames, email, domains, folders and tags. Use Up/Down to select, Enter to edit, Tab to move between actions and Esc to go back or hide. Fill a replacement password only to change it. Ctrl+S saves. Use Open full from the results for other fields. If sync changes the vault during an edit, go back and reopen the login. Lock clears the panel and discards its unsaved changes. Only the preferences are written to quick-settings.txt. The standalone preview uses the same default data path as Cairn. Set CAIRN_DATA_DIR to a disposable directory when testing.
+
 ## Run
 
 Windows 10/11 (x64): run `cairn.exe` from the **Desktop build** workflow artifact, or build it yourself (below). Windows SmartScreen may warn because the preview is not code-signed.
