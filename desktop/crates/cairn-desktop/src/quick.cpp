@@ -123,16 +123,26 @@ void paint(HDC dc) {
     return;
   }
   auto old = SelectObject(d, bmp);
-  // Only the outer frost is translucent. Native controls and glyphs stay
-  // opaque.
+  // A single white surface reaches the window clip. Keep translucency
+  // entirely inside the straight edges, fading to solid white at the corners.
   GdiFlush();
-  for (int y = 0; y < area.bottom; y++) {
+  const int rim = std::max(1, px(10)), radius = px(16);
+  for (int y = 0; y < area.bottom; ++y) {
     auto row = static_cast<DWORD *>(bits) + y * area.right;
-    int a = s.glass ? 206 - 58 * y / area.bottom : 255;
-    DWORD tone = s.glass ? a * 0x01010101u : 0xffedf3f1;
-    std::fill_n(row, area.right, tone);
+    std::fill_n(row, area.right, 0xffffffffu);
+    if (!s.glass)
+      continue;
+    const int dy = std::min<int>(y, area.bottom - 1 - y);
+    for (int x = 0; x < area.right; ++x) {
+      int dx = std::min<int>(x, area.right - 1 - x);
+      int distance = std::min(dx, dy);
+      if (distance >= rim || distance == 0)
+        continue;
+      int fade = std::clamp(std::max(dx, dy) - radius, 0, rim);
+      int alpha = 255 - 36 * (rim - distance) * fade / (rim * rim);
+      row[x] = alpha * 0x01010101u;
+    }
   }
-  rect(d, box(10, 10, 548, height() - 20), white, 24);
   rect(d, box(24, 24, 28, 28), pine, 12);
   for (int i = 0; i < 3; i++)
     rect(d, box(30 + i * 2, 43 - i * 6, 16 - i * 4, 3), white, 3);
@@ -394,6 +404,18 @@ void place(bool animate) {
 
 LRESULT CALLBACK panelProc(HWND w, UINT m, WPARAM k, LPARAM l) {
   switch (m) {
+  case WM_SIZE: {
+    // Win32 excludes the lower and right endpoints. Rebuild for every
+    // physical size, including expanding, editing and moving across DPIs.
+    int width = LOWORD(l), h = HIWORD(l);
+    if (width && h) {
+      int diameter = std::min({px(32), width, h});
+      HRGN clip = CreateRoundRectRgn(0, 0, width + 1, h + 1, diameter, diameter);
+      if (clip && !SetWindowRgn(w, clip, TRUE))
+        DeleteObject(clip); // On success the system owns it.
+    }
+    return 0;
+  }
   case WM_CLOSE:
     send(Close);
     return 0;
@@ -525,7 +547,7 @@ bool panel() {
   WNDCLASS cls{};
   cls.hInstance = GetModuleHandle(nullptr);
   cls.lpfnWndProc = panelProc;
-  cls.style = CS_DBLCLKS | CS_DROPSHADOW;
+  cls.style = CS_DBLCLKS;
   cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
   cls.lpszClassName = L"Cairn.Quick";
   RegisterClass(&cls);
@@ -540,8 +562,9 @@ bool panel() {
     s.panel = nullptr;
     return false;
   }
-  DWORD rounded = 2;
-  DwmSetWindowAttribute(s.panel, 33, &rounded, sizeof(rounded));
+  // The region owns the curve. Suppress a second, differently sized DWM border.
+  DWORD border = 0xfffffffe;
+  DwmSetWindowAttribute(s.panel, 34, &border, sizeof(border));
   LPCWSTR hints[] = {L"Search logins", L"Login title", L"Username",
                      L"New password"};
   for (int i = 0; i < 11; i++) {

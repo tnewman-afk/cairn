@@ -5,6 +5,19 @@
 #include <cassert>
 #include <cstdio>
 
+static HRGN checkClip(int width, int height) {
+  HRGN region = CreateRectRgn(0, 0, 0, 0);
+  assert(GetWindowRgn(s.panel, region) == COMPLEXREGION);
+  for (int x : {0, width - 1}) {
+    for (int y : {0, height - 1})
+      assert(!PtInRegion(region, x, y));
+    assert(PtInRegion(region, x, height / 2));
+  }
+  assert(PtInRegion(region, width / 2, 0));
+  assert(PtInRegion(region, width / 2, height - 1));
+  return region;
+}
+
 static void render(const char *file) {
   int width = px(WIDTH), height = px(::height());
   BITMAPINFO b{};
@@ -13,7 +26,17 @@ static void render(const char *file) {
   auto d = CreateCompatibleDC(nullptr);
   auto image = CreateDIBSection(d, &b, DIB_RGB_COLORS, &pixels, nullptr, 0);
   auto old = SelectObject(d, image);
+  RECT bounds{0, 0, width, height};
+  rect(d, bounds, RGB(24, 26, 30));
+  HRGN region = checkClip(width, height);
+  SelectClipRgn(d, region);
+  DeleteObject(region);
   paint(d);
+  GdiFlush();
+  auto data = static_cast<DWORD *>(pixels);
+  for (int x : {px(8), width - px(8)})
+    for (int y : {px(8), height - px(8)})
+      assert(data[y * width + x] == 0xffffffffu);
   for (int i = 0; i < 11; i++) {
     HWND h = i >= 4 ? s.buttons[i - 4] : s.field[i];
     if (!(GetWindowLong(h, GWL_STYLE) & WS_VISIBLE))
@@ -83,6 +106,15 @@ int main() {
   }
   assert(clampPanel(work, {-900, 900}, 568, 410, false).bottom < 900);
   assert(panel());
+  for (double scale : {1., 1.25, 1.5, 1.75, 2.}) {
+    s.scale = scale;
+    for (int h : {76, 174, 336, 410, 512}) {
+      SetWindowPos(s.panel, nullptr, 0, 0, px(WIDTH), px(h),
+                   SWP_NOACTIVATE | SWP_NOZORDER);
+      DeleteObject(checkClip(px(WIDTH), px(h)));
+    }
+  }
+  puts("PASS rounded window clip at 5 scales and 5 panel heights");
   s.scale = 1.5;
   SetWindowPos(s.panel, nullptr, 10, 10, px(WIDTH), px(height()),
                SWP_NOACTIVATE | SWP_NOZORDER);
