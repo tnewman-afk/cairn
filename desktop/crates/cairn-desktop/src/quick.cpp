@@ -348,10 +348,9 @@ LRESULT CALLBACK control(HWND w, UINT msg, WPARAM k, LPARAM l, UINT_PTR,
   return DefSubclassProc(w, msg, k, l);
 }
 RECT clampPanel(RECT area, POINT point, int w, int h, bool moved) {
-  int x = moved ? point.x : point.x - w / 2;
-  int y = moved ? point.y : point.y - h - 14;
-  if (!moved && y < area.top)
-    y = point.y + 14;
+  // Anchor the search field, independent of how many results are visible.
+  int x = moved ? point.x : area.left + (area.right - area.left - w) / 2;
+  int y = moved ? point.y : area.top + (area.bottom - area.top) / 5;
   x = std::clamp(x, (int)area.left,
                  std::max((int)area.left, (int)area.right - w));
   y = std::clamp(y, (int)area.top,
@@ -359,15 +358,9 @@ RECT clampPanel(RECT area, POINT point, int w, int h, bool moved) {
   return {x, y, x + w, y + h};
 }
 void place(bool animate) {
-  POINT p = s.pos;
-  bool keep = !animate && visible();
-  if (keep) {
-    RECT rect;
-    GetWindowRect(s.panel, &rect);
-    p = {rect.left, rect.top};
-  } else if (!s.moved)
-    GetCursorPos(&p);
-  auto monitor = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+  // Resolve the foreground display before Quick Search takes focus.
+  HWND anchor = visible() ? s.panel : GetForegroundWindow();
+  auto monitor = MonitorFromWindow(anchor, MONITOR_DEFAULTTOPRIMARY);
   MONITORINFO mi{sizeof(mi)};
   if (!GetMonitorInfo(monitor, &mi))
     return;
@@ -376,7 +369,7 @@ void place(bool animate) {
   auto a = mi.rcWork;
   s.scale = std::min({x / 96., (a.right - a.left) / double(WIDTH),
                       (a.bottom - a.top) / double(std::max(HEIGHT, height()))});
-  RECT r = clampPanel(a, p, px(WIDTH), px(height()), s.moved || keep);
+  RECT r = clampPanel(a, s.pos, px(WIDTH), px(height()), s.moved);
   s.target = {r.left, r.top};
   BOOL motion = FALSE;
   if (animate)
@@ -611,6 +604,8 @@ void hide() {
   s.editing = s.dirty = s.confirm = false;
   s.hover = -1;
   s.count = s.total = 0;
+  s.moved = false;
+  s.pos = {};
   s.showing = s.expanded = false;
   SecureZeroMemory(s.rows, sizeof(s.rows));
   SecureZeroMemory(s.status, sizeof(s.status));

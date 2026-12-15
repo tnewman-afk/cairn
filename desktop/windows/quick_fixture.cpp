@@ -104,7 +104,13 @@ int main() {
              r.right <= work.right && r.bottom <= work.bottom);
     }
   }
-  assert(clampPanel(work, {-900, 900}, 568, 410, false).bottom < 900);
+  for (int h : {76, 174, 336, 410, 512}) {
+    for (POINT pt : {POINT{-900, 900}, POINT{100, 60}}) {
+      auto r = clampPanel(work, pt, 568, h, false);
+      assert(r.left == -1244 && r.top == 240);
+    }
+  }
+  puts("PASS top centre independent of pointer, stable through expansion");
   assert(panel());
   for (double scale : {1., 1.25, 1.5, 1.75, 2.}) {
     s.scale = scale;
@@ -156,7 +162,15 @@ int main() {
   s.pos = {45, 80};
   s.moved = true;
   cq_hide();
-  assert(s.moved && s.pos.x == 45 && !s.dirty && !s.count);
+  assert(!s.moved && s.pos.x == 0 && !s.dirty && !s.count);
+  MONITORINFO info{sizeof(info)};
+  assert(GetMonitorInfo(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &info));
+  place(false);
+  RECT actual;
+  assert(GetWindowRect(s.panel, &actual));
+  assert(std::abs(actual.left + actual.right - info.rcWork.left - info.rcWork.right) <= 1);
+  assert(actual.top == info.rcWork.top + (info.rcWork.bottom - info.rcWork.top) / 5);
+  puts("PASS native panel returns to work-area top centre after hide");
   for (HWND field : s.field)
     assert(!GetWindowTextLength(field));
   assert(!cq_config(true, true, 7, 'Y'));
@@ -165,6 +179,6 @@ int main() {
   UnregisterHotKey(root, 42);
   DestroyWindow(root);
   puts("PASS bounds, DPI layout, keyboard selection, copy action dispatch, "
-       "edit/save dispatch, private-state reset, position retention and exit "
+       "edit/save dispatch, private-state reset, position reset and exit "
        "unregister");
 }
