@@ -1,6 +1,6 @@
 # Cairn
 
-**Passkey preview · 0.7.0-rc.6** · [Setup, transfer and release gates](PASSKEYS.md). Android 14+ and compatible packaged Windows 11 builds include native provider code. System phone QR is a separate option where supported. Use synthetic accounts until physical device and site validation is complete. Passkeys use your notebook master password and a separate .cairnkeys backup. Ordinary notebook backups and paired sync leave them out.
+**Android 0.7.0-rc.7 and desktop 0.7.0-rc.6 preview** · [Setup, transfer and release gates](PASSKEYS.md). Android 14+ and compatible packaged Windows 11 builds include native provider code. System phone QR is a separate option where supported. Use synthetic accounts until physical device and site validation is complete. Passkeys use your notebook master password and a separate .cairnkeys backup. Ordinary notebook backups and paired sync leave them out.
 
 Android and desktop include **Use an existing vault** on first launch on Windows and Android. Transfer directly from an unlocked phone or computer, compare the code on both screens, and keep the existing master password. No separate empty vault is needed. Optional Bluetooth Classic fallback on Windows and Android shares the same Cairn pairing as Wi-Fi. See [setup and Bluetooth instructions](SYNC.md).
 
@@ -44,7 +44,7 @@ The suite includes:
 - Encrypted attachments and document metadata, including expiry dates reviewed inside the app. No background date index or notifications.
 - NordPass/browser CSV import with confirmation before merge, and explicit plaintext CSV export after master-password verification.
 - Encrypted backups, QR transfer and individual encrypted item copies using a separate transfer password.
-- Conservative native-app login autofill, with a fresh unlock and explicit selection for each request.
+- Native app and supported HTTPS browser login autofill, with a fresh unlock and explicit selection for each request.
 
 Android Back returns to the previous page and saves valid non-password edits. Pending password changes ask for a decision before leaving. At the first page it leaves the app, which locks the vault.
 
@@ -60,9 +60,9 @@ Biometrics add another local access route and extend trust to the phone's biomet
 
 ## Autofill and copying
 
-Open **Tools > Android autofill** to select Cairn in Android settings. Each request opens the private authentication activity. Unlock and choose a login. First use requires confirming a link to the app's exact package name and signing certificate. A different certificate cannot silently inherit that link. Remove the link from the login details if it needs to change.
+Open **Tools > Android autofill** to select Cairn in Android settings. On Android 11+ tap **Unlock Cairn** on Gboard or use the system autofill menu. Unlock with biometrics if enabled or enter your master password, then choose a login. For native apps, first use requires confirming a link to the app's exact package name and signing certificate. A different certificate cannot silently inherit that link. Remove the link from the login details if it needs to change.
 
-Only native Android login forms are supported. Browser/WebView autofill, automatic credential capture, and payment/address autofill are outside this feature. The separate passkey provider uses Credential Manager.
+For browser logins, save the full HTTPS URL in the login. Cairn requires a supported browser with a matching release signature and an unambiguous HTTPS host reported for the form. Only logins for that exact host appear. Subdomains must match. WebViews in other apps, missing or mixed website identities, new-password forms, automatic credential capture and card/address fill are unsupported. The separate passkey provider uses Credential Manager.
 
 Copying is explicit. Cairn warns before the first copy, marks clipboard data sensitive and tries to clear its own unchanged copy after 30 seconds. It preserves a later copy from another app. The timer is best effort while the process is alive; keyboards and other apps can access clipboard contents under Android's rules. The vault locks when you leave, while the copied value remains briefly available for pasting.
 

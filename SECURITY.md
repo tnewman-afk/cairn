@@ -1,6 +1,6 @@
 # Security model
 
-Cairn (0.7.0-rc.6) has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn (Android 0.7.0-rc.7 and desktop 0.7.0-rc.6) has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 
@@ -53,7 +53,7 @@ Plaintext CSV/attachment exports require master-password verification before the
 
 The exported service requires `BIND_AUTOFILL_SERVICE`; its authentication activity is private, launched through an immutable PendingIntent. The service holds no vault keys or credentials. Each request requires unlock and explicit login choice. App links use exact package plus installed single-signer SHA-256 certificate, checked before selection and before return. First binding requires confirmation. Different/rotated certificates cannot inherit the link. CSV cannot import trusted app bindings.
 
-Parsing is bounded and rejects ambiguous/multiple password forms, new-password hints and web/WebView content. Browser domains are not trusted without association verification. Only native login fill is included. It returns the selected Dataset inside an authenticated FillResponse. Automatic capture and card/address fill are deferred.
+Parsing is bounded and rejects ambiguous password forms and new-password hints. Web fields must be scoped to a single HTTPS host reported by a browser with a pinned release certificate in passkey_browsers.json. This trusts the browser to supply accurate scheme and domain metadata. Android exposes no independent TLS verification here. Browser requests without host metadata fail closed for listed browsers. Cairn compares the exact host with saved HTTPS URLs and rejects userinfo and nondefault saved ports. The keyboard gets a generic unlock action with no credential values. The menu uses the same authenticated dataset. Unlock skips session grace, and the selected login is checked again before return. Automatic capture and card/address fill are deferred.
 
 ## Passkeys
 

@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
 
   /** Reopens the vault without a prompt while the post-authentication grace window is open. */
   private boolean resumeGrace() {
-    if (busy || externalRequest != -1 || store == null || !store.exists()) return false;
+    if (this instanceof AutofillActivity || busy || externalRequest != -1 || store == null || !store.exists()) return false;
     byte[][] saved = SessionGrace.take(this);
     if (saved == null) return false;
     final byte[] graceKey = saved[0], graceSalt = saved[1];

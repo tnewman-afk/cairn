@@ -7,8 +7,8 @@ android {
         applicationId 'app.cairn.notes'
         minSdk 26
         targetSdk 35
-        versionCode 15
-        versionName '0.7.0-rc.6'
+        versionCode 16
+        versionName '0.7.0-rc.7'
         testInstrumentationRunner project.hasProperty('launcherChecks')
                 ? 'app.cairn.notes.LauncherChecks' : 'app.cairn.notes.EmulatorChecks'
     }
@@ -43,6 +43,7 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.autofill:autofill:1.1.0'
     implementation 'androidx.credentials:credentials:1.5.0'
     implementation 'org.bouncycastle:bcprov-jdk18on:1.86'
     implementation 'com.google.zxing:core:3.5.4'

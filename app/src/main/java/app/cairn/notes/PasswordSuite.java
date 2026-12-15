@@ -1306,7 +1306,7 @@ final class PasswordSuite {
           } catch (Exception e) {
             h.notice(
                 "Open Android settings",
-                "Choose Cairn under Passwords and autofill. Native app logins only; every request"
+                "Choose Cairn under Passwords and autofill. Tap Unlock Cairn above your keyboard or in the menu. Each request"
                     + " needs unlock and explicit selection.");
           }
         });

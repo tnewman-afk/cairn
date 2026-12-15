@@ -14,6 +14,8 @@ final class AutofillTargets {
   String packageName, signer;
   AutofillId username, password;
   boolean web, ambiguous;
+  String host;
+  private boolean scopedUser, scopedPassword;
   private int visited;
 
   static AutofillTargets parse(Context context, AssistStructure structure) {
@@ -24,17 +26,68 @@ final class AutofillTargets {
     t.signer = signer(context, t.packageName);
     if (t.signer.isEmpty() || t.packageName.equals(context.getPackageName())) return null;
     for (int i = 0; i < structure.getWindowNodeCount(); i++)
-      t.walk(structure.getWindowNodeAt(i).getRootViewNode(), 0);
-    return t.web || t.ambiguous || t.password == null ? null : t;
+      t.walk(structure.getWindowNodeAt(i).getRootViewNode(), 0, null);
+    if (t.ambiguous || t.password == null || t.password.equals(t.username)) return null;
+    if (!t.web) return browser(context, t.packageName, t.signer) == 0 ? t : null;
+    return t.host != null && t.scopedPassword && (t.username == null || t.scopedUser)
+        && browser(context, t.packageName, t.signer) == 1 ? t : null;
   }
 
-  private void walk(AssistStructure.ViewNode node, int depth) {
+  // Distinguish native apps (0), pinned browsers (1) and untrusted browser identities (-1).
+  static int browser(Context context, String pkg, String signer) {
+    try (java.io.InputStream in = context.getAssets().open("passkey_browsers.json");
+         Scanner scanner = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
+      org.json.JSONArray apps = new org.json.JSONObject(scanner.next()).getJSONArray("apps");
+      for (int i = 0; i < apps.length(); i++) {
+        org.json.JSONObject info = apps.getJSONObject(i).getJSONObject("info");
+        if (!pkg.equals(info.getString("package_name"))) continue;
+        if ("com.google.android.gms".equals(pkg)) return -1;
+        org.json.JSONArray pins = info.getJSONArray("signatures");
+        for (int k = 0; k < pins.length(); k++) {
+          org.json.JSONObject pin = pins.getJSONObject(k);
+          if ("release".equals(pin.getString("build"))
+              && signer.equalsIgnoreCase(pin.getString("cert_fingerprint_sha256").replace(":", "")))
+            return 1;
+        }
+        return -1;
+      }
+      return 0;
+    } catch (Exception unavailable) {
+      return -1;
+    }
+  }
+
+  static boolean website(Note n, String host) {
+    if (host == null || !"login".equals(n.type) || n.trashedAt != 0) return false;
+    try {
+      java.net.URI uri = java.net.URI.create(n.field("url").trim());
+      return "https".equalsIgnoreCase(uri.getScheme()) && host.equalsIgnoreCase(uri.getHost())
+          && uri.getRawUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443);
+    } catch (IllegalArgumentException invalid) {
+      return false;
+    }
+  }
+
+  private void walk(AssistStructure.ViewNode node, int depth, String scope) {
     if (node == null || depth > 30 || ++visited > 2000) {
       ambiguous = true;
       return;
     }
-    if (node.getWebDomain() != null || "android.webkit.WebView".equals(node.getClassName()))
+    if ("android.webkit.WebView".equals(node.getClassName()) || node.getHtmlInfo() != null) web = true;
+    if (node.getWebDomain() != null || (Build.VERSION.SDK_INT >= 28 && node.getWebScheme() != null)) {
       web = true;
+      if (Build.VERSION.SDK_INT < 28 || !"https".equalsIgnoreCase(node.getWebScheme())
+          || node.getWebDomain() == null) {
+        ambiguous = true;
+        return;
+      }
+      scope = Passkeys.domain(node.getWebDomain().toLowerCase(Locale.ROOT));
+      if (host != null && !host.equals(scope)) {
+        ambiguous = true;
+        return;
+      }
+      host = scope;
+    }
     if (node.getAutofillId() != null && node.getVisibility() == View.VISIBLE) {
       boolean user = false, pass = false;
       String[] hints = node.getAutofillHints();
@@ -45,6 +98,22 @@ final class AutofillTargets {
           if (View.AUTOFILL_HINT_PASSWORD.equals(hint)) pass = true;
           if ("newPassword".equals(hint) || "newUsername".equals(hint)) ambiguous = true;
         }
+      var html = node.getHtmlInfo();
+      if (html != null && "input".equalsIgnoreCase(html.getTag()) && html.getAttributes() != null) {
+        for (var attr : html.getAttributes()) {
+          if ("type".equalsIgnoreCase(attr.first)) {
+            pass |= "password".equalsIgnoreCase(attr.second);
+            user |= "email".equalsIgnoreCase(attr.second);
+          }
+          if ("autocomplete".equalsIgnoreCase(attr.first) && attr.second != null) {
+            for (String token : attr.second.toLowerCase(Locale.ROOT).split("\\s+")) {
+              user |= "username".equals(token) || "email".equals(token);
+              pass |= "current-password".equals(token);
+              ambiguous |= "new-password".equals(token) || "one-time-code".equals(token);
+            }
+          }
+        }
+      }
       int type = node.getInputType(), variation = type & InputType.TYPE_MASK_VARIATION;
       if ((type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
           && (variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
@@ -55,14 +124,16 @@ final class AutofillTargets {
       if (pass) {
         if (password != null && !password.equals(node.getAutofillId())) ambiguous = true;
         password = node.getAutofillId();
+        scopedPassword = scope != null;
       }
       if (user) {
         if (username != null && !username.equals(node.getAutofillId())) ambiguous = true;
         username = node.getAutofillId();
+        scopedUser = scope != null;
       }
     }
-    for (int i = 0; i < node.getChildCount() && !ambiguous && !web; i++)
-      walk(node.getChildAt(i), depth + 1);
+    for (int i = 0; i < node.getChildCount() && !ambiguous; i++)
+      walk(node.getChildAt(i), depth + 1, scope);
   }
 
   @SuppressWarnings("deprecation")

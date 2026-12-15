@@ -13,13 +13,14 @@ public final class AutofillActivity extends MainActivity {
     finish();
   }
 
-  private String targetPackage, targetSigner;
+  private String targetPackage, targetSigner, host;
   private AutofillId passwordId, usernameId;
 
   @Override
   public void onCreate(Bundle state) {
     targetPackage = getIntent().getStringExtra("package");
     targetSigner = getIntent().getStringExtra("signer");
+    host = getIntent().getStringExtra("host");
     passwordId = getIntent().getParcelableExtra("passwordId");
     usernameId = getIntent().getParcelableExtra("usernameId");
     super.onCreate(null);
@@ -32,9 +33,15 @@ public final class AutofillActivity extends MainActivity {
     }
   }
 
+  private boolean trustedTarget() {
+    return targetPackage != null && targetSigner != null && !targetSigner.isEmpty()
+        && targetSigner.equals(AutofillTargets.signer(this, targetPackage))
+        && AutofillTargets.browser(this, targetPackage, targetSigner) == (host == null ? 0 : 1);
+  }
+
   @Override
   protected void afterUnlock() {
-    if (!isUnlocked() || !targetSigner.equals(AutofillTargets.signer(this, targetPackage))) {
+    if (!isUnlocked() || !trustedTarget()) {
       setResult(RESULT_CANCELED);
       finish();
       return;
@@ -42,24 +49,30 @@ public final class AutofillActivity extends MainActivity {
     startPage();
     scrollPage();
     brand(page, "CHOOSE A LOGIN");
-    page.addView(heading("Fill in app", 36));
+    page.addView(heading(host == null ? "Fill in app" : "Fill on website", 36));
+    if (host != null) page.addView(text("https://" + host, 20, INK));
     gap(page, 12);
     page.addView(text(targetPackage, 16, INK));
     gap(page, 8);
     page.addView(
         text(
+            host != null ? "Only logins saved for this exact HTTPS site appear here." :
             "Only logins linked to this exact package and signing certificate fill directly. Link a"
                 + " login only if you trust this app.",
             14,
             MUTED));
     gap(page, 24);
+    int count = 0;
     for (Note n : notes)
       if (n.type.equals("login") && n.trashedAt == 0 && !n.field("password").isEmpty()) {
-        boolean linked = AutofillTargets.matches(n, targetPackage, targetSigner);
+        if (host != null && !AutofillTargets.website(n, host)) continue;
+        boolean linked = host != null || AutofillTargets.matches(n, targetPackage, targetSigner);
         if (!linked && !n.field("android_package").isEmpty()) continue;
+        count++;
         fullButton(
             page,
-            (linked ? "Fill " : "Link and fill ") + n.title,
+            (linked ? "Fill " : "Link and fill ") + n.title
+                + (n.field("username").isEmpty() ? "" : "\n" + n.field("username")),
             false,
             () -> {
               if (linked) fill(n);
@@ -93,6 +106,8 @@ public final class AutofillActivity extends MainActivity {
                         .create());
             });
       }
+    if (count == 0) page.addView(text(host == null ? "No available logins."
+        : "No matching logins. Save the full HTTPS address in your Cairn login.", 16, MUTED));
     fullButton(
         page,
         "Cancel autofill",
@@ -104,9 +119,13 @@ public final class AutofillActivity extends MainActivity {
   }
 
   private void fill(Note n) {
-    if (!isUnlocked()
-        || !AutofillTargets.matches(n, targetPackage, targetSigner)
-        || !targetSigner.equals(AutofillTargets.signer(this, targetPackage))) return;
+    if (!isUnlocked() || !trustedTarget()
+        || !(host == null ? AutofillTargets.matches(n, targetPackage, targetSigner)
+                          : AutofillTargets.website(n, host))) {
+      setResult(RESULT_CANCELED);
+      finish();
+      return;
+    }
     RemoteViews view = new RemoteViews(getPackageName(), android.R.layout.simple_list_item_1);
     view.setTextViewText(android.R.id.text1, n.title);
     Dataset.Builder data =
@@ -117,7 +136,7 @@ public final class AutofillActivity extends MainActivity {
         new Intent()
             .putExtra(
                 AutofillManager.EXTRA_AUTHENTICATION_RESULT,
-                new FillResponse.Builder().addDataset(data.build()).build()));
+                data.build()));
     finish();
   }
 }
