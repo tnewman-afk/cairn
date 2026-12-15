@@ -6,7 +6,7 @@
 #include <cstdio>
 
 static void render(const char *file) {
-  int width = px(WIDTH), height = px(HEIGHT);
+  int width = px(WIDTH), height = px(::height());
   BITMAPINFO b{};
   b.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
   void *pixels = nullptr;
@@ -14,7 +14,7 @@ static void render(const char *file) {
   auto image = CreateDIBSection(d, &b, DIB_RGB_COLORS, &pixels, nullptr, 0);
   auto old = SelectObject(d, image);
   paint(d);
-  for (int i = 0; i < 10; i++) {
+  for (int i = 0; i < 11; i++) {
     HWND h = i >= 4 ? s.buttons[i - 4] : s.field[i];
     if (!(GetWindowLong(h, GWL_STYLE) & WS_VISIBLE))
       continue;
@@ -84,10 +84,14 @@ int main() {
   assert(clampPanel(work, {-900, 900}, 568, 410, false).bottom < 900);
   assert(panel());
   s.scale = 1.5;
-  SetWindowPos(s.panel, nullptr, 10, 10, px(WIDTH), px(HEIGHT),
+  SetWindowPos(s.panel, nullptr, 10, 10, px(WIDTH), px(height()),
                SWP_NOACTIVATE | SWP_NOZORDER);
   layout();
   ShowWindow(s.panel, SW_SHOWNOACTIVATE);
+  assert(height() == 76 && !IsWindowVisible(s.buttons[1]));
+  render("quick-bar.ppm");
+  SendMessage(s.buttons[6], BM_CLICK, 0, 0);
+  assert(cq_event() == Expand);
   SetWindowText(s.field[0], L"work");
   assert(cq_event() == Query);
   cq_row(0, L"Firefox", L"alex@example.test");
@@ -95,7 +99,10 @@ int main() {
   cq_row(2, L"Design library", L"design.example.test");
   cq_row(3, L"Team calendar", L"alex@example.test");
   cq_row(4, L"Cloud storage", L"studio@example.test");
-  cq_results(5, 0, 0, 5);
+  cq_results(5, 0, 0, 4, true, false);
+  assert(height() == 336 && IsWindowVisible(s.buttons[1]));
+  render("quick-matches.ppm");
+  cq_results(5, 0, 0, 5, true, true);
   render("quick-search.ppm");
   SendMessage(s.field[0], WM_KEYDOWN, VK_DOWN, 0);
   assert(cq_event() == Next);
@@ -109,6 +116,11 @@ int main() {
   assert(cq_dirty() && cq_event() == 20);
   SendMessage(s.buttons[1], BM_CLICK, 0, 0);
   assert(cq_event() == Save);
+  cq_edit(nullptr, nullptr);
+  cq_results(0, 0, 0, 0, false, false);
+  assert(height() == 76 && !IsWindowVisible(s.buttons[0]));
+  puts("PASS collapsed start, expand button, four matches, expanded list, "
+       "collapsed reset");
   s.pos = {45, 80};
   s.moved = true;
   cq_hide();

@@ -1,5 +1,5 @@
 //! Windows notification area and Quick Search. Only the app thread can read vault records.
-//! The native surface holds five display rows, never a second vault or a saved password.
+//! The native surface holds up to eight display rows, never a second vault or a saved password.
 use super::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{ffi::c_void, path::Path, ptr};
@@ -14,7 +14,7 @@ unsafe extern "C" {
     fn cq_open();
     fn cq_background();
     fn cq_row(i: i32, title: *const u16, detail: *const u16);
-    fn cq_results(total: i32, current: i32, selected: i32, count: i32);
+    fn cq_results(total: i32, current: i32, selected: i32, count: i32, show: bool, expanded: bool);
     fn cq_message(msg: *const u16, confirm: bool);
     fn cq_edit(title: *const u16, user: *const u16);
     fn cq_dirty() -> bool;
@@ -118,6 +118,8 @@ pub struct Quick {
     ctx: Option<Box<egui::Context>>,
     error: &'static str,
     active: bool,
+    expanded: bool,
+    showing: bool,
     hidden: bool,
     index: usize,
     top: usize,
@@ -164,6 +166,8 @@ impl Quick {
             unsafe { cq_hide() }
         }
         self.active = false;
+        self.expanded = false;
+        self.showing = false;
         self.ids.clear();
         self.index = 0;
         self.top = 0;
@@ -192,22 +196,27 @@ impl Quick {
             message("");
             let term = Zeroizing::new(read(0).to_lowercase());
             let terms: Vec<_> = term.split_whitespace().collect();
-            let mut hits: Vec<_> = v
-                .notes
-                .iter()
-                .filter(|n| matches_login(n, &terms))
-                .collect();
+            self.showing = self.expanded || !terms.is_empty();
+            let mut hits: Vec<_> = if !self.showing {
+                Vec::new()
+            } else {
+                v.notes
+                    .iter()
+                    .filter(|n| matches_login(n, &terms))
+                    .collect()
+            };
             hits.sort_by_key(|n| (!n.pinned, std::cmp::Reverse(n.modified)));
             self.ids = hits.iter().map(|n| n.id.clone()).collect();
             self.version = v.version;
         }
         self.index = self.index.min(self.ids.len().saturating_sub(1));
+        let limit = if self.expanded { 8 } else { 4 };
         self.top = self
             .top
             .min(self.index)
-            .max(self.index.saturating_sub(4))
-            .min(self.ids.len().saturating_sub(5));
-        let rows = self.ids.iter().skip(self.top).take(5);
+            .max(self.index.saturating_sub(limit - 1))
+            .min(self.ids.len().saturating_sub(limit));
+        let rows = self.ids.iter().skip(self.top).take(limit);
         let count = rows.clone().count();
         for (i, id) in rows.enumerate() {
             if let Some(n) = v.find(id) {
@@ -232,6 +241,8 @@ impl Quick {
                 self.index as _,
                 (self.index - self.top) as _,
                 count as _,
+                self.showing,
+                self.expanded,
             )
         }
     }
@@ -404,7 +415,7 @@ impl App {
         unsafe { cq_open() }
         self.ctx.request_repaint();
     }
-    fn expired(&self) -> bool {
+    pub(crate) fn expired(&self) -> bool {
         self.last_input.elapsed() >= Duration::from_secs(self.settings.idle_minutes * 60)
     }
     pub(super) fn quick_logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -570,7 +581,12 @@ impl App {
         if q.editing && e != 12 {
             return;
         }
-        if e == 6 {
+        if e == 21 || e == 6 {
+            if e == 21 {
+                q.expanded = !q.expanded;
+            } else if read(0).trim().is_empty() {
+                q.expanded = false;
+            }
             q.index = 0;
             q.results(v, true);
             return;
@@ -582,7 +598,7 @@ impl App {
             message("Vault changed. Check the current login before continuing.");
             return;
         }
-        if matches!(e, 7 | 8 | 100..=104) {
+        if matches!(e, 7 | 8 | 100..=107) {
             q.pending = None;
             message("");
             q.index = match e {
@@ -737,6 +753,19 @@ mod tests {
         let on = Preferences::parse("1 1 1 3 32");
         assert!(on.enabled && on.close && on.min);
         assert_eq!(Preferences::parse(&on.encode()), on);
+    }
+    #[test]
+    fn empty_search_requires_expansion_and_resets_on_hide() {
+        let (_dir, mut app, _) = sample();
+        app.quick_event(6);
+        assert!(app.quick.ids.is_empty() && !app.quick.showing);
+        app.quick_event(21);
+        assert!(app.quick.expanded && app.quick.ids.len() == 1);
+        app.quick_event(21);
+        assert!(app.quick.ids.is_empty());
+        app.quick_event(21);
+        app.quick_event(15);
+        assert!(!app.quick.expanded && !app.quick.showing);
     }
     #[test]
     fn metadata_only() {

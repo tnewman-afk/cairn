@@ -144,6 +144,8 @@ pub enum Modal {
 
 pub enum Action {
     TrashNote(String),
+    #[cfg(windows)]
+    TrashRecord(String, i64),
     DeletePermanently(String),
     DeleteFolder(String),
     ExportCsv,
@@ -211,6 +213,8 @@ pub enum Work {
 
 /// Changes that must run after the vault lock is released, because they reach the sync engine.
 pub enum Deferred {
+    #[cfg(windows)]
+    Row(String, crate::items::RowAction),
     Nav(Nav),
     Lock,
     RemovePeer([u8; 32]),
@@ -1344,6 +1348,8 @@ impl App {
     fn run_deferred(&mut self) {
         for d in std::mem::take(&mut self.deferred) {
             match d {
+                #[cfg(windows)]
+                Deferred::Row(id, action) => self.row_action(id, action),
                 Deferred::Nav(n) => self.navigate(n),
                 Deferred::Lock => self.lock(),
                 Deferred::RemovePeer(k) => {

@@ -9,6 +9,20 @@ struct Check {
     started: Instant,
 }
 impl eframe::App for Check {
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        if (41..=43).contains(&self.step) {
+            let pos = egui::pos2(270., 200.);
+            input.events.push(egui::Event::PointerMoved(pos));
+            if self.step >= 42 {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: self.step == 42,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
+    }
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.app.logic(ctx, frame);
         assert!(
@@ -83,19 +97,44 @@ impl eframe::App for Check {
                 assert!(!shown() && !app.unlocked());
                 send(WM_APP + 0x362, 0, WM_LBUTTONUP as _);
             }
-            39 => {
+            36 => {
+                *app.gate.password = FIXTURE.into();
+                app.submit_gate(false);
+            }
+            39 => app.navigate(Nav::Go(Page::Vault("login".into()))),
+            48 => {
+                let g = app.shared.lock().unwrap();
+                let n = g
+                    .as_ref()
+                    .unwrap()
+                    .notes
+                    .iter()
+                    .find(|n| n.kind == "login")
+                    .unwrap();
+                assert!(egui::Popup::is_id_open(
+                    ctx,
+                    egui::Id::unique(("record-menu", &n.id))
+                ));
+                println!("PASS synthetic secondary click opens the correct record menu");
+                std::thread::sleep(Duration::from_millis(350));
+            }
+            49 => capture(ctx, "record-menu"),
+            52 => {
+                app.lock();
+            }
+            54 => {
                 assert!(shown());
                 println!(
                     "PASS native eframe locked launch, close to tray, hotkey toggle while hidden, restore, session lock, locked toggle and minimise lock"
                 );
                 send(WM_CLOSE, 0, 0);
             }
-            42 => {
+            57 => {
                 assert!(!shown());
                 app.quick_event(4);
                 println!("PASS exit requested from hidden state");
             }
-            52 => panic!("Tray exit did not close the hidden host"),
+            67 => panic!("Tray exit did not close the hidden host"),
             _ => (),
         }
         self.step += 1;

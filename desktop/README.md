@@ -10,7 +10,11 @@ Open **Settings → Quick Search**. Closing to the notification area, minimising
 
 The suggested shortcut is **Ctrl+Alt+Space**. Choose Space or a letter with one of the listed modifier combinations. Windows registers only the chosen chord. Cairn uses no keyboard hook. Alt or Ctrl+Alt alone would interfere with ordinary modifier use. If a chord is unavailable, choose another and enable again. A locked invocation brings up the normal unlock screen. Invoke again after unlocking.
 
-Drag the header to move the panel. Search titles, usernames, email, domains, folders and tags. Use Up/Down to select, Enter to edit, Tab to move between actions and Esc to go back or hide. Fill a replacement password only to change it. Ctrl+S saves. Use Open full from the results for other fields. If sync changes the vault during an edit, go back and reopen the login. Lock clears the panel and discards its unsaved changes. Only the preferences are written to quick-settings.txt. The standalone preview uses the same default data path as Cairn. Set CAIRN_DATA_DIR to a disposable directory when testing.
+The bar opens empty. Type for up to four suggestions or use the chevron (Ctrl+Down) to browse all logins, eight rows at a time. Clearing the query or hiding the panel resets results. The frosted border uses the Windows backdrop when supported and a solid fallback otherwise. Drag the Cairn mark to move the panel. Search titles, usernames, email, domains, folders and tags. Use Up/Down to select, Enter to edit, Tab to move between actions and Esc to go back or hide. Fill a replacement password only to change it. Ctrl+S saves. Use Open full from the results for other fields. If sync changes the vault during an edit, go back and reopen the login. Lock clears the panel and discards its unsaved changes. Only the preferences are written to quick-settings.txt. The standalone preview uses the same default data path as Cairn. Set CAIRN_DATA_DIR to a disposable directory when testing.
+
+### Record menus on Windows
+
+Right-click a record in Vault, Folders, Codes or Notes. A focused card also supports Shift+F10. Login menus offer copy actions for available fields and valid linked authenticator codes. Note copy uses the current draft, falling back to its title if empty. Move to Trash requires confirmation. Right-click a trashed item to restore it.
 
 ## Run
 

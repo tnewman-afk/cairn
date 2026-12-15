@@ -107,6 +107,12 @@ fn matches_item(n: &Note, terms: &[&str]) -> bool {
         )
 }
 
+#[cfg(windows)]
+#[path = "record_menu.rs"]
+mod record_menu;
+#[cfg(windows)]
+pub use record_menu::RowAction;
+
 enum ListKind<'a> {
     Section(&'a str),
     Codes,
@@ -494,7 +500,7 @@ impl App {
             .show(ui, |ui| {
                 for n in &items {
                     if codes {
-                        egui::Frame::new()
+                        let _card = egui::Frame::new()
                             .fill(if selected == n.id {
                                 theme::SELECTED
                             } else {
@@ -548,6 +554,8 @@ impl App {
                                     });
                                 });
                             });
+                        #[cfg(windows)]
+                        self.record_menu(&_card.response, n, false);
                         ui.add_space(4.0);
                         continue;
                     }
@@ -587,6 +595,8 @@ impl App {
                             theme::text(ui, &n.folder, 12.0, MUTED);
                         }
                     });
+                    #[cfg(windows)]
+                    self.record_menu(&r, n, false);
                     if r.clicked() {
                         open = Some(n.id.clone());
                     }

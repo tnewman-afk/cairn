@@ -203,3 +203,67 @@ fn trash_confirmation_keeps_current_revision_and_only_trashes_on_acceptance() {
     let saved = guard.as_ref().unwrap().find(&id).unwrap();
     assert!(saved.trashed_at > 0 && saved.body == "Last edit" && app.note.is_none());
 }
+
+#[cfg(windows)]
+#[test]
+fn record_menu_copy_and_reversible_delete() {
+    use crate::items::RowAction::*;
+    let (_dir, mut app) = fixture();
+    app.page = Page::Vault("login".into());
+    let mut login = Note::new("login");
+    let id = login.id.clone();
+    login.set_field("username", "demo@example.test".into());
+    login.change_password("sample-only");
+    login.set_field("totp", "JBSWY3DPEHPK3PXP".into());
+    app.shared
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .upsert(login)
+        .unwrap();
+    for action in [User, Pass, Code] {
+        app.row_action(id.clone(), action);
+        let Some(Modal::Copy { value }) = app.modal.take() else {
+            panic!("confirmation missing")
+        };
+        match action {
+            User => assert!(&**value == "demo@example.test"),
+            Pass => assert!(&**value == "sample-only"),
+            _ => assert!(value.len() == 6 && value.chars().all(|c| c.is_ascii_digit())),
+        }
+    }
+    app.row_action(id.clone(), Trash);
+    let Some(Modal::Confirm { action, .. }) = app.modal.take() else {
+        panic!("confirmation missing")
+    };
+    assert_eq!(
+        app.shared
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .find(&id)
+            .unwrap()
+            .trashed_at,
+        0
+    );
+    app.run_action(action);
+    app.row_action(id.clone(), Pass);
+    assert!(app.modal.is_none());
+    app.row_action(id.clone(), Restore);
+    app.row_action(id.clone(), Pin);
+    assert!(
+        app.shared
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .find(&id)
+            .unwrap()
+            .pinned
+    );
+    app.lock();
+    app.row_action(id, Pass);
+    assert!(app.modal.is_none() && app.clipboard.tick().is_none());
+}

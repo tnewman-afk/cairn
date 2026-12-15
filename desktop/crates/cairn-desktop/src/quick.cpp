@@ -39,21 +39,23 @@ enum Event {
   Refresh,
   Lost,
   Session,
-  Changed
+  Changed,
+  Expand
 };
 struct Row {
   wchar_t title[256], detail[256];
 };
 struct State {
-  HWND root{}, panel{}, field[4]{}, buttons[6]{};
+  HWND root{}, panel{}, field[4]{}, buttons[7]{};
   NOTIFYICONDATAW icon{};
   bool tray{}, closeTray{}, minTray{}, registered{}, editing{}, dirty{},
       quiet{}, moved{}, confirm{};
   UINT taskbar{}, mods{}, key{};
   int count{}, total{}, current{}, selected{}, hover = -1;
-  Row rows[5]{};
+  Row rows[8]{};
   wchar_t status[150]{};
   HFONT normal{}, bold{}, caption{}, large{};
+  bool showing{}, expanded{}, glass{};
   double scale = 1;
   POINT pos{}, target{};
   ULONGLONG began{};
@@ -100,45 +102,53 @@ void text(HDC d, RECT r, LPCWSTR t, HFONT font, COLORREF color,
            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | align);
   SelectObject(d, old);
 }
+int height() {
+  if (s.editing)
+    return HEIGHT;
+  if (!s.showing)
+    return 76;
+  return s.count ? 160 + 44 * s.count : 174;
+}
 void paint(HDC dc) {
   RECT area;
   GetClientRect(s.panel, &area);
   auto d = CreateCompatibleDC(dc);
-  auto bmp = CreateCompatibleBitmap(dc, area.right, area.bottom);
+  BITMAPINFO info{};
+  info.bmiHeader = {
+      sizeof(BITMAPINFOHEADER), area.right, -area.bottom, 1, 32, BI_RGB};
+  void *bits = nullptr;
+  auto bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!bmp) {
+    DeleteDC(d);
+    return;
+  }
   auto old = SelectObject(d, bmp);
-  rect(d, area, white);
-  rect(d, box(20, 14, 23, 23), pine, 9);
+  // Only the outer frost is translucent. Native controls and glyphs stay
+  // opaque.
+  GdiFlush();
+  for (int y = 0; y < area.bottom; y++) {
+    auto row = static_cast<DWORD *>(bits) + y * area.right;
+    int a = s.glass ? 206 - 58 * y / area.bottom : 255;
+    DWORD tone = s.glass ? a * 0x01010101u : 0xffedf3f1;
+    std::fill_n(row, area.right, tone);
+  }
+  rect(d, box(10, 10, 548, height() - 20), white, 24);
+  rect(d, box(24, 24, 28, 28), pine, 12);
   for (int i = 0; i < 3; i++)
-    rect(d, box(25 + i * 2, 29 - i * 5, 13 - i * 4, 3), white, 3);
-  text(d, box(52, 11, 280, 29),
-       s.editing ? L"CAIRN     /     EDIT LOGIN"
-                 : L"CAIRN     /     QUICK SEARCH",
-       s.caption, pine);
-  text(d, box(328, 11, 174, 29), s.editing ? L"Local vault" : L"Drag to move",
-       s.caption, muted, DT_RIGHT);
+    rect(d, box(30 + i * 2, 43 - i * 6, 16 - i * 4, 3), white, 3);
   if (!s.editing) {
-    rect(d, box(18, 49, 532, 51), mist, 18);
-    auto pen = CreatePen(PS_SOLID, std::max(1, px(2)), pine);
-    auto prev = SelectObject(d, pen);
-    auto b = SelectObject(d, GetStockObject(NULL_BRUSH));
-    Ellipse(d, px(35), px(65), px(51), px(81));
-    MoveToEx(d, px(48), px(78), nullptr);
-    LineTo(d, px(55), px(85));
-    SelectObject(d, b);
-    SelectObject(d, prev);
-    DeleteObject(pen);
     wchar_t index[48]{};
     if (s.total)
       swprintf_s(index, L"%d / %d", s.current + 1, s.total);
-    text(d, box(448, 56, 88, 36), index, s.caption, muted, DT_RIGHT);
-    if (!s.count) {
-      text(d, box(24, 169, 520, 32), L"No matching logins", s.bold, ink,
+    text(d, box(347, 20, 108, 36), index, s.caption, muted, DT_RIGHT);
+    if (s.showing && !s.count) {
+      text(d, box(24, 80, 520, 32), L"No matching logins", s.bold, ink,
            DT_CENTER);
-      text(d, box(24, 201, 520, 28), L"Try a title, username, domain or tag.",
+      text(d, box(24, 111, 520, 28), L"Try a title, username, domain or tag.",
            s.normal, muted, DT_CENTER);
     }
     for (int i = 0; i < s.count; i++) {
-      int y = 108 + 45 * i;
+      int y = 74 + 44 * i;
       if (i == s.selected || i == s.hover)
         rect(d, box(18, y, 532, 43), i == s.selected ? mint : mist, 14);
       if (i == s.selected)
@@ -148,11 +158,12 @@ void paint(HDC dc) {
            DT_RIGHT);
     }
   } else {
+    text(d, box(68, 20, 360, 36), L"Edit login", s.large, ink);
     LPCWSTR names[] = {L"Title", L"Username",
                        L"New password   ·   leave blank to keep current"};
     for (int i = 0; i < 3; i++) {
-      text(d, box(24, 52 + i * 89, 520, 23), names[i], s.normal, muted);
-      rect(d, box(20, 78 + i * 89, 528, 45),
+      text(d, box(24, 66 + i * 86, 520, 23), names[i], s.normal, muted);
+      rect(d, box(20, 92 + i * 86, 528, 45),
            GetFocus() == s.field[i + 1] ? mint : mist, 12);
     }
   }
@@ -161,8 +172,18 @@ void paint(HDC dc) {
           ? L"Ctrl+S   Save      ·      Esc   Back      ·      Lock discards "
             L"edits"
           : L"↑ ↓   Select      ·      Enter   Edit      ·      Esc   Hide";
-  text(d, box(18, 376, 532, 28), *s.status ? s.status : hint, s.caption,
-       *s.status ? pine : muted, DT_CENTER);
+  if (s.editing || (s.showing && s.count))
+    text(d, box(18, height() - 40, 532, 25), *s.status ? s.status : hint,
+         s.caption, *s.status ? pine : muted, DT_CENTER);
+  GdiFlush();
+  // Set alpha after GDI drawing to prevent ClearType fringes being composited
+  // twice.
+  for (int y = px(10); y < area.bottom - px(10); y++) {
+    auto row = static_cast<DWORD *>(bits) + y * area.right;
+    for (int x = px(10); x < area.right - px(10); x++)
+      if (!(row[x] >> 24))
+        row[x] |= 0xff000000u;
+  }
   BitBlt(dc, 0, 0, area.right, area.bottom, d, 0, 0, SRCCOPY);
   SelectObject(d, old);
   DeleteObject(bmp);
@@ -185,37 +206,51 @@ void layout() {
   };
   s.normal = font(15, 400);
   s.bold = font(16, 600);
-  s.caption = font(13, 600);
-  s.large = font(20, 500);
+  s.caption = font(14, 500);
+  s.large = font(20, 400);
   for (int i = 0; i < 4; i++) {
     auto f = s.field[i];
     SendMessage(f, WM_SETFONT, (WPARAM)(i ? s.bold : s.large), TRUE);
     if (!i)
-      position(f, 66, 61, 375, 29);
+      position(f, 67, 25, s.total ? 278 : 380, 29);
     else
-      position(f, 33, 89 + (i - 1) * 89, 500, 26);
+      position(f, 33, 103 + (i - 1) * 86, 500, 26);
     ShowWindow(f, (i != 0) == s.editing ? SW_SHOWNA : SW_HIDE);
   }
   for (auto f : old)
     if (f)
       DeleteObject(f);
-  LPCWSTR labels[] = {
-      L"Copy username", L"Copy password", L"Edit", L"Open full", L"×",
-      L"Confirm copy"};
-  LPCWSTR edit[] = {L"Back", L"Save changes", L"", L"", L"×", L""};
-  int xs[] = {18, 180, 342, 428, 512, 176}, ws[] = {154, 154, 78, 122, 39, 216};
-  for (int i = 0; i < 6; i++) {
+  LPCWSTR labels[] = {L"Copy username",
+                      L"Copy password",
+                      L"Edit",
+                      L"Open full",
+                      L"×",
+                      L"Confirm copy",
+                      s.expanded ? L"Collapse logins" : L"Expand logins"};
+  LPCWSTR edit[] = {L"Back", L"Save changes", L"", L"", L"×", L"", L""};
+  int xs[] = {18, 180, 342, 428, 511, 176, 466},
+      ws[] = {154, 154, 78, 122, 36, 216, 36};
+  for (int i = 0; i < 7; i++) {
     auto w = s.buttons[i];
-    bool show = i == 4 || (s.confirm ? i == 5 : s.editing ? i < 2 : i < 4);
+    bool show = i == 4 || (i == 6 && !s.editing) ||
+                (s.confirm   ? i == 5
+                 : s.editing ? i < 2
+                             : s.showing && s.count && i < 4);
     SetWindowText(w, s.editing ? edit[i] : labels[i]);
-    position(w, s.editing && i < 2 ? 18 + i * 270 : xs[i], i == 4 ? 7 : 338,
-             s.editing && i < 2 ? 262 : ws[i], i == 4 ? 35 : 36);
+    position(w, s.editing && i < 2 ? 18 + i * 270 : xs[i],
+             i == 4 || i == 6 ? 20 : height() - 80,
+             s.editing && i < 2 ? 262 : ws[i], 36);
     ShowWindow(w, show ? SW_SHOWNA : SW_HIDE);
-    EnableWindow(w, s.editing || i == 4 || s.count > 0);
+    EnableWindow(w, s.editing || i == 6 || i == 4 || s.count > 0);
   }
   redraw();
 }
 void action(int i) {
+  if (i == 6) {
+    send(Expand);
+    SetFocus(s.field[0]);
+    return;
+  }
   if (i == 4) {
     send(Close);
     return;
@@ -235,9 +270,28 @@ void action(int i) {
 }
 LRESULT CALLBACK control(HWND w, UINT msg, WPARAM k, LPARAM l, UINT_PTR,
                          DWORD_PTR) {
+  if (w == s.field[0] &&
+      (msg == WM_PAINT || msg == WM_PRINT || msg == WM_PRINTCLIENT) &&
+      !GetWindowTextLength(w)) {
+    auto result = DefSubclassProc(w, msg, k, l);
+    auto dc = msg == WM_PAINT ? GetDC(w) : (HDC)k;
+    RECT rect;
+    GetClientRect(w, &rect);
+    rect.left += px(2);
+    if (dc)
+      text(dc, rect, L"Search Cairn logins", s.large, muted);
+    if (msg == WM_PAINT && dc)
+      ReleaseDC(w, dc);
+    return result;
+  }
   if (msg == WM_COPY || msg == WM_CUT || msg == WM_CONTEXTMENU)
     return 0;
   if (msg == WM_KEYDOWN) {
+    if (!s.editing && k == VK_DOWN && GetKeyState(VK_CONTROL) < 0) {
+      if (!(l & (1 << 30)))
+        send(Expand);
+      return 0;
+    }
     if (k == VK_ESCAPE) {
       if (!(l & (1 << 30)))
         send(s.editing ? Back : Close);
@@ -296,7 +350,12 @@ RECT clampPanel(RECT area, POINT point, int w, int h, bool moved) {
 }
 void place(bool animate) {
   POINT p = s.pos;
-  if (!s.moved)
+  bool keep = !animate && visible();
+  if (keep) {
+    RECT rect;
+    GetWindowRect(s.panel, &rect);
+    p = {rect.left, rect.top};
+  } else if (!s.moved)
     GetCursorPos(&p);
   auto monitor = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{sizeof(mi)};
@@ -306,16 +365,26 @@ void place(bool animate) {
   GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &x, &y);
   auto a = mi.rcWork;
   s.scale = std::min({x / 96., (a.right - a.left) / double(WIDTH),
-                      (a.bottom - a.top) / double(HEIGHT)});
-  RECT r = clampPanel(a, p, px(WIDTH), px(HEIGHT), s.moved);
+                      (a.bottom - a.top) / double(std::max(HEIGHT, height()))});
+  RECT r = clampPanel(a, p, px(WIDTH), px(height()), s.moved || keep);
   s.target = {r.left, r.top};
   BOOL motion = FALSE;
-  if (animate && (GetWindowLongPtr(s.panel, GWL_EXSTYLE) & WS_EX_LAYERED))
+  if (animate)
     SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
   KillTimer(s.panel, 1);
-  SetLayeredWindowAttributes(s.panel, 0, motion ? 130 : 255, LWA_ALPHA);
+  HIGHCONTRAST hc{sizeof(hc)};
+  SystemParametersInfo(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0);
+  DWORD backdrop = (hc.dwFlags & HCF_HIGHCONTRASTON) ? 1 : 3;
+  BOOL dark = FALSE;
+  DwmSetWindowAttribute(s.panel, 20, &dark, sizeof(dark));
+  int edge = px(11);
+  MARGINS margins{edge, edge, edge, edge};
+  s.glass = SUCCEEDED(DwmSetWindowAttribute(s.panel, 38, &backdrop,
+                                            sizeof(backdrop))) &&
+            backdrop == 3 &&
+            SUCCEEDED(DwmExtendFrameIntoClientArea(s.panel, &margins));
   SetWindowPos(s.panel, HWND_TOPMOST, r.left, r.top + (motion ? 6 : 0),
-               px(WIDTH), px(HEIGHT), SWP_NOACTIVATE);
+               px(WIDTH), px(height()), SWP_NOACTIVATE);
   layout();
   if (motion) {
     s.began = GetTickCount64();
@@ -339,7 +408,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT m, WPARAM k, LPARAM l) {
   }
   case WM_CTLCOLOREDIT: {
     auto dc = (HDC)k;
-    auto color = s.editing && GetFocus() == (HWND)l ? mint : mist;
+    auto color = !s.editing ? white : GetFocus() == (HWND)l ? mint : mist;
     SetTextColor(dc, ink);
     SetBkColor(dc, color);
     SetDCBrushColor(dc, color);
@@ -352,11 +421,22 @@ LRESULT CALLBACK panelProc(HWND w, UINT m, WPARAM k, LPARAM l) {
     auto r = item->rcItem;
     bool active = i == 1 || i == 5;
     rect(dc, r, white);
-    rect(dc, r, active ? pine : i == 4 ? white : mist, 14);
+    rect(dc, r, active ? pine : i == 4 ? white : mist, 18);
+    if (i == 6) {
+      int dy = s.expanded ? -1 : 1;
+      auto pen = CreatePen(PS_SOLID, std::max(1, px(2)), pine);
+      auto old = SelectObject(dc, pen);
+      MoveToEx(dc, px(12), px(18 - 3 * dy), nullptr);
+      LineTo(dc, px(18), px(18 + 3 * dy));
+      LineTo(dc, px(24), px(18 - 3 * dy));
+      SelectObject(dc, old);
+      DeleteObject(pen);
+    }
     wchar_t label[40]{};
     GetWindowText(item->hwndItem, label, 40);
-    text(dc, r, label, i == 4 ? s.large : s.caption, active ? white : pine,
-         DT_CENTER);
+    if (i != 6)
+      text(dc, r, label, i == 4 ? s.large : s.caption, active ? white : pine,
+           DT_CENTER);
     if (item->itemState & (ODS_FOCUS | ODS_SELECTED)) {
       InflateRect(&r, -4, -4);
       DrawFocusRect(dc, &r);
@@ -385,7 +465,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT m, WPARAM k, LPARAM l) {
     if (k == 1) {
       double t = std::min(1., (GetTickCount64() - s.began) / 130.);
       auto left = (1 - t) * (1 - t);
-      SetLayeredWindowAttributes(w, 0, (BYTE)(255 - 125 * left), LWA_ALPHA);
+
       SetWindowPos(w, HWND_TOPMOST, s.target.x, s.target.y + (int)(left * 6), 0,
                    0, SWP_NOACTIVATE | SWP_NOSIZE);
       if (t >= 1)
@@ -413,14 +493,14 @@ LRESULT CALLBACK panelProc(HWND w, UINT m, WPARAM k, LPARAM l) {
   case WM_LBUTTONDBLCLK:
   case WM_MOUSEMOVE: {
     auto y = GET_Y_LPARAM(l);
-    if (y < px(47) && m == WM_LBUTTONDOWN) {
+    if (y < px(70) && m == WM_LBUTTONDOWN) {
       KillTimer(w, 1);
-      SetLayeredWindowAttributes(w, 0, 255, LWA_ALPHA);
+
       SendMessage(w, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
       return 0;
     }
     if (!s.editing && !s.confirm) {
-      int row = y < px(108) ? -1 : (int)((y / s.scale - 108) / 45);
+      int row = y < px(74) ? -1 : (int)((y / s.scale - 74) / 44);
       if (row >= s.count)
         row = -1;
       if (s.hover != row) {
@@ -441,7 +521,7 @@ LRESULT CALLBACK panelProc(HWND w, UINT m, WPARAM k, LPARAM l) {
 }
 bool panel() {
   if (s.panel)
-    return s.buttons[5] != nullptr;
+    return s.buttons[6] != nullptr;
   WNDCLASS cls{};
   cls.hInstance = GetModuleHandle(nullptr);
   cls.lpfnWndProc = panelProc;
@@ -449,27 +529,22 @@ bool panel() {
   cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
   cls.lpszClassName = L"Cairn.Quick";
   RegisterClass(&cls);
-  s.panel = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
-                           cls.lpszClassName, L"Cairn Quick Search",
-                           WS_POPUP | WS_CLIPCHILDREN, 0, 0, WIDTH, HEIGHT,
-                           nullptr, nullptr, cls.hInstance, nullptr);
+  s.panel =
+      CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, cls.lpszClassName,
+                     L"Cairn Quick Search", WS_POPUP | WS_CLIPCHILDREN, 0, 0,
+                     WIDTH, HEIGHT, nullptr, nullptr, cls.hInstance, nullptr);
   if (!s.panel)
     return false;
   if (!SetWindowDisplayAffinity(s.panel, WDA_EXCLUDEFROMCAPTURE)) {
-    // Some Windows builds do not support affinity on layered windows.
-    SetWindowLongPtr(s.panel, GWL_EXSTYLE,
-                     GetWindowLongPtr(s.panel, GWL_EXSTYLE) & ~WS_EX_LAYERED);
-    if (!SetWindowDisplayAffinity(s.panel, WDA_EXCLUDEFROMCAPTURE)) {
-      DestroyWindow(s.panel);
-      s.panel = nullptr;
-      return false;
-    }
+    DestroyWindow(s.panel);
+    s.panel = nullptr;
+    return false;
   }
   DWORD rounded = 2;
   DwmSetWindowAttribute(s.panel, 33, &rounded, sizeof(rounded));
   LPCWSTR hints[] = {L"Search logins", L"Login title", L"Username",
                      L"New password"};
-  for (int i = 0; i < 10; i++) {
+  for (int i = 0; i < 11; i++) {
     bool btn = i >= 4;
     DWORD style =
         WS_CHILD | WS_TABSTOP |
@@ -489,7 +564,8 @@ bool panel() {
                   : i == 1 ? 240
                            : 16384,
                   0);
-      SendMessage(child, EM_SETCUEBANNER, TRUE, (LPARAM)hints[i]);
+      if (i)
+        SendMessage(child, EM_SETCUEBANNER, TRUE, (LPARAM)hints[i]);
     }
   }
   return true;
@@ -512,6 +588,7 @@ void hide() {
   s.editing = s.dirty = s.confirm = false;
   s.hover = -1;
   s.count = s.total = 0;
+  s.showing = s.expanded = false;
   SecureZeroMemory(s.rows, sizeof(s.rows));
   SecureZeroMemory(s.status, sizeof(s.status));
   std::erase_if(s.events,
@@ -666,15 +743,21 @@ void cq_row(int i, LPCWSTR title, LPCWSTR detail) {
   wcsncpy_s(s.rows[i].title, title, _TRUNCATE);
   wcsncpy_s(s.rows[i].detail, detail, _TRUNCATE);
 }
-void cq_results(int total, int current, int selected, int count) {
+void cq_results(int total, int current, int selected, int count, bool show,
+                bool expanded) {
+  bool resize = s.count != count || s.showing != show || s.expanded != expanded;
+  s.showing = show;
+  s.expanded = expanded;
   s.count = count;
   s.current = current;
   s.selected = selected;
   s.total = total;
   s.hover = -1;
-  for (int i = count; i < 5; i++)
+  for (int i = count; i < 8; i++)
     SecureZeroMemory(&s.rows[i], sizeof(Row));
   *s.status = 0;
+  if (resize && visible())
+    place(false);
   if (s.panel)
     for (int i = 0; i < 4; i++)
       EnableWindow(s.buttons[i], count > 0);
@@ -700,7 +783,7 @@ void cq_edit(LPCWSTR title, LPCWSTR user) {
     SetWindowText(s.field[2], user);
     s.quiet = false;
   }
-  layout();
+  place(false);
   SetFocus(s.field[s.editing ? 1 : 0]);
 }
 bool cq_dirty() { return s.dirty; }

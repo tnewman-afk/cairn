@@ -629,6 +629,25 @@ impl App {
         let mut g = shared.lock().unwrap();
         let Some(v) = g.as_mut() else { return };
         match action {
+            #[cfg(windows)]
+            Action::TrashRecord(id, modified) => {
+                if v.busy.contains(&id)
+                    || !v
+                        .find(&id)
+                        .is_some_and(|n| n.modified == modified && n.trashed_at == 0)
+                {
+                    self.toast("Item changed. Check the latest version first.");
+                    return;
+                }
+                let mut n = v.find(&id).unwrap().clone();
+                n.trashed_at = cairn_core::note::now_ms();
+                if self.store(v, n) {
+                    if matches!(&self.pane,Pane::Detail(key)|Pane::History(key) if key==&id) {
+                        self.pane = Pane::Empty;
+                    }
+                    self.toast("Moved to Vault → Trash.");
+                }
+            }
             Action::TrashNote(id) => {
                 if self.note.as_ref().is_some_and(|d| d.id == id) && self.flush_note_now(v) {
                     if let Some(mut n) = v.find(&id).cloned() {

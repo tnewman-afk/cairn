@@ -191,6 +191,11 @@ fn main() -> eframe::Result {
     ] {
         let mut n = Note::new(kind);
         n.title = title.into();
+        if kind == "login" {
+            n.set_field("username", "alex@example.test".into());
+            n.change_password("synthetic fixture only");
+            n.set_field("totp", "JBSWY3DPEHPK3PXP".into());
+        }
         n.body = body.into();
         if note_id.is_empty() {
             note_id = n.id.clone();

@@ -149,6 +149,8 @@ impl App {
                             MUTED,
                         );
                     });
+                    #[cfg(windows)]
+                    self.record_menu(&r, n, true);
                     if r.clicked() && open_id != n.id {
                         open = Some(n.id.clone());
                     }
