@@ -1,97 +1,130 @@
-# Cairn
+<div align="center">
 
-Cairn is a native notes app and password manager with encrypted local storage, for Android and for Windows and Linux. Paired devices sync directly over your own Wi-Fi, with no server or account. Choose Notes or the password manager as the opening screen in **Settings > Open after unlock**. Use the persistent **Vault, Folders, Notes, Codes and Tools** navigation. Phones have a bottom bar; screens at least 600 dp wide have a visible side rail. Settings is directly accessible in the top-level page headers.
+<img src="docs/images/banner.svg" width="100%" alt="Cairn: notes and passwords, encrypted on your devices and nowhere else.">
 
-Android 8.0 or later. Optional biometrics need Android 11 or later and supported hardware. Version 0.5.0 is a development preview without an independent security audit.
+<br>
 
-## Windows and Linux
+![Android 8+](https://img.shields.io/badge/Android-8%2B-245C43?style=flat-square)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-245C43?style=flat-square)
+![Linux](https://img.shields.io/badge/Linux-X11%20%2F%20Wayland-245C43?style=flat-square)
+[![Android build](https://img.shields.io/github/actions/workflow/status/tnewman-afk/cairn/android.yml?branch=main&style=flat-square&label=android%20build)](../../actions/workflows/android.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-68907A?style=flat-square)](LICENSE)
 
-The desktop app in [desktop/](desktop/README.md) is a single native Rust executable with the same pages, look, vault format and security rules. Run [Cairn-desktop-v0.6.0-windows-x64.exe](dist/Cairn-desktop-v0.6.0-windows-x64.exe) on Windows 10/11 or [Cairn-desktop-v0.6.0-linux-x64](dist/Cairn-desktop-v0.6.0-linux-x64) on Linux (`chmod +x` first). No installer is needed. You can also build it with `cargo build --release -p cairn` in `desktop/`.
+**[Download](#download)** · **[What it does](#what-it-does)** · **[Sync](#sync-without-a-server)** · **[Security](#security)** · **[Manual](GUIDE.md)** · **[Build](#build)**
 
-## Sync between phone and computer
+</div>
 
-Pair once by comparing a six-digit code on both screens. The first sync copies whatever each device is missing, without duplicates. After that, the devices connect whenever both are unlocked on the same network and exchange changes within a second. Edits, new items and deletions merge item by item; deletions stay deleted, and if both devices change the same item the newest edit wins while the other password is kept in history. Connections are encrypted and mutually authenticated (Noise XX: X25519, ChaCha20-Poly1305), limited to local network addresses, and never carry the master password. See [SYNC.md](SYNC.md) for setup, the merge rules and the security design.
+A cairn is a small stack of stones that marks the way. This one keeps your notes, passwords, cards
+and login codes in one encrypted vault, on your phone and your computer. There is no account, no
+server, no analytics and no ads.
 
-## Install
+<p align="center"><img src="docs/images/vault.png" width="92%" alt="The vault on Windows: a list of logins beside one that is open, with its password hidden and its login code counting down"></p>
 
-Download [Cairn-v0.5.0.apk](dist/Cairn-v0.5.0.apk) and open it on your phone. Allow installation from the app used to open the file. Debugging is disabled; the APK uses a development signing key.
+<table>
+<tr>
+<td width="50%"><img src="docs/images/notes.png" alt="Notes, with one open beside the list"></td>
+<td width="50%"><img src="docs/images/codes.png" alt="Login codes, each with a countdown and a Copy button"></td>
+</tr>
+<tr>
+<td align="center"><sub>Notes</sub></td>
+<td align="center"><sub>Login codes</sub></td>
+</tr>
+</table>
 
-**Updating from the completed 0.2.0, 0.2.1, 0.3.0 or 0.4.0 build:** install this APK over the existing app. The signing certificate is unchanged and your local vault is retained. Do not uninstall to update. Version 0.5.0 gives Folders its own bottom-bar destination, searchable contents and item counts. Add or move saved items without going through Tools. Password changes require Save changes or Save and close; typing pauses do not add password history. Earlier navigation, biometric and file-picker fixes are retained.
+<p align="center"><sub>The Windows app with a made-up vault.</sub></p>
 
-**If you installed an earlier preview:** this completed build uses the retained signing certificate documented in [SIGNING.md](SIGNING.md). It differs from both the original 0.1.0 preview and the interrupted 0.2.0 build saved in ChatGPT's Library. Android cannot update either of those installations in place. First export an encrypted backup from the old app and verify that you have a complete, readable copy and its password. Only then uninstall, install this APK and choose **Open encrypted backup**. Uninstalling deletes local app data. The new app reads the original notes format. Saving uses the expanded format, which older versions cannot read.
+> [!IMPORTANT]
+> Cairn is a development preview and has had no independent security audit. There is no password
+> reset: if you forget the master password, nobody can open the vault. Keep an encrypted backup.
 
-Choose a unique master password of at least 12 characters. There is no account or password reset. Existing backups always require the password they were created with.
+## Download
 
-## Notes and password suite
+| | File | Version |
+|---|---|---|
+| **Windows** 10/11, x64 | [Cairn-desktop-v0.6.0-windows-x64.exe](dist/Cairn-desktop-v0.6.0-windows-x64.exe) | 0.6.0 |
+| **Linux** x64 | [Cairn-desktop-v0.6.0-linux-x64](dist/Cairn-desktop-v0.6.0-linux-x64) (`chmod +x` first) | 0.6.0 |
+| **Android** 8 or later | [Cairn-v0.5.0.apk](dist/Cairn-v0.5.0.apk) | 0.5.0, without sync |
 
-Notes retain the original editor, search and pinning. Passwords supports logins, payment cards, identities, secure notes, documents and custom items. Passwords, card numbers, CVCs, PINs, IDs and custom secrets are hidden by default. Tap Show to reveal and Hide to mask immediately; automatic masking still occurs after 15 seconds.
+The desktop app is one file of 8 to 13 MB, with no installer. Checksums are in
+[`dist/SHA256SUMS`](dist/SHA256SUMS). Windows SmartScreen may warn, because the preview isn't code-signed.
 
-Global navigation stays available from item details and editors. Switching pages saves valid non-password edits and masks revealed fields. An unsaved password prompts Save, Discard password or Keep editing before leaving. On Android 11+, the phone bar hides while the keyboard is open and returns when it closes. Settings remembers whether Notes or Vault opens after unlock. See [UI_DESIGN.md](UI_DESIGN.md) for the layout decisions.
+Sync needs Android 0.6.0, which is in the source but has no ready-made APK here yet: [build it](#build).
+Builds from different signing keys can't update each other, so read [Install](GUIDE.md#install) before
+replacing an app that already holds a vault.
 
-The Folders tab shows named folders and Unfiled with counts. A folder can contain passwords, cards, notes and other item types together. Add existing items using a checked selection, create an item directly in the folder, or use Move to folder on an item. Folder options holds Rename and Delete. Duplicate names are rejected. Deleting a folder moves its items to Unfiled; it does not delete them.
+## What it does
 
-The suite includes:
+| | |
+|---|---|
+| **Vault** | Logins, cards, identities, documents, secure notes and custom items, with folders, tags, favourites and trash |
+| **Notes** | A plain, quiet editor with search and pinning, that saves as you type |
+| **Login codes** | TOTP codes with a countdown, beside the password or on a page of their own |
+| **Generators** | Passwords, usernames, and passphrases from the 7,776-word EFF list |
+| **Password health** | Finds reused, short, common and old passwords, all on the device |
+| **History** | The last ten versions of every password. A password only changes when you press Save |
+| **Moving in** | Imports NordPass and browser CSV files |
+| **Moving about** | Encrypted backup files, or QR codes shown on one screen and scanned by the other |
+| **On Android** | Biometric unlock (Android 11+) with a hardware-backed key, and autofill in native apps |
 
-- Dedicated Passwords, Cards, Authenticator, Identities, Secure notes, Documents, Custom items, Favourites and Trash pages, plus search, folders and tags. Search uses titles, usernames, emails, folders and tags; it does not search secret fields.
-- Password, passphrase and username generators using `SecureRandom`. Passphrases use the bundled 7,776-word EFF list, with 6–12 words.
-- Ten previous deliberately saved password versions, with reveal, copy and restore. Typing pauses and repeated saves of the same value do not add revisions. Restoring a stored value does not change a website's password.
-- Local review of reuse, short/common patterns and passwords over 90 days old. These are review flags, not breach detection or a strength guarantee.
-- The Codes page displays live TOTP values directly, with a countdown and Copy code. Secrets remain encrypted at rest. Supports a Base32 secret or `otpauth://totp` URI: SHA-1/256/512, 6/8 digits and 30/60-second periods. Setup is entered or pasted; authenticator-secret QR scanning is not included.
-- Encrypted attachments and document metadata, including expiry dates reviewed inside the app. No background date index or notifications.
-- NordPass/browser CSV import with confirmation before merge, and explicit plaintext CSV export after master-password verification.
-- Encrypted backups, QR transfer and individual encrypted item copies using a separate transfer password.
-- Conservative native-app login autofill, with a fresh unlock and explicit selection for each request.
+## Sync without a server
 
-Android Back returns to the previous page and saves valid non-password edits. Pending password changes ask for a decision before leaving. At the first page it leaves the app, which locks the vault.
+Pair a phone and a computer once by checking that both show the same six digits. From then on they
+find each other on your own Wi-Fi whenever both are unlocked.
 
-Non-password edits save after a 600 ms typing pause, on Back and before locking. A saved password changes only on explicit Save or a confirmed history restore; the first password typed into an item saves like any other field. Save shows the finished item. A new item or note is stored with its first content, so backing out of an empty one leaves nothing behind. Locking discards unsaved password input and retains the last deliberately saved password. Forced termination can lose the final unsaved keystrokes. Check the save status. A failed save during locking retains the last committed ciphertext and may lose the latest edit.
+```mermaid
+sequenceDiagram
+  participant P as Phone
+  participant C as Computer
+  P->>C: Encrypted handshake (Noise XX)
+  Note over P,C: Both screens show the same six digits
+  P->>C: Confirmed by you
+  C->>P: Confirmed by you
+  loop Whenever both are unlocked
+    P->>C: What changed here
+    C->>P: What changed there
+  end
+```
 
-## Biometric unlock
+- Changes appear on the other device within about a second.
+- Items merge one by one, so nothing is duplicated and what you delete stays deleted.
+- If both devices changed the same item, the newest edit wins and the other password is kept in history.
+- Connections outside private network addresses are refused. The master password is never sent.
 
-After unlocking, open **Settings > Enable biometric unlock**, enter the master password again, then complete the system biometric prompt.
+How merging and pairing work in detail: [SYNC.md](SYNC.md).
 
-Cairn never saves the master password. A non-exportable Android Keystore AES key wraps the derived vault key. Enabling is refused if hardware-backed storage is unavailable. StrongBox is preferred; a trusted execution environment is the permitted fallback. Every cryptographic operation needs a strong biometric. Cairn does not accept the device PIN, pattern or password as a biometric fallback.
+## Security
 
-Biometrics add another local access route and extend trust to the phone's biometric/Keystore implementation. They leave the master password unchanged. Backups and transfers still need their original password. Adding a biometric invalidates the device key. Changing the master password rotates the salt/key and disables biometric unlock until enabled again. Physical-device validation remains necessary.
+| | |
+|---|---|
+| **Encryption** | AES-256-GCM over the whole vault, titles included, with a fresh nonce for every save |
+| **Master password** | Argon2id with 64 MiB of memory and 3 passes. At least 12 characters, never stored |
+| **Sync** | Noise XX: X25519 and ChaCha20-Poly1305, both sides authenticated |
+| **Biometrics** | A key that can't leave the phone's secure hardware. Adding a fingerprint invalidates it |
+| **Locking** | On screen-off, when the computer locks, and when idle |
+| **Screen capture** | Blocked on Android where supported, and on Windows |
+| **Clipboard** | Marked sensitive, and cleared after 30 seconds if it is still Cairn's |
 
-## Autofill and copying
+A phone or computer that is itself compromised can read an unlocked vault, whatever Cairn does. The
+file format, threat model and limits are in [SECURITY.md](SECURITY.md), and test evidence is in
+[VALIDATION.md](VALIDATION.md).
 
-Open **Tools > Android autofill** to select Cairn in Android settings. Each request opens the private authentication activity. Unlock and choose a login. First use requires confirming a link to the app's exact package name and signing certificate. A different certificate cannot silently inherit that link. Remove the link from the login details if it needs to change.
+## In the works
 
-Only native Android login forms are supported. Browser/WebView autofill, automatic credential capture, payment/address autofill and passkeys are not included. A credential-provider implementation and website-origin verification need separate review.
-
-Copying is explicit. Cairn warns before the first copy, marks clipboard data sensitive and tries to clear its own unchanged copy after 30 seconds. It preserves a later copy from another app. The timer is best effort while the process is alive; keyboards and other apps can access clipboard contents under Android's rules. The vault locks when you leave, while the copied value remains briefly available for pasting.
-
-## Move or share offline
-
-1. On the old phone choose **Tools > Encrypted backup / transfer > Show transfer codes** or save an encrypted `.cairn` backup.
-2. On a fresh installation choose **Scan transfer codes** or **Open encrypted backup**.
-3. Scan every frame or select the file, then enter the original master password.
-4. Check the restored contents before deleting the old copy.
-
-For an existing destination vault, use **Tools > Import encrypted Cairn file** or **Scan encrypted transfer codes**. Unlock the destination, enter the source password and confirm the preview. Existing UUIDs are skipped; items are never overwritten. This is a one-off copy/merge; for ongoing updates between your own devices, use Wi-Fi sync.
-
-For one item, choose **Share an encrypted copy**, set a separate transfer password, then save a file or show its QR frames. Recipients can retain copies permanently. Offline copies cannot be revoked or made to expire.
-
-QR codes carry ciphertext, public salt, nonce and format data. They contain no password or decryption key. Anyone who copies them can attempt offline password guesses. The limit is 128 frames of 600 ciphertext bytes each; use a file for larger vaults or attachments.
-
-Cairn's file pickers and QR scanner retain the session for up to one minute. Returning within that window continues the operation without unlocking again. Screen-off, timeout or process death requires another unlock; imported encrypted files always need their original password. Background UI and revealed values are hidden during the handoff. Use local or USB storage for offline operation: other file-provider apps have their own connections. CSV and attachment exports expose plaintext to the selected destination. CSV excludes Trash, history and attachments; encrypted backup preserves the whole vault.
-
-## Security and limits
-
-AES-256-GCM encrypts the whole vault, including titles and metadata. Argon2id v1.3 uses 65,536 KiB, 3 iterations, 1 lane and a 256-bit key. Each save has a fresh random 96-bit nonce. Creation and master-password changes use a fresh 16-byte salt. The header is authenticated.
-
-Cairn locks on ordinary backgrounding, screen-off, losing the top activity in multi-window mode and one idle minute. Only file pickers and the Cairn scanner launched by the unlocked vault receive the bounded one-minute handoff described above. It restricts screenshots/overlays where supported, excludes Android backups, stores ciphertext in private `noBackupFilesDir` and clears session-key arrays and interface text on lock. Android, the keyboard, `String` and the garbage collector may retain copies. A compromised phone or keyboard can read an unlocked vault.
-
-There are no servers, accounts, analytics, ads or crash-reporting SDKs. Requested permissions are optional camera access, biometrics, hiding overlays and, from 0.6.0, Internet access for Wi-Fi sync. Android requires that permission to open any socket. Cairn uses it only to connect to paired computers at local network addresses, and only after you set up sync. No Bluetooth, location, Wi-Fi state, broad storage or notification permission is requested. The autofill service requires Android's binding permission.
-
-Limits: 8 MiB per encrypted vault, 3,000 records including folders/Trash, 64 fields per item, 10 password-history entries, 8 attachments per item at 1 MiB each. Titles allow 240 UTF-16 units, notes 262,144, fields 16,384. CSV input is limited to 4 MiB and 3,000 data rows.
-
-Read [SECURITY.md](SECURITY.md), [VALIDATION.md](VALIDATION.md) and the researched [NordPass feature comparison](NORDPASS_FEATURE_REVIEW.md).
+The [`windows-quick-search`](../../tree/windows-quick-search) branch has what comes next: passkeys,
+setting up a new device from an existing vault, sync over Bluetooth when there is no Wi-Fi, a Quick
+Search bar on Windows, and redesigned Android screens. It isn't finished.
 
 ## Build
 
-Use JDK 17, Android SDK 35 and Build Tools 35.0.0. The project pins Android Gradle Plugin 8.10.1, Gradle 8.13 and the Gradle distribution checksum.
+**Desktop.** Install Rust (stable), and on Windows the MSVC build tools:
+
+```sh
+cd desktop
+cargo test --workspace
+cargo build --release -p cairn
+```
+
+**Android.** Use JDK 17, Android SDK 35 and Build Tools 35.0.0. The project pins Android Gradle Plugin 8.10.1, Gradle 8.13 and the Gradle distribution checksum.
 
 ```sh
 ./gradlew clean testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
@@ -105,6 +138,14 @@ For updates to the checked-in preview, set `CAIRN_SIGNING_KEYSTORE` to the absol
 
 The **Android build** GitHub Actions workflow runs the same tests, lint and package checks, plus user-flow checks on an Android 15 emulator for code and build changes on pushes and pull requests. Its `Cairn-ci-preview` artifact uses a disposable CI signing key and is intended for validation; use `dist/Cairn-v0.5.0.apk` for a preview with a retained update identity. Full reports are attached when Actions storage is available. Upload failures are reported separately from test/build results, with a warning and run summary. Test totals and lint counts remain in the run summary even when artifact storage is full.
 
-Bouncy Castle 1.86 and ZXing Core 3.5.4 provide runtime crypto/QR components. JUnit 4.13.2 and Robolectric 4.17 support tests. EFF's wordlist is under CC BY 4.0; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Licences are also available from Settings.
+## More
+
+- [GUIDE.md](GUIDE.md): the full manual, from biometrics to moving a vault offline
+- [Desktop app](desktop/README.md), [interface decisions](UI_DESIGN.md) and [signing](SIGNING.md)
+- [Comparison with NordPass](NORDPASS_FEATURE_REVIEW.md)
+
+## Licence and credits
+
+[MIT](LICENSE). Bouncy Castle 1.86 and ZXing Core 3.5.4 provide runtime crypto/QR components. JUnit 4.13.2 and Robolectric 4.17 support tests. EFF's wordlist is under CC BY 4.0; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Licences are also available from Settings.
 
 Copy was edited using [Peter Yang's No AI Slop](https://github.com/petergyang/no-ai-slop) and [Blader's Humanizer](https://github.com/blader/humanizer). Cairn has its own implementation and interface and is not affiliated with Nord Security.
