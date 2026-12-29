@@ -381,6 +381,11 @@ pub struct App {
 }
 
 impl App {
+    /// Whether the idle time chosen in Settings has passed since the last input.
+    pub(crate) fn expired(&self) -> bool {
+        self.last_input.elapsed() >= Duration::from_secs(self.settings.idle_minutes * 60)
+    }
+
     pub fn new(cc: &eframe::CreationContext) -> App {
         Self::with_paths(cc.egui_ctx.clone(), Paths::locate())
     }
@@ -1091,8 +1096,7 @@ impl App {
             return;
         }
         let minimised = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        let idle =
-            self.last_input.elapsed() >= Duration::from_secs(self.settings.idle_minutes * 60);
+        let idle = self.expired();
         let mut locked = false;
         if self.last_os_check.elapsed() >= Duration::from_secs(2) {
             self.last_os_check = Instant::now();

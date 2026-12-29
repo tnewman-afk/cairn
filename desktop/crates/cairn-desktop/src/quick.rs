@@ -415,9 +415,6 @@ impl App {
         unsafe { cq_open() }
         self.ctx.request_repaint();
     }
-    pub(crate) fn expired(&self) -> bool {
-        self.last_input.elapsed() >= Duration::from_secs(self.settings.idle_minutes * 60)
-    }
     pub(super) fn quick_logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if self.quick.ctx.is_none() {
             let Ok(h) = frame.window_handle() else {
