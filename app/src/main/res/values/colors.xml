@@ -1,0 +1,4 @@
+<resources>
+    <!-- Shown for an instant before the first screen draws. -->
+    <color name="window">#F5F3EC</color>
+</resources>

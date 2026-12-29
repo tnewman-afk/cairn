@@ -5,24 +5,26 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
- * This phone's sync identity, paired computers and the merge base for each. It is stored as
- * {@code sync.cairn} in the vault's envelope and key, so it cannot be read while Cairn is locked.
- * It never enters backups or transfers: copying it would clone this phone's identity.
+ * This phone's sync identity, paired computers and the merge base for each. It is stored as {@code
+ * sync.cairn} in the vault's envelope and key, so it cannot be read while Cairn is locked. It never
+ * enters backups or transfers: copying it would clone this phone's identity.
  */
 final class SyncState {
-  private static final byte[] MARKER = "CSYNC001".getBytes(StandardCharsets.US_ASCII);
+  private static final byte[] MARKER = "CSYNC002".getBytes(StandardCharsets.US_ASCII);
 
   byte[] secret, publicKey;
   String name;
   boolean enabled = true;
+  boolean bluetoothEnabled;
   final List<Peer> peers = new ArrayList<>();
 
   static final class Peer {
     byte[] key;
-    String name = "", host = "";
+    String name = "", host = "", bluetooth = "";
     int port;
     long lastSync;
     TreeMap<String, byte[]> base = new TreeMap<>();
+
     /** Not stored: the last connection problem, for display. */
     String error = "";
   }
@@ -63,12 +65,14 @@ final class SyncState {
       o.write(publicKey);
       string(o, name);
       o.writeBoolean(enabled);
+      o.writeBoolean(bluetoothEnabled);
       o.writeInt(peers.size());
       for (Peer p : peers) {
         o.write(p.key);
         string(o, p.name);
         string(o, p.host);
         o.writeInt(p.port);
+        string(o, p.bluetooth);
         o.writeLong(p.lastSync);
         o.writeInt(p.base.size());
         for (Map.Entry<String, byte[]> e : p.base.entrySet()) {
@@ -86,7 +90,9 @@ final class SyncState {
     DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
     byte[] marker = new byte[8];
     in.readFully(marker);
-    if (!Arrays.equals(marker, MARKER)) throw new IOException("Not a sync state file");
+    boolean v2 = Arrays.equals(marker, MARKER);
+    if (!v2 && !Arrays.equals(marker, "CSYNC001".getBytes(StandardCharsets.US_ASCII)))
+      throw new IOException("Not a sync state file");
     SyncState s = new SyncState();
     s.secret = new byte[32];
     in.readFully(s.secret);
@@ -94,6 +100,7 @@ final class SyncState {
     in.readFully(s.publicKey);
     s.name = string(in);
     s.enabled = in.readUnsignedByte() == 1;
+    s.bluetoothEnabled = v2 && in.readUnsignedByte() == 1;
     int peers = in.readInt();
     if (peers < 0 || peers > 64) throw new IOException("Invalid sync state");
     for (int i = 0; i < peers; i++) {
@@ -103,6 +110,7 @@ final class SyncState {
       p.name = string(in);
       p.host = string(in);
       p.port = in.readInt();
+      if (v2) p.bluetooth = string(in);
       p.lastSync = in.readLong();
       int n = in.readInt();
       if (n < 0 || n > NoteCodec.MAX_NOTES * 2 || p.port < 0 || p.port > 65535)

@@ -15,11 +15,13 @@ public final class EmulatorChecks extends Instrumentation {
   private static final String PASSWORD = "Emulator only testing password 123";
   private MainActivity activity;
   private int passed;
+  private String interop;
   private final List<String> checks = new ArrayList<>();
 
   @Override
   public void onCreate(Bundle arguments) {
     super.onCreate(arguments);
+    interop = arguments == null ? null : arguments.getString("passkeys");
     start();
   }
 
@@ -29,6 +31,29 @@ public final class EmulatorChecks extends Instrumentation {
     try {
       if (!Build.HARDWARE.equals("ranchu") && !Build.HARDWARE.equals("goldfish"))
         throw new IllegalStateException("These fixture-seeding checks are emulator-only");
+      if (interop != null) {
+        if ("master".equals(interop)) checkMasterPrompt();
+        else if ("export".equals(interop)) checkPasskeys();
+        else if ("verify".equals(interop)) verifyWindowsPasskey();
+        else throw new AssertionError("Unknown passkey test");
+        result.putString("status","passed");
+        result.putString("stream",String.join("\n",checks));
+        finish(Activity.RESULT_OK,result);
+        return;
+      }
+      if (Build.VERSION.SDK_INT >= 34) checkPasskeys();
+      clearFixture();
+      activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      waitFor(this::active, "Welcome did not appear");
+      waitForIdleSync();
+      capture("welcome");
+      click("Create a new vault");
+      capture("create");
+      click("Back to setup");
+      require(visible("Use an existing vault"), "New vault setup can return to the welcome screen");
+      main(() -> activity.finish());
+      waitForIdleSync();
       seed();
       // Connect the input automation service before launching the app, not at the first Back.
       getUiAutomation();
@@ -37,14 +62,54 @@ public final class EmulatorChecks extends Instrumentation {
               startActivitySync(
                   new Intent(getTargetContext(), MainActivity.class)
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      waitFor(this::active, "Lock screen did not appear");
+      waitForIdleSync();
+      capture("locked");
       unlock();
       require(visible("Emulator note"), "Notes opens by default");
+      click("Emulator note");
+      setInput("Start writing…", "North path\nMeet at noon · café");
+      waitFor(() -> visible("6 words"), "Word count did not settle");
+      waitFor(() -> visible("Saved on this phone"), "Autosave did not finish");
+      capture("note-editor");
+      main(() -> {
+        EditText body = (EditText) views(activity.root).stream().filter(v -> v instanceof EditText
+            && "Start writing…".contentEquals(((EditText)v).getHint())).findFirst().orElseThrow();
+        body.requestFocus();
+        body.setSelection(0, 5);
+      });
+      sendKeySync(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON));
+      sendKeySync(new KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_C, 0, KeyEvent.META_CTRL_ON));
+      waitFor(() -> !active(), "First-copy confirmation did not take focus");
+      waitForIdleSync();
+      main(() -> {
+        try {
+          java.lang.reflect.Field field = MainActivity.class.getDeclaredField("activeDialog");
+          field.setAccessible(true);
+          AlertDialog dialog = (AlertDialog)field.get(activity);
+          if (dialog == null) throw new AssertionError("Missing first-copy warning");
+          dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        } catch (ReflectiveOperationException ex) { throw new AssertionError(ex); }
+      });
+      waitFor(this::active, "Copy prompt did not close");
+      require(clipMatches("North"), "Ctrl+C sends only the selection with the sensitive flag");
+      click("Copy note");
+      require(clipMatches("North path\nMeet at noon · café"), "Copy note keeps line breaks and Unicode");
+      click("Done");
+      main(() -> activity.lockNow());
+      unlock();
+      click("Emulator note");
+      require(visible("Meet at noon"), "Edited note survives lock and unlock");
+      click("Done");
+      capture("notes-list");
       click("Settings");
+      require(visible("Keyboard shortcuts") && visible("Version "), "Settings shows shortcut help and version");
       back();
       require(
           unlocked() && visible("Emulator note"), "Back from Notes settings preserves the session");
       click("Tools");
       click("Encrypted backup / transfer");
+      capture("transfer");
       back();
       require(unlocked() && visible("Generator"), "Back from transfer returns to Tools");
       click("Vault");
@@ -52,11 +117,38 @@ public final class EmulatorChecks extends Instrumentation {
           visible("Add login") && !visible("Daily debit card"),
           "Vault opens directly to saved passwords");
       capture("vault-home");
+      swipe(.72f, .55f, .27f, .55f);
+      assertFullScreenSections("bottom-navigation");
+      capture("swipe-open");
+      swipe(.25f, .42f, .8f, .42f);
+      require(!activity.suite.drawer.fullScreen() && visible("Add login"),
+          "Right swipe restores Vault without opening a row");
+      swipe(.60f, .55f, .51f, .55f);
+      require(!activity.suite.drawer.fullScreen(), "Short drag settles on the current page");
+      click("Open vault sections");
+      click("All items");
+      capture("all-items");
+      swipe(.55f, .7f, .48f, .4f);
+      require(!activity.suite.drawer.fullScreen(), "Vertical scrolling keeps Vault visible");
+      swipe(.75f, .45f, .25f, .45f);
+      require(activity.suite.drawer.fullScreen(), "Swipe across a card cancels its tap");
+      systemKey(KeyEvent.KEYCODE_BACK);
+      waitFor(() -> !activity.suite.drawer.fullScreen(), "Back dismisses after swipe");
+      back();
       require(
           activity.windowRoot.findViewWithTag("bottom-navigation") != null,
           "Phone has a persistent bottom navigation bar");
       for (String label : AppNavigation.LABELS)
         require(visible(label), label + " is directly accessible");
+      click("Open vault sections");
+      assertFullScreenSections("bottom-navigation");
+      capture("vault-drawer");
+      systemKey(KeyEvent.KEYCODE_BACK);
+      waitFor(() -> activity.windowRoot.findViewWithTag("vault-sections").getVisibility()
+          == View.GONE, "Back closes the drawer");
+      require(visible("Add login"), "Drawer closes without leaving the section");
+      click("Vault");
+      assertFullScreenSections("bottom-navigation");
       click("Cards");
       require(
           visible("Daily debit card") && !visible("Email account"),
@@ -108,6 +200,7 @@ public final class EmulatorChecks extends Instrumentation {
       gestureBack();
       require(
           unlocked() && visible("Add login"), "Android edge Back gesture returns to vault home");
+      click("Open vault sections");
       click("Passwords");
       require(visible("Email account") && !visible("Daily debit card"), "Passwords excludes cards");
       click("Email account");
@@ -193,16 +286,46 @@ public final class EmulatorChecks extends Instrumentation {
           new String[] {
             "Identities", "Secure notes", "Documents", "Custom", "Codes", "Favourites", "Trash"
           }) {
+        if (!section.equals("Codes")) click("Open vault sections");
         click(section);
         require(unlocked() && visible(section), section + " opens as its own page");
         back();
         require(visible("Add login"), section + " returns to vault home");
       }
       click("Codes");
-      require(
-          visible("Copy code") && visible("New code in"), "Codes appear without opening details");
+      require(visible("In your login") && visible("tap to copy"), "Codes appear without opening details");
       capture("codes");
+      int before = activity.notes.size();
+      main(() -> {
+        activity.suite.codes.target = "";
+        activity.suite.codes.received(
+            Collections.singletonList(
+                OtpAuth.parse("otpauth://totp/Lantern:me@example.test?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Lantern")),
+            0);
+      });
+      waitForIdleSync();
+      require(
+          activity.notes.size() == before + 1 && visible("Lantern"),
+          "A scanned code is stored without a login around it");
+      capture("codes-standalone");
+      byte[] file = new byte[2 * FileVault.CHUNK + 321];
+      new Random(8).nextBytes(file);
+      FileVault.Ref stored = activity.files.add(new ByteArrayInputStream(file), n -> {});
+      require(
+          activity.files.has(stored) && Arrays.equals(file, activity.files.contents(stored, file.length)),
+          "Attached files encrypt and open with the device's own cipher");
+      activity.files.delete(stored.id);
+      byte[] key = new byte[32], sealed = NoiseXX.aead(true, key, 7, new byte[] {1}, file, 0, 60_000);
+      require(
+          Arrays.equals(Arrays.copyOf(file, 60_000), NoiseXX.aead(false, key, 7, new byte[] {1}, sealed, 0, sealed.length)),
+          "The device's sync cipher round-trips");
       click("Tools");
+      click("Password health");
+      capture("health");
+      back();
+      click("Document due dates");
+      capture("due-dates");
+      back();
       click("Generator");
       require(
           visible("Generate") && activity.windowRoot.findViewWithTag("bottom-navigation") != null,
@@ -226,6 +349,9 @@ public final class EmulatorChecks extends Instrumentation {
       click("Settings");
       chooseStartup(1);
       capture("preferences");
+      click("Sync with computer");
+      capture("sync");
+      back();
       main(() -> activity.lockNow());
       unlock();
       require(visible("Add login"), "Password manager startup preference is honored after unlock");
@@ -258,6 +384,15 @@ public final class EmulatorChecks extends Instrumentation {
           "Landscape did not adapt to the navigation rail");
       require(unlocked() && visible("Emulator note"), "Rotation preserves the page and session");
       capture("landscape-rail");
+      click("Vault");
+      click("Open vault sections");
+      assertFullScreenSections("navigation-rail");
+      capture("vault-wide");
+      click("Close vault sections");
+      require(activity.windowRoot.findViewWithTag("vault-sections").getVisibility() == View.GONE,
+          "Landscape returns to the section list");
+      capture("vault-wide-collapsed");
+      click("Notes");
       main(
           () ->
               activity.setRequestedOrientation(
@@ -306,14 +441,32 @@ public final class EmulatorChecks extends Instrumentation {
     }
   }
 
-  private void seed() throws Exception {
+  private boolean clipMatches(String expected) {
+    AtomicReference<Boolean> ok = new AtomicReference<>(false);
+    main(() -> {
+      ClipboardManager manager = activity.getSystemService(ClipboardManager.class);
+      ClipData clip = manager.getPrimaryClip();
+      ok.set(clip != null && expected.contentEquals(clip.getItemAt(0).getText())
+          && clip.getDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE"));
+    });
+    return ok.get();
+  }
+
+  private void clearFixture() throws Exception {
     Context context = getTargetContext();
+    File[] attached = new File(context.getNoBackupFilesDir(), "files").listFiles();
+    if (attached != null) for (File file : attached) file.delete();
     for (File file : Objects.requireNonNull(context.getNoBackupFilesDir().listFiles())) {
       if (!file.delete()) throw new IOException("Could not reset emulator fixture");
     }
     context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).edit().clear().commit();
+    Palette.preferences(context).edit().clear().commit();
     // These flows assert immediate locking. Do not inherit the production 45-second grace default.
     SessionGrace.setSeconds(context, 0);
+  }
+
+  private void seed() throws Exception {
+    Context context = getTargetContext();
     List<Note> notes = new ArrayList<>();
     String[] types = {"note", "login", "card", "identity", "document", "custom"};
     String[] titles = {
@@ -403,22 +556,25 @@ public final class EmulatorChecks extends Instrumentation {
     return out;
   }
 
+  /** The view a touch here would activate: the nearest clickable one around it. */
+  private static View control(View v) {
+    while (v != null && !v.isClickable()) v = v.getParent() instanceof View ? (View) v.getParent() : null;
+    return v;
+  }
+
   private void click(String text) throws Exception {
     main(
         () -> {
           View found =
               views(activity.windowRoot).stream()
                   .filter(
-                      v -> v instanceof TextView && text.contentEquals(((TextView) v).getText()))
-                  .filter(
-                      v ->
-                          v.isClickable()
-                              || v.getParent() instanceof View
-                                  && ((View) v.getParent()).isClickable())
+                      v -> (v instanceof TextView && text.contentEquals(((TextView) v).getText()))
+                        || (v instanceof ImageButton && text.equals(v.getContentDescription())))
+                  .filter(v -> control(v) != null)
                   .findFirst()
                   .orElseThrow(
-                      () -> new AssertionError("Missing control: " + text + "; " + screenText()));
-          View target = found.isClickable() ? found : (View) found.getParent();
+                      () -> new AssertionError("Missing control: " + text));
+          View target = control(found);
           if (!target.performClick()) throw new AssertionError("Not clickable: " + text);
         });
     waitForIdleSync();
@@ -476,14 +632,6 @@ public final class EmulatorChecks extends Instrumentation {
     if (failure.get() != null) throw new AssertionError("UI action failed", failure.get());
   }
 
-  private String screenText() {
-    StringBuilder text = new StringBuilder("unlocked=" + activity.isUnlocked());
-    for (View v : views(activity.windowRoot))
-      if (v instanceof TextView && !(v instanceof EditText))
-        text.append(" | ").append(((TextView) v).getText());
-    return text.toString();
-  }
-
   private void back() throws Exception {
     hideIme();
     AtomicReference<View> previous = new AtomicReference<>();
@@ -532,6 +680,23 @@ public final class EmulatorChecks extends Instrumentation {
         throw new AssertionError("System key injection failed: " + code);
       SystemClock.sleep(50);
     }
+  }
+
+  private void swipe(float x, float y, float toX, float toY) {
+    waitForIdleSync();
+    int w = activity.windowRoot.getWidth(), h = activity.windowRoot.getHeight();
+    long down = SystemClock.uptimeMillis();
+    for (int i = 0; i <= 10; i++) {
+      int action = i == 0 ? MotionEvent.ACTION_DOWN : i == 10 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+      MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+          (x + (toX - x) * i / 10) * w, (y + (toY - y) * i / 10) * h, 0);
+      event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+      getUiAutomation().injectInputEvent(event, true);
+      event.recycle();
+      SystemClock.sleep(16);
+    }
+    SystemClock.sleep(300);
+    waitForIdleSync();
   }
 
   private void gestureBack() throws Exception {
@@ -594,7 +759,148 @@ public final class EmulatorChecks extends Instrumentation {
     return directory;
   }
 
+  private void assertFullScreenSections(String tag) {
+    waitForIdleSync();
+    main(() -> {
+      View shell = activity.windowRoot;
+      View menu = shell.findViewWithTag("vault-sections");
+      require(menu.isShown() && menu.getWidth() > 0
+          && menu.getWidth() == shell.getWidth() - shell.getPaddingLeft() - shell.getPaddingRight()
+          && menu.getHeight() == shell.getHeight() - shell.getPaddingTop() - shell.getPaddingBottom()
+          && !activity.root.isShown() && !shell.findViewWithTag(tag).isShown(),
+          "Sections occupy the full usable window and hide " + tag);
+    });
+  }
+
+  private byte[] fixture(String name) throws Exception {
+    return java.nio.file.Files.readAllBytes(new File(reportDirectory(),name).toPath());
+  }
+
+  private void verifyWindowsPasskey() throws Exception {
+    var verifier = java.security.Signature.getInstance("SHA256withECDSA");
+    var factory = java.security.KeyFactory.getInstance("EC");
+    verifier.initVerify(factory.generatePublic(new java.security.spec.X509EncodedKeySpec(fixture("android.spki"))));
+    verifier.update(fixture("win.auth"));
+    byte[] digest = new byte[32];
+    Arrays.fill(digest,(byte)8);
+    verifier.update(digest);
+    require(verifier.verify(fixture("win.sig")),"Windows signed with the original Android passkey");
+    try (var source = Passkeys.open(fixture("windows.cairnkeys"),PASSWORD.toCharArray());
+         var target = new Passkeys()) {
+      require(target.merge(source)==2 && target.merge(source)==0,"Windows to Android merge is idempotent");
+      var login = new WebAuthn(false,"{\"rpId\":\"example.org\",\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+      login.bind("https://example.org",digest);
+      var signed = new org.json.JSONObject(login.assertWith(target.entries.get(1))).getJSONObject("response");
+      verifier.initVerify(factory.generatePublic(new java.security.spec.X509EncodedKeySpec(fixture("windows.spki"))));
+      verifier.update(Base64.getUrlDecoder().decode(signed.getString("authenticatorData")));
+      verifier.update(digest);
+      require(verifier.verify(Base64.getUrlDecoder().decode(signed.getString("signature"))),
+          "Android signed with the original Windows passkey");
+    }
+  }
+
+  // Only the synthetic test APK supplies a pre-verified request. No production test entry point.
+  private void checkMasterPrompt() throws Exception {
+    Context ctx = getTargetContext();
+    if (!new VaultStore(ctx).exists()) seed();
+    PasskeyActivity screen = (PasskeyActivity)startActivitySync(
+        new Intent(ctx,PasskeyActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    waitForIdleSync();
+    main(() -> {
+      try {
+        WebAuthn test = new WebAuthn(true,
+            "{\"rp\":{\"id\":\"example.org\",\"name\":\"Test\"},\"user\":{\"name\":\"Fixture\",\"id\":\"AQI\"},"
+            +"\"pubKeyCredParams\":[{\"type\":\"public-key\",\"alg\":-7}],\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+        byte[] hash = new byte[32];
+        test.bind("https://example.org",hash);
+        var request = PasskeyActivity.class.getDeclaredField("request");
+        request.setAccessible(true);
+        request.set(screen,test);
+        var supplied = PasskeyActivity.class.getDeclaredField("supplied");
+        supplied.setAccessible(true);
+        supplied.set(screen,hash);
+        var unlock = PasskeyActivity.class.getDeclaredMethod("unlock",int.class,android.net.Uri.class,String.class);
+        unlock.setAccessible(true);
+        unlock.invoke(screen,0,null,"https://example.org");
+      } catch(Exception error) { throw new AssertionError(error); }
+    });
+    waitForIdleSync();
+    main(() -> {
+      View decor = screen.getWindow().getDecorView();
+      List<View> fields = new ArrayList<>();
+      Button submit = null;
+      for (View v : views(decor)) {
+        if (v instanceof EditText) fields.add(v);
+        if (v instanceof Button && "Save to Cairn".contentEquals(((Button)v).getText())) submit=(Button)v;
+      }
+      require(fields.size()==1 && "Master password".contentEquals(fields.get(0).getContentDescription()),
+          "First creation shows exactly one master password field");
+      Bitmap bitmap = Bitmap.createBitmap(decor.getWidth(),decor.getHeight(),Bitmap.Config.ARGB_8888);
+      decor.draw(new Canvas(bitmap));
+      try (OutputStream out = new FileOutputStream(new File(reportDirectory(),"passkey-master.png"))) {
+        bitmap.compress(Bitmap.CompressFormat.PNG,100,out);
+      } catch(IOException err) { throw new AssertionError(err); }
+      ((EditText)fields.get(0)).setText(PASSWORD);
+      Objects.requireNonNull(submit).performClick();
+    });
+    waitFor(screen::isFinishing, "Save with fixture master password did not finish",30000);
+    try (MasterPasskeys session = MasterPasskeys.open(ctx,PASSWORD.toCharArray(),new char[0])) {
+      require(session.keys.entries.stream().anyMatch(k -> k.rp.equals("example.org")),
+          "Saved passkey reopens with the existing notebook password");
+    }
+  }
+
+  private void checkPasskeys() throws Exception {
+    Context ctx = getTargetContext();
+    android.content.pm.ServiceInfo service = ctx.getPackageManager().getServiceInfo(
+        new ComponentName(ctx,CairnProvider.class),android.content.pm.PackageManager.GET_META_DATA);
+    require(service.enabled && "android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE".equals(service.permission)
+        && service.metaData.containsKey("android.credentials.provider"), "System-only credential provider enabled");
+    PasskeyCaller.registrable(ctx.getAssets().open("public_suffix_list.dat"),"example.org");
+    WebAuthn request = new WebAuthn(true,
+        "{\"rp\":{\"id\":\"example.org\",\"name\":\"Test\"},\"user\":{\"name\":\"Fixture\",\"id\":\"AQI\"},"
+        +"\"pubKeyCredParams\":[{\"type\":\"public-key\",\"alg\":-7}],\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+    request.bind("android:apk-key-hash:fixture",null);
+    try (Passkeys keys = new Passkeys()) {
+      org.json.JSONObject created = new org.json.JSONObject(request.register(keys)).getJSONObject("response");
+      byte[] backup = keys.seal(PASSWORD.toCharArray());
+      if ("export".equals(interop)) {
+        java.nio.file.Files.write(new File(reportDirectory(),"android.cairnkeys").toPath(),backup);
+        java.nio.file.Files.write(new File(reportDirectory(),"android.spki").toPath(),
+            Base64.getUrlDecoder().decode(created.getString("publicKey")));
+      }
+      try (Passkeys recovered = Passkeys.open(backup,PASSWORD.toCharArray())) {
+        WebAuthn login = new WebAuthn(false,"{\"rpId\":\"example.org\",\"challenge\":\"AAAAAAAAAAAAAAAAAAAAAA\"}");
+        login.bind("android:apk-key-hash:fixture",null);
+        org.json.JSONObject assertion = new org.json.JSONObject(login.assertWith(recovered.entries.get(0)))
+            .getJSONObject("response");
+        var decoder = Base64.getUrlDecoder();
+        var verifier = java.security.Signature.getInstance("SHA256withECDSA");
+        verifier.initVerify(java.security.KeyFactory.getInstance("EC").generatePublic(
+            new java.security.spec.X509EncodedKeySpec(decoder.decode(created.getString("publicKey")))));
+        verifier.update(decoder.decode(assertion.getString("authenticatorData")));
+        verifier.update(WebAuthn.hash(decoder.decode(assertion.getString("clientDataJSON"))));
+        require(verifier.verify(decoder.decode(assertion.getString("signature"))),
+            "Android device ES256 assertion verifies after encrypted restore");
+      }
+    }
+    PasskeyActivity screen = (PasskeyActivity)startActivitySync(new Intent(ctx,PasskeyActivity.class)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    waitForIdleSync();
+    main(() -> {
+      View decor = screen.getWindow().getDecorView();
+      Bitmap bitmap = Bitmap.createBitmap(decor.getWidth(),decor.getHeight(),Bitmap.Config.ARGB_8888);
+      decor.draw(new Canvas(bitmap));
+      try (OutputStream out = new FileOutputStream(new File(reportDirectory(),"passkeys.png"))) {
+        bitmap.compress(Bitmap.CompressFormat.PNG,100,out);
+      } catch(IOException err) { throw new AssertionError(err); }
+      screen.finish();
+    });
+    waitForIdleSync();
+  }
+
   private void capture(String name) throws Exception {
+    if (activity.suite.drawer != null) SystemClock.sleep(300);
     main(
         () -> {
           View decor = activity.getWindow().getDecorView();
@@ -613,7 +919,7 @@ public final class EmulatorChecks extends Instrumentation {
   }
 
   private void writeResults(String text) throws IOException {
-    try (OutputStream out = new FileOutputStream(new File(reportDirectory(), "results.txt"))) {
+    try (OutputStream out = new FileOutputStream(new File(reportDirectory(), interop==null ? "results.txt" : "passkey-results.txt"))) {
       out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
   }

@@ -5,7 +5,7 @@ use crate::app::{
     Purpose, TextAction, Work,
 };
 use crate::items::{TYPES, folder_label, folders};
-use crate::theme::{self, GREEN, INK, MUTED, RED};
+use crate::theme::{self, colour};
 use cairn_core::crypto;
 use cairn_core::note::{Note, type_name};
 use eframe::egui::{self, Align, Layout, RichText, Ui};
@@ -29,18 +29,28 @@ impl App {
             .backdrop_color(egui::Color32::from_black_alpha(70))
             .frame(theme::panel_frame())
             .show(ctx, |ui| {
-                ui.set_width(440.0);
+                let wide = matches!(m, Modal::Preview { .. });
+                ui.set_width(if wide {
+                    (ctx.content_rect().width() - 120.0).clamp(320.0, 1100.0)
+                } else {
+                    440.0
+                });
                 outcome = self.modal_body(ui, &mut m);
             });
         let cancellable = !matches!(
             m,
-            Modal::Pair { .. } | Modal::Password(PasswordPrompt { working: true, .. })
+            Modal::Pair { .. }
+                | Modal::SetupPair { .. }
+                | Modal::Password(PasswordPrompt { working: true, .. })
         );
         if response.should_close() && cancellable && matches!(outcome, Outcome::Keep) {
             if let Modal::Pair { conn, .. } = &m
                 && let Some(h) = &self.hub
             {
                 h.answer(*conn, false);
+            }
+            if matches!(m, Modal::SetupOffer { .. }) {
+                self.cancel_setup();
             }
             outcome = Outcome::Close;
         }
@@ -74,7 +84,7 @@ impl App {
         match m {
             Modal::Notice { title, message } => {
                 Self::title(ui, title);
-                theme::text(ui, message, 15.0, INK);
+                theme::text(ui, message, 15.0, colour::ink());
                 ui.add_space(10.0);
                 let mut ok = false;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -89,7 +99,7 @@ impl App {
                 ..
             } => {
                 Self::title(ui, title);
-                theme::text(ui, message, 15.0, INK);
+                theme::text(ui, message, 15.0, colour::ink());
                 let (c, ok) = Self::buttons(ui, "Cancel", confirm);
                 if ok {
                     let Modal::Confirm { action, .. } = std::mem::replace(m, Modal::Licences)
@@ -115,7 +125,7 @@ impl App {
                     r.request_focus();
                 }
                 if !error.is_empty() {
-                    theme::text(ui, error, 13.0, RED);
+                    theme::text(ui, error, 13.0, colour::red());
                 }
                 let enter = enter && (r.lost_focus() || r.has_focus());
                 let (c, ok) = Self::buttons(ui, "Cancel", "Save");
@@ -177,12 +187,39 @@ impl App {
             Modal::ChooseType { folder } => {
                 Self::title(ui, "New item");
                 let mut picked = None;
+                ui.spacing_mut().item_spacing.y = 5.0;
                 for t in TYPES {
-                    if theme::full(ui, type_name(t), false).clicked() {
+                    let help = match t {
+                        "login" => "Website or app, username and password",
+                        "authenticator" => "Read a QR code or enter a setup key",
+                        "card" => "Payment card with number and expiry",
+                        "identity" => "Name, address and contact details",
+                        "note" => "Private text with files",
+                        "document" => "Passport, licence or contract with an expiry date",
+                        _ => "Your own fields",
+                    };
+                    let r = theme::row(ui, ("type", t), false, |ui| {
+                        ui.horizontal(|ui| {
+                            theme::avatar(ui, t, "", 34.0);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                theme::strong(ui, type_name(t), 15.0, colour::ink());
+                                theme::muted(ui, help);
+                            });
+                        });
+                    });
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, type_name(t))
+                    });
+                    if r.clicked() {
                         picked = Some(t);
                     }
                 }
+                ui.add_space(6.0);
                 let (c, _) = (theme::small(ui, "Cancel").clicked(), ());
+                if picked == Some("authenticator") {
+                    return Outcome::Replace(Modal::AddCode { record: None });
+                }
                 if let Some(kind) = picked {
                     let shared = self.shared.clone();
                     let mut g = shared.lock().unwrap();
@@ -231,22 +268,80 @@ impl App {
             }
             Modal::Password(p) => self.password_modal(ui, p),
             Modal::Copy { value } => {
-                Self::title(ui, "Copy to clipboard?");
+                Self::title(ui, "About copying");
                 theme::text(
                     ui,
-                    "Other apps can read clipboard data. Cairn keeps this copy out of clipboard history where the system allows and clears it after 30 seconds if it is unchanged.",
+                    "Other programs can read what you copy. Cairn keeps it out of clipboard history where the system allows and clears it after 30 seconds. You will only see this once.",
                     15.0,
-                    INK,
+                    colour::ink(),
                 );
                 let (c, ok) = Self::buttons(ui, "Cancel", "Copy");
                 if ok {
                     self.clipboard.warned = true;
+                    self.settings.copy_explained = true;
+                    self.settings.save(&self.paths);
                     if self.clipboard.copy(value) {
-                        self.toast("Copied. Cairn clears it in 30 seconds.");
+                        self.toast("Copied. Clears in 30 seconds.");
+                    } else {
+                        self.toast("Clipboard unavailable. Try copying again.");
                     }
                     return Outcome::Close;
                 }
                 if c { Outcome::Close } else { Outcome::Keep }
+            }
+            Modal::SetupPair { name, code, answer } => {
+                Self::title(ui, &format!("Transfer with {name}?"));
+                theme::text(
+                    ui,
+                    "Confirm only if both screens show the same code.",
+                    15.0,
+                    colour::ink(),
+                );
+                ui.label(
+                    RichText::new(code.as_str())
+                        .font(theme::mono(44.0))
+                        .color(colour::green()),
+                );
+                let (cancel, ok) = Self::buttons(ui, "Codes don't match", "Codes match");
+                if cancel || ok {
+                    let _ = answer.send(ok);
+                    if cancel {
+                        self.cancel_setup();
+                    }
+                    return Outcome::Close;
+                }
+                Outcome::Keep
+            }
+            Modal::SetupOffer {
+                addresses,
+                bluetooth,
+            } => {
+                Self::title(ui, "Set up another device");
+                theme::text(
+                    ui,
+                    "On the new device choose Use an existing vault. Enter this transfer address, compare the code on both screens, then unlock with the existing password. The offer expires after two minutes.",
+                    15.0,
+                    colour::ink(),
+                );
+                theme::text(ui, addresses, 16.0, colour::green());
+                if *bluetooth {
+                    theme::text(
+                        ui,
+                        "Bluetooth is also available. Pair both devices in system Bluetooth settings first.",
+                        14.0,
+                        colour::muted(),
+                    );
+                } else if cairn_core::bluetooth::supported()
+                    && theme::secondary(ui, "Also allow Bluetooth").clicked()
+                {
+                    self.offer_setup(true);
+                    return Outcome::Close;
+                }
+                if theme::secondary(ui, "Stop transfer").clicked() {
+                    self.cancel_setup();
+                    return Outcome::Close;
+                }
+                Outcome::Keep
             }
             Modal::Pair { conn, name, code } => {
                 Self::title(ui, &format!("Pair with {name}?"));
@@ -256,14 +351,14 @@ impl App {
                         "Check that {name} shows this code. Confirm only if both codes match."
                     ),
                     15.0,
-                    INK,
+                    colour::ink(),
                 );
                 ui.add_space(10.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
                         RichText::new(code.as_str())
                             .font(theme::mono(44.0))
-                            .color(GREEN),
+                            .color(colour::green()),
                     );
                 });
                 ui.add_space(6.0);
@@ -271,7 +366,7 @@ impl App {
                     ui,
                     "After pairing, both devices copy the items the other is missing and keep each other up to date.",
                     13.0,
-                    MUTED,
+                    colour::muted(),
                 );
                 let (c, ok) = Self::buttons(ui, "Codes don't match", "Codes match");
                 if let Some(h) = &self.hub {
@@ -297,7 +392,7 @@ impl App {
                     ui,
                     "Your password has not been changed yet. Save it now, or discard this password edit. Other fields save automatically.",
                     15.0,
-                    INK,
+                    colour::ink(),
                 );
                 ui.add_space(12.0);
                 let (mut keep, mut discard, mut save) = (false, false, false);
@@ -373,7 +468,7 @@ impl App {
                         skipped
                     ),
                     15.0,
-                    INK,
+                    colour::ink(),
                 );
                 let (c, ok) = Self::buttons(ui, "Cancel", "Import");
                 if ok {
@@ -415,6 +510,184 @@ impl App {
                     Outcome::Keep
                 }
             }
+            Modal::AddCode { record } => self.add_code_modal(ui, record.clone()),
+            Modal::OfferLink { code, record, name } => {
+                Self::title(ui, "Link to your login?");
+                theme::text(
+                    ui,
+                    &format!(
+                        "This looks like the code for “{name}”. Linking shows it beside the password. The code also stays in Codes."
+                    ),
+                    15.0,
+                    colour::ink(),
+                );
+                let (c, ok) = Self::buttons(ui, "Keep separate", "Link");
+                if ok {
+                    self.deferred
+                        .push(Deferred::Link(code.clone(), Some(record.clone())));
+                }
+                if c || ok {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
+            }
+            Modal::LinkCode { code, query } => {
+                Self::title(ui, "Link to a record");
+                theme::input(ui, query, "Search", false, 240);
+                ui.add_space(4.0);
+                let mut chosen = None;
+                {
+                    let g = self.shared.lock().unwrap();
+                    let Some(v) = g.as_ref() else {
+                        return Outcome::Close;
+                    };
+                    let Some(c) = v.find(code) else {
+                        return Outcome::Close;
+                    };
+                    let best = crate::codes::suggestion(&v.notes, c).map(|n| n.id.clone());
+                    let q = query.to_lowercase();
+                    let mut records: Vec<&Note> = v
+                        .notes
+                        .iter()
+                        .filter(|n| {
+                            n.trashed_at == 0
+                                && n.kind != "folder"
+                                && n.kind != "authenticator"
+                                && format!("{} {} {}", n.title, n.field("username"), n.field("url"))
+                                    .to_lowercase()
+                                    .contains(q.trim())
+                        })
+                        .collect();
+                    records.sort_by_key(|n| {
+                        (
+                            Some(&n.id) != best.as_ref(),
+                            n.kind != "login",
+                            n.display_title().to_lowercase(),
+                        )
+                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(340.0)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 5.0;
+                            for n in records.iter().take(60) {
+                                let r = theme::row(ui, ("link", &n.id), false, |ui| {
+                                    ui.horizontal(|ui| {
+                                        theme::avatar(ui, &n.kind, n.display_title(), 34.0);
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 0.0;
+                                            theme::strong(ui, n.display_title(), 15.0, colour::ink());
+                                            theme::muted(ui, if n.field("username").is_empty() { type_name(&n.kind) } else { n.field("username") });
+                                        });
+                                    });
+                                });
+                                if r.clicked() {
+                                    chosen = Some(n.id.clone());
+                                }
+                            }
+                            if records.is_empty() {
+                                theme::muted(ui, "No matching records. Add a login first, then link this code to it.");
+                            }
+                        });
+                }
+                if let Some(id) = chosen {
+                    self.deferred.push(Deferred::Link(code.clone(), Some(id)));
+                    return Outcome::Close;
+                }
+                ui.add_space(8.0);
+                if theme::small(ui, "Cancel").clicked() {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
+            }
+            Modal::ImportCodes {
+                items,
+                repeated,
+                unsupported,
+            } => {
+                Self::title(
+                    ui,
+                    &format!("Add {}?", crate::items::plural(items.len(), "code")),
+                );
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for n in items.iter() {
+                            let account = n.field("username");
+                            theme::text(
+                                ui,
+                                &if account.is_empty() {
+                                    n.title.clone()
+                                } else {
+                                    format!("{} ({account})", n.title)
+                                },
+                                15.0,
+                                colour::ink(),
+                            );
+                        }
+                    });
+                if *repeated > 0 {
+                    theme::muted(ui, &format!("{repeated} already in Cairn will be skipped."));
+                }
+                if *unsupported > 0 {
+                    theme::muted(
+                        ui,
+                        &format!("{unsupported} counter-based codes are not supported."),
+                    );
+                }
+                let (c, ok) = Self::buttons(ui, "Cancel", "Add");
+                if ok {
+                    let records = std::mem::take(items);
+                    let count = records.len();
+                    let shared = self.shared.clone();
+                    let mut g = shared.lock().unwrap();
+                    if let Some(v) = g.as_mut()
+                        && self.commit(v, |all| all.extend(records))
+                    {
+                        self.toast(&format!("{} added", crate::items::plural(count, "code")));
+                        self.deferred.push(Deferred::Nav(Nav::Go(Page::Codes)));
+                    }
+                }
+                if c || ok {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
+            }
+            Modal::SetupCode { title, address } => {
+                Self::title(ui, title);
+                ui.vertical_centered(|ui| {
+                    if !crate::qr::draw(ui, address, 300.0) {
+                        theme::text(ui, "This code could not be drawn.", 15.0, colour::red());
+                    }
+                });
+                ui.add_space(8.0);
+                theme::muted(
+                    ui,
+                    "Scan this in another authenticator to make the same codes there. Anyone who sees it can do that too.",
+                );
+                ui.add_space(8.0);
+                if theme::primary(ui, "Done").clicked() {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
+            }
+            Modal::Preview { name, preview } => {
+                Self::title(ui, name);
+                let room = egui::vec2(
+                    ui.available_width(),
+                    (ui.ctx().content_rect().height() - 230.0).max(160.0),
+                );
+                preview.show(ui, room);
+                ui.add_space(10.0);
+                if theme::primary(ui, "Close").clicked() {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
+            }
             Modal::Licences => {
                 Self::title(ui, "Open-source licences");
                 egui::ScrollArea::vertical()
@@ -423,7 +696,7 @@ impl App {
                         ui.label(
                             RichText::new(include_str!("../NOTICES.txt"))
                                 .font(theme::sans(13.0))
-                                .color(INK),
+                                .color(colour::ink()),
                         );
                     });
                 ui.add_space(8.0);
@@ -433,6 +706,99 @@ impl App {
                     Outcome::Keep
                 }
             }
+        }
+    }
+
+    fn add_code_modal(&mut self, ui: &mut Ui, record: Option<String>) -> Outcome {
+        Self::title(ui, "Add a login code");
+        theme::muted(
+            ui,
+            "Show the QR code on the site's two-step login page first, then choose how to read it.",
+        );
+        ui.add_space(6.0);
+        let choice = |ui: &mut Ui, id: &str, symbol: &str, title: &str, help: &str| {
+            let r = theme::row(ui, id, false, |ui| {
+                ui.horizontal(|ui| {
+                    theme::badge(ui, "login", symbol, 36.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        theme::strong(ui, title, 15.0, colour::ink());
+                        theme::muted(ui, help);
+                    });
+                });
+            });
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+            r.clicked()
+        };
+        ui.spacing_mut().item_spacing.y = 6.0;
+        #[cfg(windows)]
+        if choice(
+            ui,
+            "screen",
+            "device",
+            "Read it from the screen",
+            "Looks for a QR code on all of your monitors",
+        ) {
+            self.read_qr(record, crate::qr::from_screen);
+            return Outcome::Close;
+        }
+        if choice(
+            ui,
+            "clipboard",
+            "attach",
+            "Use a copied picture",
+            "A screenshot of the QR code, or a copied setup address",
+        ) {
+            self.read_qr(record, crate::qr::from_clipboard);
+            return Outcome::Close;
+        }
+        if choice(
+            ui,
+            "file",
+            "attach",
+            "Choose a picture file",
+            "A saved screenshot or photo of the QR code",
+        ) {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp", "gif"])
+                .pick_file()
+            {
+                self.read_qr(record, move || {
+                    let bytes = std::fs::read(&path)
+                        .map_err(|_| "The picture could not be opened.".to_string())?;
+                    crate::qr::from_picture(&bytes)
+                });
+                return Outcome::Close;
+            }
+            return Outcome::Keep;
+        }
+        // The editor is already open for typing when it asked for the QR code.
+        if self.draft.is_none()
+            && choice(
+                ui,
+                "key",
+                "code",
+                "Enter the setup key",
+                "Type or paste the key the site shows",
+            )
+        {
+            match record {
+                Some(id) => self.deferred.push(Deferred::Nav(Nav::Pane(Pane::Edit(id)))),
+                None => {
+                    let shared = self.shared.clone();
+                    let mut g = shared.lock().unwrap();
+                    if let Some(v) = g.as_mut() {
+                        self.create_item(v, "authenticator", "");
+                    }
+                }
+            }
+            return Outcome::Close;
+        }
+        ui.add_space(6.0);
+        if theme::small(ui, "Cancel").clicked() {
+            Outcome::Close
+        } else {
+            Outcome::Keep
         }
     }
 
@@ -466,11 +832,11 @@ impl App {
             Purpose::Verify(_) => "",
         };
         if p.working {
-            theme::text(ui, "Checking password…", 13.0, MUTED);
+            theme::text(ui, "Checking password…", 13.0, colour::muted());
         } else if !p.error.is_empty() {
-            theme::text(ui, &p.error, 13.0, RED);
+            theme::text(ui, &p.error, 13.0, colour::red());
         } else if !note.is_empty() {
-            theme::text(ui, note, 13.0, MUTED);
+            theme::text(ui, note, 13.0, colour::muted());
         }
         let (c, ok) = Self::buttons(ui, "Cancel", "Continue");
         if c && !p.working {
@@ -544,30 +910,68 @@ impl App {
                     action: Action::ExportCsv,
                 })
             }
-            AfterVerify::ExportAttachment(item, aid) => {
+            AfterVerify::ExportAttachment(item, aid) => self.export_file(&item, &aid),
+            AfterVerify::SetupCode(id) => {
                 let found = {
                     let g = self.shared.lock().unwrap();
-                    g.as_ref()
-                        .and_then(|v| v.find(&item))
-                        .and_then(|n| n.attachments.iter().find(|a| a.id == aid))
-                        .map(|a| (a.name.clone(), Zeroizing::new(a.data.clone())))
+                    g.as_ref().and_then(|v| v.find(&id)).and_then(|n| {
+                        let mut a = cairn_core::otpauth::Account::parse(n.field("totp")).ok()?;
+                        a.issuer = n.display_title().to_string();
+                        a.name = n.field("username").to_string();
+                        Some((a.issuer.clone(), Zeroizing::new(a.address(true))))
+                    })
                 };
-                if let Some((name, data)) = found
-                    && let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() {
-                        match cairn_core::store::write_export(&path, &data) {
-                            Ok(()) => self.toast("Saved decrypted copy"),
-                            Err(_) => self.notice("Could not save file", "Check the destination and try again."),
-                        }
-                    }
+                if let Some((title, address)) = found {
+                    self.modal = Some(Modal::SetupCode { title, address });
+                }
             }
         }
     }
 
-    fn run_action(&mut self, action: Action) {
+    pub(crate) fn run_action(&mut self, action: Action) {
         let shared = self.shared.clone();
         let mut g = shared.lock().unwrap();
         let Some(v) = g.as_mut() else { return };
         match action {
+            Action::EmptyTrash => {
+                if self.commit(v, |all| {
+                    all.retain(|n| n.trashed_at == 0 || n.kind == "folder")
+                }) {
+                    self.toast("Trash emptied");
+                    self.deferred.push(Deferred::Nav(Nav::Pane(Pane::Empty)));
+                }
+            }
+            Action::TrashRecord(id, modified) => {
+                if v.busy.contains(&id)
+                    || !v
+                        .find(&id)
+                        .is_some_and(|n| n.modified == modified && n.trashed_at == 0)
+                {
+                    self.toast("Item changed. Check the latest version first.");
+                    return;
+                }
+                let mut n = v.find(&id).unwrap().clone();
+                let name = n.display_title().to_string();
+                n.trashed_at = cairn_core::note::now_ms();
+                if self.store(v, n) {
+                    if matches!(&self.pane,Pane::Detail(key)|Pane::History(key) if key==&id) {
+                        self.pane = Pane::Empty;
+                    }
+                    self.toast_undo(&format!("{name} moved to Trash"), &id);
+                }
+            }
+            Action::TrashNote(id) => {
+                if self.note.as_ref().is_some_and(|d| d.id == id) && self.flush_note_now(v) {
+                    if let Some(mut n) = v.find(&id).cloned() {
+                        n.trashed_at = cairn_core::note::now_ms();
+                        if !self.store(v, n) {
+                            return;
+                        }
+                        self.toast_undo("Note moved to Trash", &id);
+                    }
+                    self.deferred.push(Deferred::Nav(Nav::Note(None)));
+                }
+            }
             Action::DeletePermanently(id) => {
                 if self.commit(v, |all| all.retain(|n| n.id != id)) {
                     self.deferred.push(Deferred::Nav(Nav::Pane(Pane::Empty)));
@@ -680,6 +1084,21 @@ impl App {
                 let hub = self.hub.as_ref().ok_or("Turn on sync first.")?;
                 hub.pair_with(addr.ip(), addr.port());
                 self.toast("Connecting. Open pairing on the other computer first.");
+                Ok(())
+            }
+            TextAction::RenameFile(item, file) => {
+                if value.is_empty() {
+                    return Err("Enter a file name".into());
+                }
+                let shared = self.shared.clone();
+                let mut g = shared.lock().unwrap();
+                let v = g.as_mut().ok_or("Locked")?;
+                let mut n = v.find(item).cloned().ok_or("This item is gone")?;
+                if let Some(a) = n.attachments.iter_mut().find(|a| a.id == *file) {
+                    a.name = value.replace(['/', '\\'], "_");
+                }
+                n.modified = cairn_core::note::now_ms();
+                self.store(v, n);
                 Ok(())
             }
             TextAction::DeviceName => {

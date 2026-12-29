@@ -1,101 +1,64 @@
 //! RFC 6238 TOTP with the same accepted inputs as the phone's `Totp`.
 
+use crate::otpauth::Account;
 use hmac::{Hmac, KeyInit, Mac};
 use zeroize::Zeroizing;
 
-#[derive(Debug, Clone)]
-pub struct Totp {
-    secret: Zeroizing<String>,
-    pub algorithm: String,
-    pub digits: u32,
-    pub period: u64,
-}
+const STEAM: &[u8] = b"23456789BCDFGHJKMNPQRTVWXY";
 
-fn decode_component(s: &str) -> Option<String> {
-    percent_encoding::percent_decode_str(&s.replace('+', " "))
-        .decode_utf8()
-        .ok()
-        .map(|c| c.into_owned())
-}
+#[derive(Debug, Clone)]
+pub struct Totp(Account);
 
 impl Totp {
-    pub fn parse(value: &str) -> Result<Totp, &'static str> {
-        let mut s = value.trim().to_string();
-        let (mut algo, mut digits, mut period) = ("SHA1".to_string(), 6u32, 30u64);
-        if s.starts_with("otpauth:") {
-            let rest = s.strip_prefix("otpauth://").ok_or("Invalid TOTP URI")?;
-            let (host, tail) = rest.split_once('/').ok_or("Invalid TOTP URI")?;
-            if host != "totp" {
-                return Err("Invalid TOTP URI");
-            }
-            let query = tail
-                .split_once('?')
-                .map(|(_, q)| q)
-                .ok_or("Invalid TOTP URI")?;
-            let query = query.split('#').next().unwrap_or("");
-            let mut args: Vec<(String, String)> = Vec::new();
-            for part in query.split('&') {
-                let (k, v) = part.split_once('=').unwrap_or((part, ""));
-                let k = decode_component(k).ok_or("Invalid TOTP URI")?;
-                let v = decode_component(v).ok_or("Invalid TOTP URI")?;
-                if args.iter().any(|(x, _)| *x == k) {
-                    return Err("Invalid TOTP URI");
-                }
-                args.push((k, v));
-            }
-            let get = |k: &str, d: &str| {
-                args.iter()
-                    .find(|(x, _)| x == k)
-                    .map(|(_, v)| v.clone())
-                    .unwrap_or(d.into())
-            };
-            s = get("secret", "");
-            algo = get("algorithm", "SHA1");
-            digits = get("digits", "6").parse().map_err(|_| "Invalid TOTP URI")?;
-            period = get("period", "30")
-                .parse()
-                .map_err(|_| "Invalid TOTP URI")?;
-        }
-        let algorithm = algo.to_uppercase();
-        let secret = Zeroizing::new(s.replace(' ', "").to_uppercase());
-        if !["SHA1", "SHA256", "SHA512"].contains(&algorithm.as_str())
-            || (digits != 6 && digits != 8)
-            || (period != 30 && period != 60)
-        {
-            return Err("Unsupported TOTP settings");
-        }
-        decode_base32(&secret)?;
-        Ok(Totp {
-            secret,
-            algorithm,
-            digits,
-            period,
-        })
+    pub fn parse(value: &str) -> Result<Totp, String> {
+        Account::parse(value).map(Totp)
+    }
+
+    pub fn period(&self) -> u64 {
+        self.0.period
     }
 
     pub fn code(&self, seconds: u64) -> String {
-        let key = decode_base32(&self.secret).expect("validated");
-        let counter = (seconds / self.period).to_be_bytes();
-        let hash: Zeroizing<Vec<u8>> = Zeroizing::new(match self.algorithm.as_str() {
+        let key = decode_base32(&self.0.secret);
+        let counter = (seconds / self.0.period).to_be_bytes();
+        let hash: Zeroizing<Vec<u8>> = Zeroizing::new(match self.0.algorithm.as_str() {
             "SHA256" => mac_sha256(&key, &counter),
             "SHA512" => mac_sha512(&key, &counter),
             _ => mac_sha1(&key, &counter),
         });
         let offset = (hash[hash.len() - 1] & 15) as usize;
-        let n = ((hash[offset] as u32 & 127) << 24)
+        let mut n = ((hash[offset] as u32 & 127) << 24)
             | ((hash[offset + 1] as u32) << 16)
             | ((hash[offset + 2] as u32) << 8)
             | hash[offset + 3] as u32;
-        let modulo = if self.digits == 6 {
-            1_000_000
-        } else {
-            100_000_000
-        };
-        format!("{:0width$}", n % modulo, width = self.digits as usize)
+        if self.0.steam {
+            return (0..self.0.digits)
+                .map(|_| {
+                    let c = STEAM[n as usize % STEAM.len()] as char;
+                    n /= STEAM.len() as u32;
+                    c
+                })
+                .collect();
+        }
+        format!(
+            "{:0width$}",
+            n % 10u32.pow(self.0.digits),
+            width = self.0.digits as usize
+        )
+    }
+
+    /// The code in readable groups, for example `123 456`.
+    pub fn grouped(&self, seconds: u64) -> String {
+        let c = self.code(seconds);
+        if c.len() == 5 {
+            return c;
+        }
+        let (a, b) = c.split_at(c.len() / 2);
+        format!("{a} {b}")
     }
 
     pub fn remaining(&self, seconds: u64) -> u64 {
-        self.period - seconds % self.period
+        self.0.period - seconds % self.0.period
     }
 }
 
@@ -113,20 +76,8 @@ hmac_fn!(mac_sha1, sha1::Sha1);
 hmac_fn!(mac_sha256, sha2::Sha256);
 hmac_fn!(mac_sha512, sha2::Sha512);
 
-pub fn decode_base32(s: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    let raw = s.trim_end_matches('=');
-    let pad = s.len() - raw.len();
-    let rem = raw.len() % 8;
-    if raw.is_empty()
-        || raw.len() > 1024
-        || !raw
-            .bytes()
-            .all(|c| c.is_ascii_uppercase() || (b'2'..=b'7').contains(&c))
-        || ![0, 2, 4, 5, 7].contains(&rem)
-        || (pad > 0 && (!s.len().is_multiple_of(8) || pad != (8 - rem) % 8))
-    {
-        return Err("Invalid Base32 secret");
-    }
+/// Decodes a normalized key. Bits left over at the end are ignored, as other apps do.
+fn decode_base32(raw: &str) -> Zeroizing<Vec<u8>> {
     let mut out = Zeroizing::new(Vec::with_capacity(raw.len() * 5 / 8));
     let (mut bits, mut value) = (0u32, 0u32);
     for c in raw.bytes() {
@@ -143,13 +94,7 @@ pub fn decode_base32(s: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
         }
         value &= (1 << bits) - 1;
     }
-    if bits > 0 && value != 0 {
-        return Err("Invalid Base32 padding");
-    }
-    if out.len() < 10 {
-        return Err("Secret is too short");
-    }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -163,12 +108,27 @@ mod tests {
             .unwrap();
         assert_eq!(sha1.code(59), "94287082");
         assert_eq!(sha1.code(1111111109), "07081804");
+        assert_eq!(sha1.grouped(59), "9428 7082");
         let sha256 = Totp::parse(
             "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA&digits=8&algorithm=SHA256",
         )
         .unwrap();
         assert_eq!(sha256.code(59), "46119246");
         assert!(Totp::parse("abc").is_err());
-        assert!(Totp::parse("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7").is_err());
+    }
+
+    #[test]
+    fn keys_as_sites_issue_them() {
+        // Sites hand out keys of 26 or 13 characters whose last bits are not zero.
+        let odd = Totp::parse("gezd-gnbv gy3t qojq gezd gnbv gz").unwrap();
+        assert_eq!(odd.code(59).len(), 6);
+        assert_eq!(Totp::parse("GEZDGNBVGY3TQ").unwrap().code(0).len(), 6);
+        let seven =
+            Totp::parse("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=7")
+                .unwrap();
+        assert_eq!(seven.code(59), "4287082");
+        let steam = Totp::parse("steam://GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ").unwrap();
+        assert_eq!(steam.code(59), "PV9M4");
+        assert_eq!(steam.remaining(59), 1);
     }
 }

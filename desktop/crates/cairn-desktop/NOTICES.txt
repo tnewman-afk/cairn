@@ -5,14 +5,38 @@ winit, glutin, glow (Apache-2.0 OR MIT) - windowing and OpenGL
 accesskit (MIT OR Apache-2.0) - accessibility
 rfd (MIT) - native file dialogs
 arboard (MIT OR Apache-2.0) - clipboard
+image (MIT OR Apache-2.0) - picture previews
+rqrr ((MIT OR Apache-2.0) AND ISC) - reading QR codes
+qrcode (MIT OR Apache-2.0) - drawing QR codes
 snow (Apache-2.0 OR MIT) - Noise protocol
 curve25519-dalek (BSD-3-Clause) - X25519
 chacha20poly1305, aes-gcm, argon2, sha1, sha2, hmac (MIT OR Apache-2.0) - RustCrypto
 rand, getrandom (MIT OR Apache-2.0) - secure random numbers
 zeroize, subtle (MIT OR Apache-2.0 / BSD-3-Clause) - memory hygiene
 mdns-sd, if-addrs (MIT OR Apache-2.0) - local network discovery
-uuid, time, directories, percent-encoding (MIT OR Apache-2.0)
+uuid, time, directories, percent-encoding, base64 (MIT OR Apache-2.0)
 windows-sys (MIT OR Apache-2.0) - Windows APIs
+
+rqrr, ISC licence text
+quirc -- QR-code recognition library
+Copyright (C) 2010-2012 Daniel Beer <dlbeer@gmail.com>
+
+ISC License
+===========
+
+Permission to use, copy, modify, and/or distribute this software for
+any purpose with or without fee is hereby granted, provided that the
+above copyright notice and this permission notice appear in all
+copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL
+DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
+PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 
 Fonts
 Roboto and Roboto Mono, Copyright 2011 The Roboto Project Authors - SIL Open Font License 1.1

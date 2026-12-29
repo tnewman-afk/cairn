@@ -62,10 +62,10 @@ mod blake_like {
 const CLEAR_AFTER: Duration = Duration::from_secs(30);
 
 impl Clipboard {
-    pub fn new() -> Clipboard {
+    pub fn new(warned: bool) -> Clipboard {
         Clipboard {
             copied: None,
-            warned: false,
+            warned,
         }
     }
 

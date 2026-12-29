@@ -4,9 +4,13 @@ The primary jobs are finding saved information and saving intentional changes. N
 
 ## Chosen layout
 
-Phones have five visible bottom destinations: **Vault, Folders, Notes, Codes and Tools**. At 600 dp and wider, these become a persistent 88 dp rail. Settings moves to a labelled header control on top-level pages. This gives folders a permanent place without squeezing six destinations into a phone bar. Tools stays directly accessible for generators, import and backup.
+Phones have five bottom destinations, **Vault, Folders, Notes, Codes and Tools**. At 600 dp and wider these become a scrollable rail. Settings and Lock use labelled icon buttons with 48 dp minimum targets. Subpages lead with Back and their title. The editor groups Done, Copy note, Pin, reading size and Delete in one toolbar that can wrap for larger text. Deletion requires confirmation.
 
-Vault opens saved passwords, with visible tabs for Passwords, Cards, Identities, Documents, Secure notes, Custom, Favourites and Trash. Notes has a focused list/editor. Codes shows live values with Copy code. Generator remains a full page.
+Vault opens to Passwords. Open the menu beside the current category or tap the active Vault destination again. On phones the picker takes the whole usable window. The rest of the shell leaves layout and focus order until the picker closes. System insets are respected. Back or Escape returns to the previous list and search. Ctrl+B toggles the picker and Ctrl+F returns to search. Nine sections have distinct symbols, names and counts. The current section has a selected state and tinted background.
+
+On Android, a leftward swipe within an undocked Vault list opens the full-screen picker. A rightward swipe there returns to the list. The gesture leaves the screen edges and the search box alone. Dragging shifts the page slightly and fades it. Releasing beyond the threshold brings in the new page over 230 ms. Short drags settle back in 150 ms. Disabling Android animations removes the motion and fade.
+
+A landscape phone uses a grid when space permits. Android docks the section list only with at least 840 dp of width and 600 dp of height. A taller tablet can collapse that pane independently. Desktop windows dock the pane from 1,100 logical points, with a full-window picker below 720 points and a floating side pane between those widths. The desktop toolbar uses the active section as its heading.
 
 ## Folder browsing
 
@@ -42,3 +46,10 @@ Exercise folders with passwords, cards and notes; count, search, move, rename, d
 
 The Windows/Linux app keeps the same destinations in an 88 px rail with the same drawn icons, colours, serif headings and card shapes. Wide windows place the item list and the selected item side by side; narrow windows show one at a time with Back. The phone reaches sync from **Settings > Sync with computer**. The desktop reaches it from **Settings** or **Tools > Devices and sync**, and the page header shows whether a paired device is connected. Pairing shows the six-digit code large on both screens with **Codes match** and **Codes don't match**. Records open in an editor are not changed by sync until the editor closes.
 
+## 0.8.0: one look, two themes
+
+- Colours are roles, not constants (`Palette.java`, `theme::colour`). Text roles keep at least 4.5:1 contrast in light and dark; a test checks the pairs.
+- A row answers three questions before it is opened: what it is (initial and name), which one (account, card ending, expiry) and what it holds (symbols for a login code, files and favourites). The symbols are also in the spoken description.
+- Codes keep alphabetical order, so a code is always where it was. The whole row copies, as in other authenticators.
+- Actions that can be undone happen at once and offer Undo. Only permanent or outward actions ask first.
+- Sync status is a sentence with a next step, never a protocol error. Counts are per device.

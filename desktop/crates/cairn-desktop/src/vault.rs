@@ -2,6 +2,7 @@
 
 use cairn_core::codec;
 use cairn_core::crypto::{self, Key};
+use cairn_core::files::{self, Files, Ref};
 use cairn_core::hub::VaultHost;
 use cairn_core::merge::{self, Manifest};
 use cairn_core::note::Note;
@@ -36,6 +37,9 @@ impl Paths {
     pub fn sync(&self) -> Store {
         Store::new(self.dir.join("sync.cairn"))
     }
+    pub fn files(&self) -> Files {
+        Files::new(self.dir.join("files"))
+    }
     pub fn settings(&self) -> PathBuf {
         self.dir.join("settings.txt")
     }
@@ -51,6 +55,8 @@ pub struct Unlocked {
     pub version: u64,
     /// IDs open in an editor; sync waits for them.
     pub busy: HashSet<String>,
+    /// Attached files, encrypted beside the vault.
+    pub files: Files,
 }
 
 pub type Shared = Arc<Mutex<Option<Unlocked>>>;
@@ -94,15 +100,17 @@ pub fn open(password: Zeroizing<String>, sealed: Option<Vec<u8>>) -> Result<Open
 }
 
 impl Unlocked {
-    pub fn new(paths: &Paths, o: Opened) -> Result<Unlocked, String> {
+    pub fn new(
+        paths: &Paths,
+        mut o: Opened,
+        pairing: Option<&SyncState>,
+    ) -> Result<Unlocked, String> {
         let store = paths.vault();
-        if let Some(sealed) = &o.sealed {
-            if store.exists() {
-                return Err("A notebook already exists on this computer".into());
-            }
-            store.write(sealed).map_err(|e| e.to_string())?;
+        if o.sealed.is_some() && store.exists() {
+            return Err("A notebook already exists on this computer".into());
         }
-        Ok(Unlocked {
+        let sealed = o.sealed.take();
+        let v = Unlocked {
             store,
             sync_store: paths.sync(),
             key: o.key,
@@ -110,7 +118,27 @@ impl Unlocked {
             notes: o.notes,
             version: 1,
             busy: HashSet::new(),
-        })
+            files: paths.files(),
+        };
+        if let Some(sealed) = sealed {
+            let had_sync = v.sync_store.exists();
+            if let Some(state) = pairing {
+                let mut initial = SyncState::decode(&state.encode().map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                let base = merge::manifest(&v.notes);
+                for peer in &mut initial.peers {
+                    peer.base = base.clone();
+                }
+                v.save_sync_state(&initial)?;
+            }
+            if let Err(e) = v.store.write(&sealed) {
+                if pairing.is_some() && !had_sync {
+                    let _ = v.sync_store.delete();
+                }
+                return Err(e.to_string());
+            }
+        }
+        Ok(v)
     }
 
     pub fn key(&self) -> &[u8; 32] {
@@ -170,9 +198,16 @@ impl Unlocked {
             std::mem::replace(&mut self.key, key),
             std::mem::replace(&mut self.salt, salt),
         );
-        let result = self
-            .seal(&self.notes)
-            .and_then(|s| self.store.write(&s).map_err(|e| e.to_string()));
+        let result = self.seal(&self.notes).and_then(|sealed| {
+            let dir = self
+                .store
+                .path()
+                .parent()
+                .ok_or("Missing notebook folder")?;
+            crate::keyring::Locked::get(dir)?
+                .rotate(&old.0, old.1, &self.key, self.salt, &sealed)
+                .map_err(str::to_owned)
+        });
         if let Err(e) = result {
             self.key = old.0;
             self.salt = old.1;
@@ -221,7 +256,9 @@ impl VaultHost for Host {
             return Ok(None);
         }
         v.transaction(|all| merge::apply(all, upserts, deletes))
-            .map_err(|_| "The other device's vault could not be saved here. Check free space and the 8 MiB limit.".to_string())?;
+            .map_err(|_| {
+                "The other device's vault could not be saved here. Check free space.".to_string()
+            })?;
         Ok(Some(v.version))
     }
 
@@ -232,6 +269,12 @@ impl VaultHost for Host {
             .as_ref()
             .map(|v| v.busy.clone())
             .unwrap_or_default()
+    }
+
+    fn files(&self) -> Option<(Files, Vec<Ref>)> {
+        let g = self.0.lock().unwrap();
+        let v = g.as_ref()?;
+        Some((v.files.clone(), files::refs(&v.notes)))
     }
 
     fn save_state(&self, state: &SyncState) -> Result<(), String> {
@@ -245,6 +288,13 @@ pub struct Settings {
     pub open_notes: bool,
     pub idle_minutes: u64,
     pub lock_minimised: bool,
+    /// `None` follows the system appearance.
+    pub dark: Option<bool>,
+    pub alphabetical: bool,
+    /// Whether the one-time note about copying was shown.
+    pub copy_explained: bool,
+    /// Unix seconds of the last backup saved from this computer, or 0.
+    pub last_backup: i64,
 }
 
 impl Settings {
@@ -253,6 +303,10 @@ impl Settings {
             open_notes: false,
             idle_minutes: 5,
             lock_minimised: true,
+            dark: None,
+            alphabetical: false,
+            copy_explained: false,
+            last_backup: 0,
         };
         if let Ok(text) = std::fs::read_to_string(paths.settings()) {
             for line in text.lines() {
@@ -260,6 +314,16 @@ impl Settings {
                     Some(("open", v)) => s.open_notes = v == "notes",
                     Some(("idle", v)) => s.idle_minutes = v.parse().unwrap_or(5).clamp(1, 60),
                     Some(("minimised", v)) => s.lock_minimised = v != "0",
+                    Some(("theme", v)) => {
+                        s.dark = match v {
+                            "dark" => Some(true),
+                            "light" => Some(false),
+                            _ => None,
+                        }
+                    }
+                    Some(("order", v)) => s.alphabetical = v == "name",
+                    Some(("copy_explained", v)) => s.copy_explained = v == "1",
+                    Some(("last_backup", v)) => s.last_backup = v.parse().unwrap_or(0),
                     _ => {}
                 }
             }
@@ -270,10 +334,18 @@ impl Settings {
     pub fn save(&self, paths: &Paths) {
         let _ = std::fs::create_dir_all(&paths.dir);
         let text = format!(
-            "open={}\nidle={}\nminimised={}\n",
+            "open={}\nidle={}\nminimised={}\ntheme={}\norder={}\ncopy_explained={}\nlast_backup={}\n",
             if self.open_notes { "notes" } else { "vault" },
             self.idle_minutes,
-            self.lock_minimised as u8
+            self.lock_minimised as u8,
+            match self.dark {
+                Some(true) => "dark",
+                Some(false) => "light",
+                None => "system",
+            },
+            if self.alphabetical { "name" } else { "recent" },
+            self.copy_explained as u8,
+            self.last_backup,
         );
         let _ = std::fs::write(paths.settings(), text);
     }

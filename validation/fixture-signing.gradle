@@ -1,0 +1,8 @@
+// Local synthetic emulator only. Uses the machine's pre-existing default debug signing config.
+allprojects {
+    plugins.withId('com.android.application') {
+        androidComponents.finalizeDsl { android ->
+            android.buildTypes.release.signingConfig = android.signingConfigs.debug
+        }
+    }
+}

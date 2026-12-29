@@ -20,18 +20,9 @@ server, no analytics and no ads.
 
 <p align="center"><img src="docs/images/vault.png" width="92%" alt="The vault on Windows: a list of logins beside one that is open, with its password hidden and its login code counting down"></p>
 
-<table>
-<tr>
-<td width="50%"><img src="docs/images/notes.png" alt="Notes, with one open beside the list"></td>
-<td width="50%"><img src="docs/images/codes.png" alt="Login codes, each with a countdown and a Copy button"></td>
-</tr>
-<tr>
-<td align="center"><sub>Notes</sub></td>
-<td align="center"><sub>Login codes</sub></td>
-</tr>
-</table>
+<p align="center"><img src="docs/images/phone.png" width="92%" alt="Four Android screens: the password list with symbols for login codes and files, one login open, and the login codes page in the light and dark themes"></p>
 
-<p align="center"><sub>The Windows app with a made-up vault.</sub></p>
+<p align="center"><sub>The Windows and Android apps with a made-up vault.</sub></p>
 
 > [!IMPORTANT]
 > Cairn is a development preview and has had no independent security audit. There is no password
@@ -48,7 +39,8 @@ server, no analytics and no ads.
 The desktop app is one file of 8 to 13 MB, with no installer. Checksums are in
 [`dist/SHA256SUMS`](dist/SHA256SUMS). Windows SmartScreen may warn, because the preview isn't code-signed.
 
-Sync needs Android 0.6.0, which is in the source but has no ready-made APK here yet: [build it](#build).
+These files are older previews. Everything described here is in 0.8.0, which is in the source but has no
+ready-made download yet: [build it](#build).
 Builds from different signing keys can't update each other, so read [Install](GUIDE.md#install) before
 replacing an app that already holds a vault.
 
@@ -57,19 +49,23 @@ replacing an app that already holds a vault.
 | | |
 |---|---|
 | **Vault** | Logins, cards, identities, documents, secure notes and custom items, with folders, tags, favourites and trash |
+| **Login codes** | A full authenticator. Scan a QR code, read it from your screen, or move everything over from Google Authenticator. No password needed, and any code can be linked to a login |
+| **Files** | Attach anything, up to 16 GB a file. Pictures, text and PDFs open inside the app |
 | **Notes** | A plain, quiet editor with search and pinning, that saves as you type |
-| **Login codes** | TOTP codes with a countdown, beside the password or on a page of their own |
 | **Generators** | Passwords, usernames, and passphrases from the 7,776-word EFF list |
-| **Password health** | Finds reused, short, common and old passwords, all on the device |
-| **History** | The last ten versions of every password. A password only changes when you press Save |
+| **Password health** | Finds reused, easily guessed and old passwords, all on the device |
+| **History and Undo** | The last ten versions of every password, a trash, and Undo where it matters |
 | **Moving in** | Imports NordPass and browser CSV files |
-| **Moving about** | Encrypted backup files, or QR codes shown on one screen and scanned by the other |
-| **On Android** | Biometric unlock (Android 11+) with a hardware-backed key, and autofill in native apps |
+| **Moving about** | One encrypted backup file with your files inside, or QR codes shown on one screen and scanned by the other |
+| **On Android** | Biometric unlock (Android 11+) with a hardware-backed key, and autofill that saves new logins and has the login code ready for the next step |
+| **On Windows** | A Quick Search bar, and drag and drop for files |
+| **Light and dark** | Follows your phone or computer, or stays as you like it |
 
 ## Sync without a server
 
 Pair a phone and a computer once by checking that both show the same six digits. From then on they
-find each other on your own Wi-Fi whenever both are unlocked.
+find each other on your own Wi-Fi, or over a USB cable, whenever both are unlocked. A symbol on every page
+tells you whether everything is synced, and one tap shows what is connected, what is waiting and what just moved.
 
 ```mermaid
 sequenceDiagram
@@ -87,7 +83,8 @@ sequenceDiagram
 
 - Changes appear on the other device within about a second.
 - Items merge one by one, so nothing is duplicated and what you delete stays deleted.
-- If both devices changed the same item, the newest edit wins and the other password is kept in history.
+- If both devices changed the same item, the newest edit wins. The other password goes into history, and text both rewrote is kept as a second note.
+- Files continue where they stopped if the connection drops.
 - Connections outside private network addresses are refused. The master password is never sent.
 
 How merging and pairing work in detail: [SYNC.md](SYNC.md).
@@ -97,22 +94,17 @@ How merging and pairing work in detail: [SYNC.md](SYNC.md).
 | | |
 |---|---|
 | **Encryption** | AES-256-GCM over the whole vault, titles included, with a fresh nonce for every save |
+| **Files** | A separate random key for each file, kept inside the vault |
 | **Master password** | Argon2id with 64 MiB of memory and 3 passes. At least 12 characters, never stored |
 | **Sync** | Noise XX: X25519 and ChaCha20-Poly1305, both sides authenticated |
 | **Biometrics** | A key that can't leave the phone's secure hardware. Adding a fingerprint invalidates it |
 | **Locking** | On screen-off, when the computer locks, and when idle |
 | **Screen capture** | Blocked on Android where supported, and on Windows |
-| **Clipboard** | Marked sensitive, and cleared after 30 seconds if it is still Cairn's |
+| **Clipboard** | Marked sensitive, and cleared after 30 seconds |
 
 A phone or computer that is itself compromised can read an unlocked vault, whatever Cairn does. The
 file format, threat model and limits are in [SECURITY.md](SECURITY.md), and test evidence is in
 [VALIDATION.md](VALIDATION.md).
-
-## In the works
-
-The [`windows-quick-search`](../../tree/windows-quick-search) branch has what comes next: passkeys,
-setting up a new device from an existing vault, sync over Bluetooth when there is no Wi-Fi, a Quick
-Search bar on Windows, and redesigned Android screens. It isn't finished.
 
 ## Build
 
@@ -127,7 +119,8 @@ cargo build --release -p cairn
 **Android.** Use JDK 17, Android SDK 35 and Build Tools 35.0.0. The project pins Android Gradle Plugin 8.10.1, Gradle 8.13 and the Gradle distribution checksum.
 
 ```sh
-./gradlew clean testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+(cd desktop && cargo build --locked -p cairn-core --examples)
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease
 ```
 
 Use `gradlew.bat` on Windows. Initial dependency downloads require a connection; the installed app does not. Output: `app/build/outputs/apk/debug/app-debug.apk`. The checked-in APK and its checksum are in `dist/`.
@@ -141,6 +134,7 @@ The **Android build** GitHub Actions workflow runs the same tests, lint and pack
 ## More
 
 - [GUIDE.md](GUIDE.md): the full manual, from biometrics to moving a vault offline
+- [CHANGELOG.md](CHANGELOG.md): what is new
 - [Desktop app](desktop/README.md), [interface decisions](UI_DESIGN.md) and [signing](SIGNING.md)
 - [Comparison with NordPass](NORDPASS_FEATURE_REVIEW.md)
 

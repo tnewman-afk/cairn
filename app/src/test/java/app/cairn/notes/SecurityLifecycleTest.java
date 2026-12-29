@@ -24,7 +24,7 @@ import org.robolectric.annotation.GraphicsMode.Mode;
 import org.robolectric.shadows.ShadowLooper;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 35, qualifiers = "w393dp-h852dp-xxhdpi")
+@Config(shadows = HostAtomicFile.class, sdk = 35, qualifiers = "w393dp-h852dp-xxhdpi")
 @GraphicsMode(Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class SecurityLifecycleTest {
@@ -140,7 +140,7 @@ public class SecurityLifecycleTest {
 
   @Test
   public void onlyLocalSyncNetworkingAndSecureWindow() throws Exception {
-    // Wi-Fi sync needs sockets; it adds no location, Bluetooth or Wi-Fi state access.
+    // Optional classic Bluetooth connects only to system-paired devices; no radio scanning.
     String[] requested =
         activity
             .getPackageManager()
@@ -148,8 +148,12 @@ public class SecurityLifecycleTest {
             .requestedPermissions;
     java.util.List<String> declared = java.util.Arrays.asList(requested);
     assertTrue(declared.contains(Manifest.permission.INTERNET));
+    assertTrue(declared.contains(Manifest.permission.BLUETOOTH_CONNECT));
     for (String p : declared)
-      assertFalse(p, p.matches(".*(LOCATION|BLUETOOTH|WIFI_STATE|NETWORK_STATE|NEARBY).*"));
+      assertFalse(
+          p,
+          p.matches(
+              ".*(LOCATION|BLUETOOTH_SCAN|BLUETOOTH_ADVERTISE|BLUETOOTH_ADMIN|WIFI_STATE|NETWORK_STATE|NEARBY).*"));
     assertTrue(
         (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
   }
@@ -264,6 +268,12 @@ public class SecurityLifecycleTest {
       activity.onActivityResult(
           11, Activity.RESULT_OK, new Intent().setData(Uri.fromFile(imported)));
       assertFalse(new VaultStore(activity).exists());
+      long deadline = System.currentTimeMillis() + 15000;
+      while (!visible("RESTORE NOTEBOOK") && System.currentTimeMillis() < deadline) {
+        Thread.sleep(20);
+        ShadowLooper.idleMainLooper();
+      }
+      assertFalse("nothing is stored before the password", new VaultStore(activity).exists());
       unlock();
       assertArrayEquals(encrypted, new VaultStore(activity).read());
     } finally {
@@ -290,7 +300,7 @@ public class SecurityLifecycleTest {
   public void transferPageExplainsPasswordRequirement() throws Exception {
     unlock();
     activity.showTransfer();
-    assertTrue(visible("current notebook password"));
+    assertTrue(visible("current master password"));
     capture("transfer");
   }
 }

@@ -147,6 +147,52 @@ pub fn review(items: &[Note]) -> Vec<(String, Vec<&'static str>)> {
         .collect()
 }
 
+pub const STRENGTH: [&str; 5] = ["Very weak", "Weak", "Fair", "Strong", "Very strong"];
+
+/// A rough 0-4 rating from length, variety, runs and well-known patterns, as on the phone.
+pub fn strength(password: &str) -> usize {
+    let has = |f: fn(char) -> bool| password.chars().any(f);
+    let mut pool = 0;
+    if has(|c| c.is_ascii_lowercase()) {
+        pool += 26;
+    }
+    if has(|c| c.is_ascii_uppercase()) {
+        pool += 26;
+    }
+    if has(|c| c.is_ascii_digit()) {
+        pool += 10;
+    }
+    if has(|c| !c.is_ascii_alphanumeric()) {
+        pool += 24;
+    }
+    if pool == 0 {
+        return 0;
+    }
+    let mut length = 0.0;
+    let mut last: Option<u16> = None;
+    for u in password.encode_utf16() {
+        let run = last.is_some_and(|l| l.abs_diff(u) <= 1);
+        length += if run { 0.3 } else { 1.0 };
+        last = Some(u);
+    }
+    let mut bits = length * (pool as f64).log2();
+    let lower = password.to_lowercase();
+    for common in [
+        "password", "qwerty", "letmein", "welcome", "admin", "123456", "abc123", "iloveyou",
+    ] {
+        if lower.contains(common) {
+            bits -= common.len() as f64 * 5.0;
+        }
+    }
+    match bits {
+        b if b < 30.0 => 0,
+        b if b < 50.0 => 1,
+        b if b < 68.0 => 2,
+        b if b < 88.0 => 3,
+        _ => 4,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +207,15 @@ mod tests {
         assert!(passphrase(6).unwrap().split('-').count() >= 6);
         assert!(password(8, true, false, false, false, false).is_err());
         assert!(weak("password12345678") && weak("short") && !weak("correct-horse-battery-staple"));
+    }
+
+    #[test]
+    fn strength_orders_passwords_sensibly() {
+        assert_eq!(strength(""), 0);
+        assert_eq!(strength("password1"), 0);
+        assert_eq!(strength("aaaaaaaaaaaaaaaa"), 0);
+        assert!(strength("sunshine99") <= 1);
+        assert_eq!(strength("tR7!vQ2p#Lm9xWc4sYh8"), 4);
+        assert_eq!(strength("copper-lantern-orbit-meadow-tulip-anchor"), 4);
     }
 }

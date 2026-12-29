@@ -74,10 +74,10 @@ fn main() {
         SyncState::generate("Simulated phone"),
         move |e| {
             println!("{e:?}");
-            if let Event::Pairing { conn, .. } = e {
-                if let Some(h) = c.lock().unwrap().as_ref() {
-                    h.answer(conn, true);
-                }
+            if let Event::Pairing { conn, .. } = e
+                && let Some(h) = c.lock().unwrap().as_ref()
+            {
+                h.answer(conn, true);
             }
         },
         false,

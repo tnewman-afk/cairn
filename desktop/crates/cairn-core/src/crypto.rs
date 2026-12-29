@@ -30,6 +30,15 @@ impl std::error::Error for CryptoError {}
 
 pub type Key = Zeroizing<[u8; 32]>;
 
+/// Domain separation for the device-local passkey file. See MasterPasskeys.java.
+pub fn passkey_key(master: &[u8; 32]) -> Key {
+    use hmac::{Hmac, Mac};
+    let mut mac = <Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(master)
+        .expect("HMAC accepts a 32-byte key");
+    mac.update(b"Cairn/local-passkeys/v1");
+    Zeroizing::new(mac.finalize().into_bytes().into())
+}
+
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     rand::fill(&mut b);

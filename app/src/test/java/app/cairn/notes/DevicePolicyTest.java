@@ -43,6 +43,47 @@ public class DevicePolicyTest {
   }
 
   @Test
+  public void unsupportedKeyboardStyleFallsBackToMenu() {
+    Context c = RuntimeEnvironment.getApplication();
+    android.app.PendingIntent auth = android.app.PendingIntent.getActivity(c, 19,
+        new Intent(c, AutofillActivity.class), android.app.PendingIntent.FLAG_IMMUTABLE);
+    var spec = new android.widget.inline.InlinePresentationSpec.Builder(
+        new android.util.Size(1, 1), new android.util.Size(256, 96)).build();
+    assertNull(CairnAutofillService.chip(spec, auth));
+    AutofillTargets t = new AutofillTargets();
+    t.password = new android.widget.EditText(c).getAutofillId();
+    var menu = CairnAutofillService.menu(t,
+        new android.widget.RemoteViews(c.getPackageName(), android.R.layout.simple_list_item_1),
+        auth).build();
+    assertNotNull(menu);
+  }
+
+  @Test
+  public void websiteAutofillRequiresPinnedBrowserAndExactHttpsHost() {
+    Context c = RuntimeEnvironment.getApplication();
+    String chrome = "f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83";
+    assertEquals(1, AutofillTargets.browser(c, "com.android.chrome", chrome));
+    assertEquals(-1, AutofillTargets.browser(c, "com.android.chrome", "wrong"));
+    assertEquals(-1, AutofillTargets.browser(c, "org.mozilla.firefox", chrome));
+    assertEquals(0, AutofillTargets.browser(c, "example.nativeapp", chrome));
+    Note n = new Note();
+    n.type = "login";
+    n.fields.put("url", "https://EXAMPLE.org:443/signin");
+    assertTrue(AutofillTargets.website(n, "example.org"));
+    assertFalse(AutofillTargets.website(n, "login.example.org"));
+    assertFalse(AutofillTargets.website(n, null));
+    for (String url : new String[]{"http://example.org", "https://example.org.evil.test",
+        "https://example.org@evil.test", "https://evil.test@example.org", "https://example.org:8443",
+        "example.org", "https://example.org\\@evil.test", "https://example.org."}) {
+      n.fields.put("url", url);
+      assertFalse(url, AutofillTargets.website(n, "example.org"));
+    }
+    n.fields.put("url", "https://example.org");
+    n.trashedAt = 1;
+    assertFalse(AutofillTargets.website(n, "example.org"));
+  }
+
+  @Test
   public void autofillRequiresExactLiveLoginBinding() {
     Note n = new Note();
     n.type = "login";

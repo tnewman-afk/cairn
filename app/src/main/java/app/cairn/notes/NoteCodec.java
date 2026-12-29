@@ -49,10 +49,10 @@ public final class NoteCodec {
     }
   }
 
-  public static final int VERSION = -20261021, MAX_ATTACHMENT = 1024 * 1024, MAX_FIELD = 16384;
+  public static final int VERSION = -20261021, MAX_ATTACHMENT = 1024 * 1024, MAX_ATTACHMENTS = 100, MAX_FIELD = 16384;
   private static final Set<String> TYPES =
       new HashSet<>(
-          Arrays.asList("note", "login", "card", "identity", "document", "custom", "folder"));
+          Arrays.asList("note", "login", "card", "identity", "document", "custom", "folder", "authenticator"));
 
   private static int count(DataInputStream in, int max) throws IOException {
     int n = in.readInt();
@@ -86,7 +86,7 @@ public final class NoteCodec {
     string(o, n.tags, 1024);
     o.writeLong(n.trashedAt);
     o.writeLong(n.passwordChanged);
-    if (n.fields.size() > 64 || n.history.size() > 10 || n.attachments.size() > 8)
+    if (n.fields.size() > 64 || n.history.size() > 10 || n.attachments.size() > MAX_ATTACHMENTS)
       throw new IOException("Item limit");
     o.writeInt(n.fields.size());
     for (Map.Entry<String, String> e : n.fields.entrySet()) {
@@ -151,7 +151,7 @@ public final class NoteCodec {
       if (when < 0) throw new IOException("Invalid history date");
       n.history.add(new Note.Revision(v, when));
     }
-    int attachments = count(in, 8);
+    int attachments = count(in, MAX_ATTACHMENTS);
     Set<String> aids = new HashSet<>();
     for (int j = 0; j < attachments; j++) {
       String aid = uuid(string(in, 36)), name = string(in, 240), mime = string(in, 240);

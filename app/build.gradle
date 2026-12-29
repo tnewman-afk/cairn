@@ -7,9 +7,10 @@ android {
         applicationId 'app.cairn.notes'
         minSdk 26
         targetSdk 35
-        versionCode 8
-        versionName '0.6.0'
-        testInstrumentationRunner 'app.cairn.notes.EmulatorChecks'
+        versionCode 17
+        versionName '0.8.0-rc.1'
+        testInstrumentationRunner project.hasProperty('launcherChecks')
+                ? 'app.cairn.notes.LauncherChecks' : 'app.cairn.notes.EmulatorChecks'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     // Keep the preview update identity outside the checkout. CI may use its disposable debug key.
@@ -36,12 +37,15 @@ android {
         unitTests.includeAndroidResources = true
         unitTests.all {
             maxHeapSize = '2g'
+            maxParallelForks = Math.max(1, Math.min(4, Runtime.runtime.availableProcessors().intdiv(3)))
             systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
         }
     }
 }
 
 dependencies {
+    implementation 'androidx.autofill:autofill:1.1.0'
+    implementation 'androidx.credentials:credentials:1.5.0'
     implementation 'org.bouncycastle:bcprov-jdk18on:1.86'
     implementation 'com.google.zxing:core:3.5.4'
     testImplementation 'junit:junit:4.13.2'

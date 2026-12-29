@@ -12,20 +12,22 @@ final class AppNavigation {
   static LinearLayout mount(MainActivity h, LinearLayout content, String selected) {
     boolean wide = h.getResources().getConfiguration().screenWidthDp >= 600;
     LinearLayout shell = h.column();
-    shell.setBackgroundColor(MainActivity.PAPER);
+    shell.setBackgroundColor(Palette.PAPER);
     shell.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
     shell.setTag(wide ? "app-shell-wide" : "app-shell-phone");
     content.setFitsSystemWindows(false);
     content.setOnApplyWindowInsetsListener(null);
-    content.setPadding(h.dp(20), h.dp(12), h.dp(20), h.dp(12));
+    int edge = h.dp(h.getResources().getConfiguration().screenWidthDp < 360 ? 14 : 20);
+    content.setPadding(edge, h.dp(h.shortWide() ? 6 : 12), edge, h.dp(h.shortWide() ? 4 : 10));
     LinearLayout nav = wide ? h.column() : h.row();
     nav.setTag(wide ? "navigation-rail" : "bottom-navigation");
-    nav.setBackgroundColor(MainActivity.WHITE);
+    nav.setBackgroundColor(Palette.WHITE);
     nav.setPadding(h.dp(4), h.dp(8), h.dp(4), h.dp(6));
     if (wide && h.getResources().getConfiguration().screenHeightDp >= 480) {
-      TextView mark = h.heading("c", 32);
-      mark.setGravity(Gravity.CENTER);
-      nav.addView(mark, new LinearLayout.LayoutParams(-1, h.dp(64)));
+      LinearLayout.LayoutParams logo = new LinearLayout.LayoutParams(h.dp(34), h.dp(34));
+      logo.gravity = Gravity.CENTER_HORIZONTAL;
+      logo.topMargin = logo.bottomMargin = h.dp(15);
+      nav.addView(new MainActivity.Mark(h), logo);
     }
     for (int i = 0; i < LABELS.length; i++) {
       String label = LABELS[i];
@@ -37,14 +39,17 @@ final class AppNavigation {
       item.setSelected(active);
       item.setContentDescription(label + (active ? ", selected" : ""));
       item.setFilterTouchesWhenObscured(true);
-      item.setBackground(h.shape(active ? 0xffe2ecdf : MainActivity.WHITE, 0, 18));
+      item.setBackground(h.controlBackground(active ? Palette.TINT : Palette.WHITE, 0));
       item.addView(new Icon(h, i, active), new LinearLayout.LayoutParams(h.dp(26), h.dp(26)));
-      TextView text = h.text(label, 11, active ? MainActivity.GREEN : MainActivity.MUTED);
+      TextView text = h.text(label, 11, active ? Palette.GREEN : Palette.MUTED);
       text.setGravity(Gravity.CENTER);
       text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
       if (active) text.setTypeface(null, Typeface.BOLD);
       item.addView(text);
-      item.setOnClickListener(v -> h.openDestination(label));
+      item.setOnClickListener(v -> {
+        if (active && label.equals("Vault") && h.suite.drawer != null) h.suite.drawer.toggle();
+        else h.openDestination(label);
+      });
       item.setAccessibilityDelegate(
           new View.AccessibilityDelegate() {
             @Override
@@ -56,11 +61,14 @@ final class AppNavigation {
           });
       LinearLayout.LayoutParams p =
           wide ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
-      if (wide) item.setMinimumHeight(h.dp(68));
+      if (wide) item.setMinimumHeight(h.dp(h.shortWide() ? 56 : 68));
       nav.addView(item, p);
     }
     if (wide) {
-      shell.addView(nav, new LinearLayout.LayoutParams(h.dp(88), -1));
+      ScrollView rail = UiStyle.scrollArea(new ScrollView(h));
+      rail.setFillViewport(true);
+      rail.addView(nav);
+      shell.addView(rail, new LinearLayout.LayoutParams(h.dp(88), -1));
       shell.addView(content, new LinearLayout.LayoutParams(0, -1, 1));
     } else {
       shell.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -73,9 +81,12 @@ final class AppNavigation {
               insets.getSystemWindowInsetTop(),
               insets.getSystemWindowInsetRight(),
               insets.getSystemWindowInsetBottom());
-          if (Build.VERSION.SDK_INT >= 30)
-            nav.setVisibility(
-                !wide && insets.isVisible(WindowInsets.Type.ime()) ? View.GONE : View.VISIBLE);
+          if (!wide) {
+            View sections = shell.findViewWithTag("vault-sections");
+            boolean inMenu = sections != null && sections.getVisibility() == View.VISIBLE;
+            boolean keyboard = Build.VERSION.SDK_INT >= 30 && insets.isVisible(WindowInsets.Type.ime());
+            nav.setVisibility(inMenu || keyboard ? View.GONE : View.VISIBLE);
+          }
           return insets;
         });
     return shell;
@@ -89,7 +100,7 @@ final class AppNavigation {
     Icon(MainActivity h, int kind, boolean selected) {
       super(h);
       this.kind = kind;
-      colour = selected ? MainActivity.GREEN : MainActivity.MUTED;
+      colour = selected ? Palette.GREEN : Palette.MUTED;
       setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
       if (kind == 4) {
         wrench.moveTo(18, 3);

@@ -5,6 +5,16 @@
 - Bouncy Castle Java, `org.bouncycastle:bcprov-jdk18on:1.86`. Copyright The Legion of the Bouncy Castle Inc. MIT licence: https://www.bouncycastle.org/licence.html
 - ZXing Core, `com.google.zxing:core:3.5.4`. Copyright ZXing authors. Apache License 2.0: https://github.com/zxing/zxing/blob/master/LICENSE
 
+- AndroidX Credentials 1.5.0 and Kotlin standard library, Apache 2.0. See https://developer.android.com/jetpack/androidx/releases/credentials
+- Mozilla Public Suffix List, MPL 2.0. The normalized source is included in app/src/main/assets/public_suffix_list.dat. See https://publicsuffix.org/list/ and https://mozilla.org/MPL/2.0/
+- Privileged release browser signing certificate metadata from https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json
+- RustCrypto p256 0.13.2, MIT or Apache 2.0. See https://crates.io/crates/p256/0.13.2
+- Ciborium 0.2.2, Apache 2.0. See https://crates.io/crates/ciborium/0.2.2
+- image 0.25, qrcode 0.14 and base64 0.22, MIT or Apache 2.0. Used by the desktop app for picture previews and QR codes. See https://crates.io/crates/image, https://crates.io/crates/qrcode and https://crates.io/crates/base64
+- rqrr 0.10.1, (MIT or Apache 2.0) and ISC. Reads QR codes in the desktop app; its ISC licence text is in desktop/crates/cairn-desktop/NOTICES.txt. See https://crates.io/crates/rqrr
+
+The full list for the desktop app is in desktop/crates/cairn-desktop/NOTICES.txt.
+
 ## Build and tests
 
 - Android SDK and Android Gradle Plugin, Google and Android Open Source Project contributors; their respective distribution terms and source licences apply.

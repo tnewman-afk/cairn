@@ -215,3 +215,51 @@ fn unpaired_devices_are_refused() {
     other_hub.stop();
     desk_hub.stop();
 }
+
+/// When Wi-Fi drops, the computer still believes the old connection is open. The same phone
+/// coming back must be let in at once instead of being refused as a duplicate.
+#[test]
+fn a_returning_device_replaces_its_dead_connection() {
+    let desk = Arc::new(MemHost::default());
+    let phone = Arc::new(MemHost::default());
+    let (desk_events, desk_rx) = events();
+    let (phone_events, phone_rx) = events();
+    let desk_hub = Hub::start(desk.clone(), SyncState::generate("Desk"), desk_events, true);
+    let first = Hub::start(
+        phone.clone(),
+        SyncState::generate("Phone"),
+        phone_events,
+        false,
+    );
+    desk_hub.open_pairing();
+    first.pair_with(IpAddr::V4(Ipv4Addr::LOCALHOST), desk_hub.port());
+    for (rx, hub) in [(&desk_rx, &desk_hub), (&phone_rx, &first)] {
+        let Event::Pairing { conn, .. } = wait_for(rx, |e| matches!(e, Event::Pairing { .. }))
+        else {
+            unreachable!()
+        };
+        hub.answer(conn, true);
+    }
+    eventually("first connection", || {
+        desk_hub
+            .status()
+            .iter()
+            .any(|p| p.connected && p.last_sync > 0)
+    });
+    // The first hub is left running, so its socket never says goodbye.
+    let saved = SyncState::decode(phone.state.lock().unwrap().as_ref().unwrap()).unwrap();
+    let after = Arc::new(MemHost::default());
+    after.edit(|v| v.push(note("Written while away")));
+    let (events, _rx) = events();
+    let started = Instant::now();
+    let second = Hub::start(after.clone(), saved, events, false);
+    eventually("the new connection", || {
+        desk.titles() == vec!["Written while away".to_string()]
+    });
+    assert!(started.elapsed() < Duration::from_secs(8));
+    assert!(desk_hub.status()[0].connected);
+    assert_eq!(desk_hub.status()[0].error, "");
+    second.stop();
+    first.stop();
+    desk_hub.stop();
+}

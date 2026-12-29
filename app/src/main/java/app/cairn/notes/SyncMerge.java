@@ -195,6 +195,12 @@ final class SyncMerge {
       out.agreed.put(id, recordHash(merged));
       out.localUpserts.add(merged);
       out.remoteUpserts.add(merged);
+      Note other = otherVersion(need(mine, id), r);
+      if (other != null) {
+        out.agreed.put(other.id, recordHash(other));
+        out.localUpserts.add(other);
+        out.remoteUpserts.add(other);
+      }
     }
     out.localDeletes.addAll(plan.deleteLocal);
     out.remoteDeletes.addAll(plan.deleteRemote);
@@ -215,10 +221,32 @@ final class SyncMerge {
     return 0;
   }
 
+  private static int order(Note local, Note remote) {
+    int order = Long.compare(local.modified, remote.modified);
+    return order != 0 ? order : compareHash(recordHash(local), recordHash(remote));
+  }
+
+  /**
+   * When both sides rewrote the same text, the older text as a note of its own, so nothing a
+   * person wrote disappears. Null when the newer text already contains it.
+   */
+  static Note otherVersion(Note local, Note remote) {
+    Note winner = order(local, remote) > 0 ? local : remote, loser = winner == local ? remote : local;
+    if (loser.body.trim().isEmpty() || loser.trashedAt != 0 || winner.body.contains(loser.body.trim()))
+      return null;
+    String title = loser.title.trim().isEmpty() ? "Untitled note" : loser.title;
+    String suffix = " (other version)";
+    if (title.length() + suffix.length() > NoteCodec.MAX_TITLE)
+      title = title.substring(0, title.offsetByCodePoints(0, Math.min(title.codePointCount(0, title.length()), 100)));
+    Note copy = new Note(UUID.randomUUID().toString(), title + suffix, loser.body, loser.modified, false);
+    copy.folder = loser.folder;
+    copy.tags = loser.tags;
+    return copy;
+  }
+
   /** Both sides edited one record: the later edit wins and both password histories are kept. */
   static Note mergeConflict(Note local, Note remote) {
-    int order = Long.compare(local.modified, remote.modified);
-    if (order == 0) order = compareHash(recordHash(local), recordHash(remote));
+    int order = order(local, remote);
     Note winner = order > 0 ? local : remote, loser = order > 0 ? remote : local;
     Note merged = winner.copy();
     List<Note.Revision> revisions = new ArrayList<>(winner.history);
@@ -229,6 +257,12 @@ final class SyncMerge {
           new Note.Revision(lost, loser.passwordChanged > 0 ? loser.passwordChanged : loser.modified));
     revisions.sort(
         (a, b) -> a.when != b.when ? Long.compare(b.when, a.when) : a.value.compareTo(b.value));
+    // A file added on either side survives. Removing one again is easy; losing one is not.
+    Set<String> files = new HashSet<>();
+    for (Note.Attachment a : merged.attachments) files.add(a.id);
+    for (Note.Attachment a : loser.attachments)
+      if (merged.attachments.size() < NoteCodec.MAX_ATTACHMENTS && files.add(a.id))
+        merged.attachments.add(new Note.Attachment(a.id, a.name, a.mime, a.data.clone()));
     String current = merged.field("password");
     Set<String> seen = new HashSet<>();
     merged.history.clear();

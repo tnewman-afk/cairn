@@ -12,12 +12,18 @@ on:
       - 'validation/**'
       - '**/*.md'
   workflow_dispatch:
+    inputs:
+      signed_preview:
+        description: 'Build a retained-key APK in a private draft release (not published)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   validate:
+    if: github.event_name != 'workflow_dispatch' || !inputs.signed_preview
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -44,7 +50,7 @@ jobs:
           echo "CAIRN_SIGNING_KEYSTORE=$RUNNER_TEMP/ci-preview.keystore" >> "$GITHUB_ENV"
       - name: Build the desktop sync peer for the interoperability test
         working-directory: desktop
-        run: cargo build --locked -p cairn-core --example peer
+        run: cargo build --locked -p cairn-core --examples
       - name: Test, lint and build
         run: ./gradlew --no-daemon --max-workers=2 clean testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
       - name: Summarize test and lint results
@@ -72,9 +78,10 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/aapt" dump permissions "$apk" | tee packaged-permissions.txt
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > packaged-manifest.txt
-          # Wi-Fi sync is the only reason for network access: no location, Bluetooth or Wi-Fi state.
+          # Local Wi-Fi and optional bonded-device RFCOMM; no radio scanning or location access.
           grep -q 'android.permission.INTERNET' packaged-permissions.txt
-          ! grep -Eq 'LOCATION|BLUETOOTH|WIFI_STATE|NETWORK_STATE|NEARBY' packaged-permissions.txt
+          grep -q 'android.permission.BLUETOOTH_CONNECT' packaged-permissions.txt
+          ! grep -Eq 'LOCATION|BLUETOOTH_SCAN|BLUETOOTH_ADVERTISE|BLUETOOTH_ADMIN|WIFI_STATE|NETWORK_STATE|NEARBY' packaged-permissions.txt
           ! grep -Eq 'android:(debuggable|testOnly)' packaged-manifest.txt
           sha256sum "$apk" > SHA256SUMS
       - name: Enable emulator acceleration
@@ -120,3 +127,69 @@ jobs:
         run: |
           echo '::warning::Artifact upload failed. Check the upload step for storage quota or service errors; test and build results are reported separately.'
           echo 'Artifact upload failed. Check the upload step for details. Use the retained preview in dist/ for installation.' >> "$GITHUB_STEP_SUMMARY"
+
+  signed-preview:
+    if: github.event_name == 'workflow_dispatch' && inputs.signed_preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Only an explicitly dispatched preview can create a draft delivery. PR/push CI stays read-only.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install pinned Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Build with retained signing identity
+        shell: bash
+        env:
+          CAIRN_KEYSTORE_BASE64: ${{ secrets.CAIRN_KEYSTORE_BASE64 }}
+          CAIRN_SIGNING_STORE_PASSWORD: ${{ secrets.CAIRN_SIGNING_STORE_PASSWORD }}
+          CAIRN_SIGNING_KEY_PASSWORD: ${{ secrets.CAIRN_SIGNING_KEY_PASSWORD }}
+          CAIRN_SIGNING_KEY_ALIAS: ${{ secrets.CAIRN_SIGNING_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          for setting in CAIRN_KEYSTORE_BASE64 CAIRN_SIGNING_STORE_PASSWORD CAIRN_SIGNING_KEY_PASSWORD CAIRN_SIGNING_KEY_ALIAS; do
+            test -n "${!setting}" || { echo "::error::Missing signing secret: $setting"; exit 1; }
+          done
+          export CAIRN_SIGNING_KEYSTORE="$RUNNER_TEMP/cairn-preview.keystore"
+          trap 'rm -f "$CAIRN_SIGNING_KEYSTORE"' EXIT
+          umask 077
+          printf '%s' "$CAIRN_KEYSTORE_BASE64" | base64 --decode > "$CAIRN_SIGNING_KEYSTORE"
+          ./gradlew --no-daemon --max-workers=2 assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk Cairn-preview.apk
+      - name: Verify update certificate and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs Cairn-preview.apk | tee signing-certificate.txt
+          # Retained 0.5.1+ update identity documented in SIGNING.md; never silently change it.
+          grep -qi '38c155249f536851a1a33527eb22955f3ae517b02bce52cb9ca41eab304c7c3b' signing-certificate.txt
+          "$tools/zipalign" -c 4 Cairn-preview.apk
+          "$tools/aapt" dump badging Cairn-preview.apk | head -n 1
+          "$tools/aapt" dump xmltree Cairn-preview.apk AndroidManifest.xml > signed-manifest.txt
+          ! grep -Eq 'android:(debuggable|testOnly)' signed-manifest.txt
+          sha256sum Cairn-preview.apk > SHA256SUMS
+      - name: Save private draft delivery
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="android-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" Cairn-preview.apk SHA256SUMS signing-certificate.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
+            --title 'Cairn signed Android preview' \
+            --notes "Retained-key Android preview from commit $GITHUB_SHA. Private draft for review; not published."
+          echo "Signed Android preview saved as private draft $tag. It has not been published." >> "$GITHUB_STEP_SUMMARY"

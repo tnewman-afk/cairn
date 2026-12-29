@@ -4,7 +4,8 @@
 use crate::codec::{CodecError, In, Out};
 use crate::merge::Hash;
 
-pub const PROTOCOL: u16 = 1;
+/// 2 adds attached files and login-code items; both devices must understand them.
+pub const PROTOCOL: u16 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
@@ -44,6 +45,34 @@ pub enum Msg {
     /// The vault was locked; the connection closes.
     Locked,
     Error(String),
+    /// Which attached files does the other device hold and still need?
+    GetFiles,
+    Files {
+        have: Vec<String>,
+        /// File IDs with the next chunk the sender wants.
+        wanted: Vec<(String, u32)>,
+    },
+    GetChunk {
+        id: String,
+        index: u32,
+    },
+    /// Empty data means the file is no longer available.
+    Chunk {
+        id: String,
+        index: u32,
+        data: Vec<u8>,
+    },
+    PutChunk {
+        id: String,
+        index: u32,
+        data: Vec<u8>,
+    },
+    ChunkStored(bool),
+    /// Both vaults agreed when the responder's was at `version`, except for these records.
+    Synced {
+        version: u64,
+        except: Vec<String>,
+    },
 }
 
 fn ids(o: &mut Out, v: &[String]) -> Result<(), CodecError> {
@@ -62,6 +91,7 @@ fn blobs(o: &mut Out, v: &[Vec<u8>]) {
 }
 
 const MAX_ITEMS: usize = 6000;
+const MAX_FILES: usize = 300_000;
 const MAX_RECORD: usize = crate::crypto::MAX_FILE;
 
 fn read_ids(i: &mut In) -> Result<Vec<String>, CodecError> {
@@ -143,6 +173,40 @@ impl Msg {
                 o.u8(16);
                 o.string(m, 1000)?;
             }
+            Msg::GetFiles => o.u8(17),
+            Msg::Files { have, wanted } => {
+                o.u8(18);
+                ids(&mut o, have)?;
+                o.i32(wanted.len() as i32);
+                for (id, next) in wanted {
+                    o.string(id, 36)?;
+                    o.u32(*next);
+                }
+            }
+            Msg::GetChunk { id, index } => {
+                o.u8(19);
+                o.string(id, 36)?;
+                o.u32(*index);
+            }
+            Msg::Chunk { id, index, data } | Msg::PutChunk { id, index, data } => {
+                o.u8(if matches!(self, Msg::Chunk { .. }) {
+                    20
+                } else {
+                    21
+                });
+                o.string(id, 36)?;
+                o.u32(*index);
+                o.blob(data);
+            }
+            Msg::ChunkStored(ok) => {
+                o.u8(22);
+                o.u8(*ok as u8);
+            }
+            Msg::Synced { version, except } => {
+                o.u8(23);
+                o.i64(*version as i64);
+                ids(&mut o, except)?;
+            }
         }
         Ok(zeroize::Zeroizing::new(o.take()))
     }
@@ -199,6 +263,35 @@ impl Msg {
             14 => Msg::Pong,
             15 => Msg::Locked,
             16 => Msg::Error(i.string(1000)?),
+            17 => Msg::GetFiles,
+            18 => {
+                let n = i.count(MAX_FILES)?;
+                let have = (0..n).map(|_| i.string(36)).collect::<Result<_, _>>()?;
+                let n = i.count(MAX_FILES)?;
+                let wanted = (0..n)
+                    .map(|_| Ok((i.string(36)?, i.u32()?)))
+                    .collect::<Result<_, CodecError>>()?;
+                Msg::Files { have, wanted }
+            }
+            19 => Msg::GetChunk {
+                id: i.string(36)?,
+                index: i.u32()?,
+            },
+            t @ (20 | 21) => {
+                let id = i.string(36)?;
+                let index = i.u32()?;
+                let data = i.blob(MAX_RECORD)?;
+                if t == 20 {
+                    Msg::Chunk { id, index, data }
+                } else {
+                    Msg::PutChunk { id, index, data }
+                }
+            }
+            22 => Msg::ChunkStored(i.u8()? == 1),
+            23 => Msg::Synced {
+                version: i.i64()? as u64,
+                except: read_ids(&mut i)?,
+            },
             _ => return Err(CodecError("Unknown message")),
         };
         i.finish()?;
@@ -233,6 +326,24 @@ mod tests {
                 version: 4,
             },
             Msg::Error("x".into()),
+            Msg::Files {
+                have: vec![crate::note::new_id()],
+                wanted: vec![(crate::note::new_id(), 7)],
+            },
+            Msg::GetChunk {
+                id: crate::note::new_id(),
+                index: 4,
+            },
+            Msg::PutChunk {
+                id: crate::note::new_id(),
+                index: 4,
+                data: vec![1, 2, 3],
+            },
+            Msg::ChunkStored(true),
+            Msg::Synced {
+                version: 8,
+                except: vec![crate::note::new_id()],
+            },
         ];
         for m in all {
             assert_eq!(Msg::decode(&m.encode().unwrap()).unwrap(), m);
