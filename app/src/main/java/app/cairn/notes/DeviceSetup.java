@@ -79,7 +79,7 @@ final class DeviceSetup implements SetupTransfer.Listener {
                 + " device. Enter its transfer address below, or use Bluetooth. You will keep the"
                 + " existing vault password.",
             15,
-            MainActivity.INK));
+            Palette.INK));
     EditText address = h.input("192.168.1.20:47813", false, 80);
     address.setSingleLine(true);
     panel.addView(address);
@@ -278,14 +278,14 @@ final class DeviceSetup implements SetupTransfer.Listener {
                   + " expires after two minutes.\n\n"
                   + addresses,
               15,
-              MainActivity.INK));
+              Palette.INK));
       if (!withBluetooth) h.fullButton(panel, "Also allow Bluetooth", false, () -> offer(true));
       else
         panel.addView(
             h.text(
                 "Bluetooth is ready. Pair both devices in system settings first.",
                 14,
-                MainActivity.MUTED));
+                Palette.MUTED));
       h.secureDialog(
           new AlertDialog.Builder(h)
               .setTitle("Set up another device")

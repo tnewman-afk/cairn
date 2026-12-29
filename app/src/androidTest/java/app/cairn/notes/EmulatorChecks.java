@@ -530,6 +530,12 @@ public final class EmulatorChecks extends Instrumentation {
     return out;
   }
 
+  /** The view a touch here would activate: the nearest clickable one around it. */
+  private static View control(View v) {
+    while (v != null && !v.isClickable()) v = v.getParent() instanceof View ? (View) v.getParent() : null;
+    return v;
+  }
+
   private void click(String text) throws Exception {
     main(
         () -> {
@@ -538,15 +544,11 @@ public final class EmulatorChecks extends Instrumentation {
                   .filter(
                       v -> (v instanceof TextView && text.contentEquals(((TextView) v).getText()))
                         || (v instanceof ImageButton && text.equals(v.getContentDescription())))
-                  .filter(
-                      v ->
-                          v.isClickable()
-                              || v.getParent() instanceof View
-                                  && ((View) v.getParent()).isClickable())
+                  .filter(v -> control(v) != null)
                   .findFirst()
                   .orElseThrow(
                       () -> new AssertionError("Missing control: " + text));
-          View target = found.isClickable() ? found : (View) found.getParent();
+          View target = control(found);
           if (!target.performClick()) throw new AssertionError("Not clickable: " + text);
         });
     waitForIdleSync();

@@ -1,5 +1,7 @@
 package app.cairn.notes;
 
+import static app.cairn.notes.Palette.*;
+
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
@@ -18,15 +20,9 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
-  static final int PAPER = 0xfff5f3ec,
-      INK = 0xff222b25,
-      GREEN = 0xff245c43,
-      MUTED = 0xff686e65,
-      LINE = 0xffdcded2,
-      WHITE = 0xfffffef9,
-      RED = 0xff963c32;
   private static final int OPEN_FILE = 11, SAVE_FILE = 12, SCAN = 13;
   private static final long IDLE_MS = 60_000;
+  static final int[] AUTO_LOCK = {30, 60, 120, 300, 600};
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private VaultStore store;
@@ -41,7 +37,12 @@ public class MainActivity extends Activity {
 
   private BiometricUnlock biometrics;
   private SensitiveClipboard clipboard;
-  private boolean managerMode, clipboardWarned;
+  private boolean managerMode;
+  Feedback feedback;
+  FileTasks tasks;
+  /** Attached files, encrypted beside the vault. */
+  FileVault files;
+  private List<FileVault.Ref> exportRefs = Collections.emptyList();
   private final NavigationHistory navigation = new NavigationHistory();
   private android.window.OnBackInvokedCallback systemBack;
   private int externalRequest = -1;
@@ -86,10 +87,15 @@ public class MainActivity extends Activity {
 
   @Override
   public void onCreate(Bundle state) {
+    Palette.apply(this);
     super.onCreate(null);
+    Palette.window(this);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     if (Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
     store = new VaultStore(this);
+    files = new FileVault(new File(getNoBackupFilesDir(), "files"));
+    feedback = new Feedback(this);
+    tasks = new FileTasks(this);
     suite = new PasswordSuite(this);
     phoneSync = new PhoneSync(this);
     deviceSetup = new DeviceSetup(this);
@@ -226,8 +232,10 @@ public class MainActivity extends Activity {
     phoneSync.stop();
     if (deviceSetup != null) deviceSetup.stop();
     suite.destroy();
+    tasks.destroy();
+    feedback.clear();
     biometrics.cancel();
-    clipboard.clear();
+    if (!(this instanceof AutofillActivity)) clipboard.clear();
     unregisterReceiver(screenOff);
     handler.removeCallbacksAndMessages(null);
     worker.shutdownNow();
@@ -272,7 +280,22 @@ public class MainActivity extends Activity {
 
   private void armLock() {
     handler.removeCallbacks(idleLock);
-    if (key != null && resumed) handler.postDelayed(idleLock, IDLE_MS);
+    if (key != null && resumed) handler.postDelayed(idleLock, autoLock(this) * 1000L);
+  }
+
+  /** Work the person started counts as activity. */
+  void stayAwake() {
+    armLock();
+  }
+
+  static int autoLock(Context c) {
+    return Palette.preferences(c).getInt("auto_lock", 60);
+  }
+
+  /** For example "2 minutes". */
+  static String duration(int seconds) {
+    if (seconds < 60) return seconds + " seconds";
+    return seconds / 60 + (seconds == 60 ? " minute" : " minutes");
   }
 
   int dp(float n) {
@@ -378,6 +401,11 @@ public class MainActivity extends Activity {
             ? AppNavigation.mount(this, root, selectedDestination())
             : root;
     setContentView(windowRoot);
+    feedback.pageChanged();
+    if (key != null && resumed && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+      root.setAlpha(0);
+      root.animate().alpha(1).setDuration(130).start();
+    }
   }
 
   void scrollPage() {
@@ -409,9 +437,9 @@ public class MainActivity extends Activity {
   android.graphics.drawable.Drawable controlBackground(int fill, int border) {
     android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
     states.addState(new int[] {android.R.attr.state_pressed},
-        shape(fill == GREEN ? 0xff173f2e : 0xffd5e7da, GREEN, 14));
+        shape(fill == FILL ? (dark ? 0xff3d8c68 : 0xff173f2e) : PRESS, fill == FILL ? 0 : GREEN, 14));
     GradientDrawable focused = shape(fill, GREEN, 14);
-    focused.setStroke(dp(3), fill == GREEN ? 0xff83c6a2 : GREEN);
+    focused.setStroke(dp(3), fill == FILL ? 0xff83c6a2 : GREEN);
     states.addState(new int[] {android.R.attr.state_focused}, focused);
     states.addState(new int[] {}, shape(fill, border, 14));
     return states;
@@ -422,9 +450,9 @@ public class MainActivity extends Activity {
     b.setText(label);
     b.setAllCaps(false);
     b.setTextSize(15);
-    b.setTextColor(primary ? WHITE : GREEN);
+    b.setTextColor(primary ? ON_FILL : GREEN);
     b.setTypeface(null, Typeface.BOLD);
-    b.setBackground(controlBackground(primary ? GREEN : PAPER, primary ? 0 : LINE));
+    b.setBackground(controlBackground(primary ? FILL : PAPER, primary ? 0 : LINE));
     UiStyle.flatControl(b);
     b.setMinHeight(dp(52));
     b.setPadding(dp(18), dp(8), dp(18), dp(8));
@@ -496,6 +524,7 @@ public class MainActivity extends Activity {
             : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
     if (password) {
       e.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+      e.setTypeface(Typeface.DEFAULT);
     }
     e.setImeOptions(
         EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -627,7 +656,7 @@ public class MainActivity extends Activity {
   void copyNote(CharSequence title, CharSequence body) {
     String value = body.length() == 0 ? title.toString() : body.toString();
     if (value.isEmpty()) {
-      Toast.makeText(this, "Write something to copy first.", Toast.LENGTH_SHORT).show();
+      feedback.show("Write something to copy first.", null, null);
     } else copySecret(value);
   }
 
@@ -692,6 +721,11 @@ public class MainActivity extends Activity {
             .create());
   }
 
+  private void gate(int icon, String title, String detail, Runnable run) {
+    LinearLayout row = actionRow(page, title, detail, run);
+    row.addView(Symbols.badge(this, icon, Palette.tile("all")), 0);
+  }
+
   private void showGate() {
     startPage();
     scrollPage();
@@ -702,24 +736,24 @@ public class MainActivity extends Activity {
       gap(page, 18);
       page.addView(
           text(
-              "Already use Cairn on another device? Bring your vault here and keep the same"
-                  + " password. No separate vault is needed.",
-              16,
+              "Passwords, login codes, notes and files, encrypted on this phone and nowhere else."
+                  + " No account, no server.",
+              17,
               MUTED));
-      gap(page, 22);
-      fullButton(page, "Use an existing vault", true, () -> deviceSetup.receive());
+      gap(page, 24);
       fullButton(
           page,
           "Create a new vault",
-          false,
+          true,
           () -> {
             createChosen = true;
             showGate();
           });
-      gap(page, 18);
-      fullButton(page, "Open encrypted backup", false, this::openImport);
-      fullButton(page, "Scan transfer codes", false, this::scan);
-      fullButton(page, "Passkeys", false, this::passkeys);
+      sectionLabel(page, "ALREADY USE CAIRN?");
+      gate(R.drawable.ic_device, "Use an existing vault", "Copy it from your other phone or computer", () -> deviceSetup.receive());
+      gate(R.drawable.ic_attach, "Open encrypted backup", "Restore a .cairn file", this::openImport);
+      gate(R.drawable.ic_qr, "Scan transfer codes", "From your old phone's screen", this::scan);
+      gate(R.drawable.ic_key, "Passkeys", "Restore a .cairnkeys file", this::passkeys);
       return;
     }
     TextView label =
@@ -808,6 +842,7 @@ public class MainActivity extends Activity {
     gap(page, 24);
     if (existing && biometricEnabled())
       fullButton(page, "Unlock with biometrics", false, () -> unlockWithBiometrics(false));
+    if (resumed && !busy && (existing && !biometricEnabled() || importing)) focusKeyboard(password);
     if (creating) fullButton(page, "Back to setup", false, this::onBackPressed);
     if (importing)
       fullButton(
@@ -827,7 +862,7 @@ public class MainActivity extends Activity {
         text(
             creating
                 ? "Keep your password somewhere safe. Losing it means losing access to your notes."
-                : "Cairn locks when you leave the app or after one minute of inactivity.",
+                : "Cairn locks when you leave the app or after " + duration(autoLock(this)) + " without a touch.",
             13,
             MUTED));
     gap(page, 24);
@@ -953,6 +988,8 @@ public class MainActivity extends Activity {
     phoneSync.stop();
     if (deviceSetup != null) deviceSetup.stop();
     suite.onLock();
+    tasks.cancel();
+    feedback.clear();
     navigation.clear();
     noteQuery = "";
     pinnedOnly = alphabetical = false;
@@ -1031,7 +1068,16 @@ public class MainActivity extends Activity {
 
   /** Redraws the current screen with records sync just changed, unless an editor is open. */
   void refreshAfterSync() {
-    if (editing != null || suite.editingId() != null || !resumed) return;
+    if (key == null || editing != null || suite.editingId() != null || !resumed) return;
+    if (activeDialog != null && activeDialog.isShowing()) return;
+    if (noteScroll != null) {
+      renderNotes(noteQuery);
+      return;
+    }
+    if (suite.refreshList()) return;
+    NavigationHistory.Entry now = navigation.current(suite.navigationContext());
+    // The sync page updates itself.
+    if (now != null && Arrays.asList("sync", "security", "transfer", "generator", "tools").contains(now.page)) return;
     restoreScreen(navigation.current(suite.navigationContext()));
   }
 
@@ -1096,7 +1142,7 @@ public class MainActivity extends Activity {
       showNotes();
     });
     pinFilter.setSelected(pinnedOnly);
-    pinFilter.setBackground(controlBackground(pinnedOnly ? 0xffdcecdf : 0, 0));
+    pinFilter.setBackground(controlBackground(pinnedOnly ? TINT : 0, 0));
     Symbols.leading(this, pinFilter, R.drawable.ic_pin, 17);
     pinFilter.setContentDescription(pinnedOnly ? "Show all notes" : "Show pinned notes only");
     tools.addView(pinFilter);
@@ -1260,6 +1306,7 @@ public class MainActivity extends Activity {
                       dirty = false;
                       hideKeyboard();
                       showNotes();
+                      suite.offerUndo(note.id, "Note moved to Trash");
                     } catch (Exception e) {
                       note.trashedAt = 0;
                       notice("Could not delete", "Check free storage and try again.");
@@ -1280,7 +1327,7 @@ public class MainActivity extends Activity {
       }
     });
     pin.setSelected(note.pinned);
-    if (note.pinned) pin.setBackground(controlBackground(0xffdcecdf, 0));
+    if (note.pinned) pin.setBackground(controlBackground(TINT, 0));
     Button typeSize = compact("Aa", () -> {
       readingSize = readingSize == 18 ? 21 : readingSize == 21 ? 24 : 18;
       body.setTextSize(readingSize);
@@ -1303,8 +1350,8 @@ public class MainActivity extends Activity {
         navigateBack();
       }
     });
-    done.setTextColor(WHITE);
-    done.setBackground(controlBackground(GREEN, 0));
+    done.setTextColor(ON_FILL);
+    done.setBackground(controlBackground(FILL, 0));
     toolbar.addView(done);
     toolbar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
     toolbar.addView(copy);
@@ -1382,39 +1429,52 @@ public class MainActivity extends Activity {
     startPage();
     scrollPage();
     pageHeading(page, "Backup & transfer");
-    actionRow(page, "Passkeys", "Back up separately or restore a .cairnkeys file", this::passkeys);
+    long last = Palette.preferences(this).getLong("last_backup", 0);
+    long days = (System.currentTimeMillis() - last) / 86_400_000L;
     page.addView(
         text(
-            "On the new phone, open Cairn and choose Scan transfer codes. Keep both phones close,"
-                + " then enter your current notebook password on the new phone.",
+            last == 0
+                ? "No backup has been saved from this phone yet. There is no password reset and no"
+                    + " cloud copy, so keep one."
+                : "Last backup saved "
+                    + (days == 0 ? "today" : days == 1 ? "yesterday" : days + " days ago")
+                    + ".",
             16,
-            MUTED));
-    gap(page, 28);
-    fullButton(page, "Show transfer codes", true, this::showQr);
-    fullButton(page, "Save encrypted backup", false, this::exportBackup);
-    gap(page, 20);
-    line(page);
-    gap(page, 20);
+            last == 0 || days > 30 ? AMBER : MUTED));
+    gap(page, 14);
+    List<FileVault.Ref> refs = FileVault.refs(notes);
+    long size = 0;
+    for (FileVault.Ref r : refs) size += r.size;
+    fullButton(page, "Save encrypted backup", true, this::exportBackup);
     page.addView(
         text(
-            "Transfer codes contain encrypted notes. Someone who records them can keep a copy and"
-                + " try to guess your password. Use a long, unique password and transfer somewhere"
-                + " private.",
+            refs.isEmpty()
+                ? "One encrypted .cairn file with everything in your vault. It opens with your"
+                    + " current master password."
+                : "One encrypted .cairn file with everything in your vault, including "
+                    + refs.size()
+                    + (refs.size() == 1 ? " attached file (" : " attached files (")
+                    + FileVault.readable(size)
+                    + "). It opens with your current master password.",
             14,
             MUTED));
-    gap(page, 18);
+    sectionLabel(page, "MOVE TO ANOTHER PHONE");
     page.addView(
         text(
-            "For larger notebooks, save a .cairn file to local storage and move it by USB or memory"
-                + " card. On a fresh install, choose Open encrypted backup. The original password"
-                + " is required.",
+            "On the new phone, open Cairn and choose Scan transfer codes, then enter your current"
+                + " password there."
+                + (refs.isEmpty() ? "" : " Attached files are too large for codes. Use a backup file or sync for those."),
             14,
             MUTED));
-    gap(page, 18);
+    gap(page, 10);
+    fullButton(page, "Show transfer codes", false, this::showQr);
+    actionRow(page, "Passkeys", "Back up separately or restore a .cairnkeys file", this::passkeys);
+    gap(page, 12);
     page.addView(
         text(
-            "Choose a local destination in Android’s file picker. Other file-provider apps may"
-                + " upload files using their own connection.",
+            "Backups and codes are encrypted, but anyone who copies them can keep guessing your"
+                + " password. Use a long, unique one, and prefer local storage in Android’s file"
+                + " picker: other file apps may upload what you save.",
             13,
             MUTED));
     gap(page, 18);
@@ -1519,6 +1579,7 @@ public class MainActivity extends Activity {
   private void exportBackup() {
     try {
       exportBytes = store.read();
+      exportRefs = FileVault.refs(notes);
       Intent intent =
           new Intent(Intent.ACTION_CREATE_DOCUMENT)
               .setType("application/octet-stream")
@@ -1565,28 +1626,63 @@ public class MainActivity extends Activity {
       byte[] snapshot = exportBytes;
       exportBytes = null;
       if (result != RESULT_OK || data == null || data.getData() == null || snapshot == null) return;
-      try (OutputStream out = getContentResolver().openOutputStream(data.getData(), "wt")) {
-        if (out == null) throw new IOException();
-        out.write(snapshot);
-        out.flush();
-        notice(
-            "Backup saved",
-            "The file is encrypted. Keep the password you used when you made this backup.");
-      } catch (Exception e) {
-        notice(
-            "Backup failed",
-            "The destination may contain an incomplete file. Try again before relying on it.");
-      }
+      List<FileVault.Ref> refs = exportRefs;
+      exportRefs = Collections.emptyList();
+      android.net.Uri to = data.getData();
+      int[] missing = {0};
+      tasks.run(
+          "Saving encrypted copy",
+          BackupBundle.size(snapshot, refs, files),
+          progress -> {
+            try (OutputStream out = getContentResolver().openOutputStream(to, "wt")) {
+              if (out == null) throw new IOException();
+              missing[0] = BackupBundle.write(out, snapshot, refs, files, progress);
+            }
+          },
+          () -> {
+            Feedback.confirm(windowRoot);
+            Palette.preferences(this).edit().putLong("last_backup", System.currentTimeMillis()).apply();
+            notice(
+                "Backup saved",
+                "The file is encrypted. Keep the password you used when you made this backup."
+                    + (missing[0] == 0
+                        ? ""
+                        : "\n\n" + missing[0] + (missing[0] == 1 ? " attached file is" : " attached files are")
+                            + " not on this phone yet and could not be included. Sync first, then"
+                            + " back up again."));
+          },
+          e -> {
+            Feedback.reject(windowRoot);
+            notice(
+                "Backup failed",
+                FileTasks.explain(e)
+                    + " The destination may contain an incomplete file. Do not rely on it.");
+          });
       return;
     }
     if (store.exists()) return;
     try {
       if (request == OPEN_FILE && result == RESULT_OK && data != null && data.getData() != null) {
-        try (InputStream in = getContentResolver().openInputStream(data.getData())) {
-          if (in == null) throw new IOException();
-          importBytes = VaultStore.readBounded(in);
-        }
-        showGate();
+        android.net.Uri from = data.getData();
+        byte[][] read = {null};
+        tasks.run(
+            "Reading backup",
+            0,
+            progress -> {
+              try (InputStream in = getContentResolver().openInputStream(from)) {
+                if (in == null) throw new IOException();
+                read[0] = BackupBundle.read(in, files, progress);
+              }
+            },
+            () -> {
+              if (store.exists()) return;
+              importBytes = read[0];
+              showGate();
+            },
+            e ->
+                notice(
+                    "Could not read backup",
+                    "Choose a complete Cairn backup file or scan the transfer codes again."));
       } else if (request == SCAN) {
         File pending = new File(getNoBackupFilesDir(), "scan.pending");
         try {
@@ -1637,10 +1733,26 @@ public class MainActivity extends Activity {
 
   protected void afterUnlock() {
     navigation.clear();
+    sweepFiles();
     if (getPreferences(MODE_PRIVATE).getBoolean("open_password_manager", false)) suite.show();
     else showNotes();
     suite.resumePending();
     phoneSync.start();
+  }
+
+  /** Deletes files whose records are gone. Only safe with the whole vault open and no import. */
+  private void sweepFiles() {
+    List<Note> references = new ArrayList<>();
+    for (Note n : notes) {
+      Note r = new Note();
+      r.attachments.addAll(n.attachments);
+      references.add(r);
+    }
+    int ticket = generation;
+    tasks.first(
+        () -> {
+          if (ticket == generation) files.sweep(references);
+        });
   }
 
   void visit(String page, String id) {
@@ -1737,6 +1849,15 @@ public class MainActivity extends Activity {
     managerMode = true;
   }
 
+  /** Leaves the page of an item that was just deleted, going back to the list it came from. */
+  void leaveDeleted(Runnable otherwise) {
+    NavigationHistory.Entry target = navigation.back();
+    while (target != null && Arrays.asList("details", "item-editor", "history", "file").contains(target.page))
+      target = navigation.back();
+    if (target != null) restoreScreen(target);
+    else otherwise.run();
+  }
+
   void returnHome() {
     navigateBack();
   }
@@ -1755,6 +1876,13 @@ public class MainActivity extends Activity {
     if (Arrays.asList("tools", "health", "due-dates", "transfer", "generator")
         .contains(current.page)) return "Tools";
     return current.section.equals("authenticator") ? "Codes" : "Vault";
+  }
+
+  void openSync() {
+    if (suite.confirmPasswordBeforeLeaving(this::openSync)) return;
+    if (key == null || !saveEditor() || !suite.flush()) return;
+    hideKeyboard();
+    phoneSync.show();
   }
 
   void openDestination(String destination) {
@@ -1808,6 +1936,10 @@ public class MainActivity extends Activity {
         }
       }
       if (code == KeyEvent.KEYCODE_S && editing != null) { saveEditor(); return true; }
+      if (code == KeyEvent.KEYCODE_N) {
+        View add = root.findViewWithTag("add");
+        if (add != null) return add.performClick();
+      }
     }
     return super.onKeyShortcut(code, event);
   }
@@ -1822,7 +1954,7 @@ public class MainActivity extends Activity {
   void searchRow(LinearLayout parent, EditText search) {
     search.setTag("local-search");
     Symbols.leading(this, search, R.drawable.ic_search, 20);
-    search.setBackground(controlBackground(0xffe8ece5, 0));
+    search.setBackground(controlBackground(FIELD, 0));
     search.setTextSize(16);
     search.setPadding(dp(14), dp(11), dp(12), dp(11));
     search.setMinimumHeight(dp(50));
@@ -1859,6 +1991,7 @@ public class MainActivity extends Activity {
   }
 
   void headerActions(LinearLayout header, boolean settings) {
+    if (key != null && !(this instanceof AutofillActivity)) phoneSync.addIndicator(header);
     if (settings) header.addView(Symbols.action(this, R.drawable.ic_settings, "Settings",
         () -> openDestination("Settings")));
     header.addView(Symbols.action(this, R.drawable.ic_lock, "Lock", this::lockNow));
@@ -1891,6 +2024,7 @@ public class MainActivity extends Activity {
     row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
     ImageView arrow = new ImageView(this);
     arrow.setImageResource(R.drawable.ic_right);
+    arrow.setColorFilter(MUTED);
     arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     row.addView(arrow);
     row.setFocusable(true);
@@ -1923,39 +2057,49 @@ public class MainActivity extends Activity {
   private void putOnClipboard(String value) {
     try {
       clipboard.copy(value);
-      if (Build.VERSION.SDK_INT < 33)
-        Toast.makeText(this, "Copied. Clears in 30 seconds if possible.", Toast.LENGTH_SHORT).show();
+      Feedback.confirm(windowRoot);
+      feedback.show("Copied. Clears in 30 seconds.", null, null);
     } catch (RuntimeException unavailable) {
       notice("Could not copy", "The clipboard is unavailable. Try again.");
     }
   }
 
+  /** Copies without a message of its own, for a screen that is about to close. */
+  void copyQuietly(String value) {
+    try {
+      clipboard.copy(value);
+    } catch (RuntimeException unavailable) {
+      // Filling the login matters more than copying its code.
+    }
+  }
+
   void copySecret(String value) {
     if (key == null || value.isEmpty()) return;
-    if (clipboardWarned) {
+    if (Palette.preferences(this).getBoolean("copy_explained", false)) {
       putOnClipboard(value);
       return;
     }
     secureDialog(
         new AlertDialog.Builder(this)
-            .setTitle("Copy to clipboard?")
+            .setTitle("About copying")
             .setMessage(
-                "Other apps and keyboards can access clipboard data under Android’s rules. Cairn"
-                    + " tries to clear its own copy after 30 seconds while its process is alive.")
+                "Your keyboard and the app you paste into can read what you copy. Cairn marks it"
+                    + " as sensitive and clears it after 30 seconds. You will only see this once.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton(
                 "Copy",
                 (d, w) -> {
                   if (key != null) {
-                    clipboardWarned = true;
+                    Palette.preferences(this).edit().putBoolean("copy_explained", true).apply();
                     putOnClipboard(value);
                   }
                 })
             .create());
   }
 
-  void showEncryptedTransfer(byte[] encrypted, String name) {
+  void showEncryptedTransfer(byte[] encrypted, List<FileVault.Ref> refs, String name) {
     exportBytes = encrypted;
+    exportRefs = refs;
     try {
       launchVaultActivity(
           new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -1969,14 +2113,45 @@ public class MainActivity extends Activity {
     }
   }
 
+  /** A settings row with its current value, opening a short list of choices. */
+  private void choiceRow(String label, String value, String title, String[] names, int selected, java.util.function.IntConsumer chosen) {
+    actionRow(
+        page,
+        label,
+        value,
+        () ->
+            secureDialog(
+                new AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setSingleChoiceItems(
+                        names,
+                        selected,
+                        (dialog, which) -> {
+                          dialog.dismiss();
+                          Feedback.tick(windowRoot);
+                          chosen.accept(which);
+                        })
+                    .setNegativeButton("Cancel", null)
+                    .create()));
+  }
+
   void showSecurity() {
     if (key == null) return;
     visit("security", "");
     startPage();
     scrollPage();
     appHeader(page, "Settings", "");
-    actionRow(page, "Passkeys", "Sign-in provider and encrypted backup", this::passkeys);
-    sectionLabel(page, "PREFERENCES");
+    sectionLabel(page, "SYNC");
+    phoneSync.settingsRow(page);
+    sectionLabel(page, "APPEARANCE");
+    int mode = Palette.mode(this);
+    choiceRow("Theme", MODE_NAMES[mode], "Theme", MODE_NAMES, mode, which -> {
+      if (which == mode) return;
+      Palette.preferences(this).edit().putString("theme", MODES[which]).apply();
+      // Stay unlocked through the redraw when the person allows that at all.
+      if (SessionGrace.seconds(this) > 0) SessionGrace.remember(this, key, salt);
+      recreate();
+    });
     boolean openManager = getPreferences(MODE_PRIVATE).getBoolean("open_password_manager", false);
     actionRow(
         page,
@@ -1999,46 +2174,18 @@ public class MainActivity extends Activity {
                         })
                     .setNegativeButton("Cancel", null)
                     .create()));
-    int grace = SessionGrace.seconds(this);
-    actionRow(
-        page,
-        "Stay unlocked: " + (grace == 0 ? "Off" : grace + " seconds"),
-        "After you authenticate, reopen without a prompt. Ends on screen-off or phone lock",
-        () -> {
-          String[] labels = new String[SessionGrace.CHOICES.length];
-          int selected = 0;
-          for (int i = 0; i < labels.length; i++) {
-            int sec = SessionGrace.CHOICES[i];
-            labels[i] = sec == 0 ? "Off" : sec + " seconds";
-            if (sec == grace) selected = i;
-          }
-          secureDialog(
-              new AlertDialog.Builder(this)
-                  .setTitle("Stay unlocked after authenticating")
-                  .setSingleChoiceItems(
-                      labels,
-                      selected,
-                      (dialog, which) -> {
-                        SessionGrace.setSeconds(this, SessionGrace.CHOICES[which]);
-                        if (SessionGrace.CHOICES[which] > 0) SessionGrace.remember(this, key, salt);
-                        dialog.dismiss();
-                        showSecurity();
-                      })
-                  .setNegativeButton("Cancel", null)
-                  .create());
-        });
-    sectionLabel(page, "SYNC");
-    actionRow(
-        page,
-        "Sync with computer",
-        "Wi-Fi sync and optional Bluetooth for Windows",
-        phoneSync::show);
+    boolean buzz = Feedback.vibrates(this);
+    actionRow(page, "Vibration feedback: " + (buzz ? "On" : "Off"), "A short tap when you copy, save or scan", () -> {
+      Palette.preferences(this).edit().putBoolean("haptics", !buzz).apply();
+      Feedback.confirm(windowRoot);
+      showSecurity();
+    });
     sectionLabel(page, "SECURITY");
     boolean enabled = biometrics.enabled(salt);
     actionRow(
         page,
         enabled ? "Disable biometric unlock" : "Enable biometric unlock",
-        "Use an enrolled strong fingerprint or face",
+        enabled ? "On. Uses your fingerprint or face" : "Use an enrolled strong fingerprint or face",
         () -> {
           if (enabled) {
             biometrics.disable();
@@ -2050,21 +2197,49 @@ public class MainActivity extends Activity {
                     + " required. Your master password still works.");
           else verifyMaster("Enable biometric unlock", this::enrollBiometrics);
         });
+    String[] locks = new String[AUTO_LOCK.length];
+    int current = 0;
+    for (int i = 0; i < locks.length; i++) {
+      locks[i] = duration(AUTO_LOCK[i]);
+      if (AUTO_LOCK[i] == autoLock(this)) current = i;
+    }
+    choiceRow("Lock when idle", "After " + locks[current], "Lock when idle", locks, current, which -> {
+      Palette.preferences(this).edit().putInt("auto_lock", AUTO_LOCK[which]).apply();
+      armLock();
+      showSecurity();
+    });
+    int grace = SessionGrace.seconds(this);
+    String[] waits = new String[SessionGrace.CHOICES.length];
+    int wait = 0;
+    for (int i = 0; i < waits.length; i++) {
+      int sec = SessionGrace.CHOICES[i];
+      waits[i] = sec == 0 ? "Lock straight away" : sec + " seconds";
+      if (sec == grace) wait = i;
+    }
+    choiceRow(
+        "Lock when you leave",
+        grace == 0 ? "Straight away" : "Reopens without a prompt for " + grace + " seconds",
+        "Lock when you leave Cairn",
+        waits,
+        wait,
+        which -> {
+          SessionGrace.setSeconds(this, SessionGrace.CHOICES[which]);
+          if (SessionGrace.CHOICES[which] > 0) SessionGrace.remember(this, key, salt);
+          showSecurity();
+        });
     actionRow(
         page,
         "Change master password",
         "Verify your current password first",
         () -> verifyMaster("Verify master password", this::askNewPassword));
+    actionRow(page, "Passkeys", "Sign-in provider and encrypted backup", this::passkeys);
+    sectionLabel(page, "YOUR DATA");
+    actionRow(page, "Backup & transfer", "Save an encrypted copy or move to another phone", this::showTransfer);
+    sectionLabel(page, "ABOUT CAIRN");
     actionRow(page, "Keyboard shortcuts", "Navigation, search and editing",
         () -> notice("Keyboard shortcuts",
             "Ctrl+1–5   Switch pages\nCtrl+L   Lock\nCtrl+B   Toggle vault sections\n"
-            + "Ctrl+F   Search the list\nCtrl+S   Save the open note\nCtrl+C   Copy selection"));
-    sectionLabel(page, "ABOUT CAIRN");
-    try {
-      page.addView(text("Version " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName, 14, MUTED));
-    } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
-      // The installed package normally supplies the version.
-    }
+            + "Ctrl+N   Add an item\nCtrl+F   Search the list\nCtrl+S   Save the open note\nCtrl+C   Copy selection"));
     actionRow(
         page,
         "Open-source licences",
@@ -2089,22 +2264,28 @@ public class MainActivity extends Activity {
             notice("Licences unavailable", "See THIRD_PARTY_NOTICES.md in the source repository.");
           }
         });
-    gap(page, 18);
+    gap(page, 14);
+    try {
+      page.addView(text("Version " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName, 14, MUTED));
+    } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+      // The installed package normally supplies the version.
+    }
+    gap(page, 8);
     page.addView(
         text(
-            "Encrypted on this device. No account or server. Wi-Fi sync, when you pair a computer,"
-                + " only talks to that computer on your local network. "
-                + "Cairn locks when you leave, on screen-off and after one idle minute. "
-                + "File pickers and scanning keep your session for up to one minute.",
+            "Everything is encrypted on this phone. There is no account and no server. Sync talks"
+                + " only to devices you pair, over your own network, Bluetooth or a cable. Cairn"
+                + " locks when you leave, when the screen turns off and when idle.",
             13,
             MUTED));
-    gap(page, 12);
+    gap(page, 10);
     page.addView(
         text(
-            "Keep a tested encrypted backup. There is no master-password reset. "
-                + "This development preview has not had an independent security audit.",
-            12,
+            "There is no master-password reset, so keep a tested encrypted backup. This preview has"
+                + " not had an independent security audit.",
+            13,
             MUTED));
+    gap(page, 18);
   }
 
   private boolean biometricEnabled() {

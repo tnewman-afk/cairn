@@ -1,8 +1,10 @@
 package app.cairn.notes;
 
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.view.*;
 import android.widget.*;
+import java.util.Locale;
 
 /** Shared line icons. Decorative badges never become an extra accessibility stop. */
 final class Symbols {
@@ -11,6 +13,7 @@ final class Symbols {
   static ImageButton action(MainActivity h, int icon, String description, Runnable click) {
     ImageButton b = new ImageButton(h);
     b.setImageResource(icon);
+    b.setColorFilter(Palette.GREEN);
     b.setContentDescription(description);
     b.setTooltipText(description);
     b.setMinimumWidth(h.dp(48));
@@ -23,35 +26,77 @@ final class Symbols {
   }
 
   static void leading(MainActivity h, TextView field, int res, int size) {
-    Drawable icon = h.getDrawable(res);
+    Drawable icon = tinted(h, res, Palette.GREEN);
     icon.setBounds(0, 0, h.dp(size), h.dp(size));
     field.setCompoundDrawablesRelative(icon, null, null, null);
     field.setCompoundDrawablePadding(h.dp(9));
   }
 
-  static ImageView badge(MainActivity h, String kind) {
-    int colour = 0xff225840, fill = 0xffe3eee4, res;
-    switch (kind) {
-      case "login": res = R.drawable.ic_login; break;
-      case "folder": res = R.drawable.ic_folder; fill = 0xfff6ecd4; colour = 0xff855920; break;
-      case "card": res = R.drawable.ic_card; fill = 0xffe2edf6; colour = 0xff275574; break;
-      case "identity": res = R.drawable.ic_identity; fill = 0xffefe7f5; colour = 0xff68458a; break;
-      case "document": res = R.drawable.ic_document; fill = 0xfff7e8dc; colour = 0xff914721; break;
-      case "note": res = R.drawable.ic_note; fill = 0xffdbefec; colour = 0xff16645b; break;
-      case "custom": res = R.drawable.ic_custom; fill = 0xffe8eaf3; colour = 0xff485182; break;
-      case "favourites": res = R.drawable.ic_favourites; fill = 0xfff9edcf; colour = 0xff85500c; break;
-      case "trash": res = R.drawable.ic_trash; fill = 0xfff8e5df; colour = MainActivity.RED; break;
-      default: res = R.drawable.ic_all;
-    }
+  static Drawable tinted(MainActivity h, int res, int colour) {
+    Drawable icon = h.getDrawable(res).mutate();
+    icon.setTint(colour);
+    return icon;
+  }
+
+  /** A small, silent icon. The row it sits in describes its meaning. */
+  static ImageView mark(MainActivity h, int res, int colour, int size) {
     ImageView view = new ImageView(h);
-    view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-    view.setBackground(h.shape(fill, 0, 13));
     view.setImageResource(res);
     view.setColorFilter(colour);
+    view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    view.setLayoutParams(new LinearLayout.LayoutParams(h.dp(size), h.dp(size)));
+    return view;
+  }
+
+  static int icon(String kind) {
+    switch (kind) {
+      case "login": return R.drawable.ic_login;
+      case "folder": return R.drawable.ic_folder;
+      case "card": return R.drawable.ic_card;
+      case "identity": return R.drawable.ic_identity;
+      case "document": return R.drawable.ic_document;
+      case "note": return R.drawable.ic_note;
+      case "custom": return R.drawable.ic_custom;
+      case "favourites": return R.drawable.ic_favourites;
+      case "authenticator": return R.drawable.ic_code;
+      case "trash": return R.drawable.ic_trash;
+      default: return R.drawable.ic_all;
+    }
+  }
+
+  static ImageView badge(MainActivity h, String kind) {
+    return badge(h, icon(kind), Palette.tile(kind));
+  }
+
+  static ImageView badge(MainActivity h, int res, int[] tile) {
+    ImageView view = mark(h, res, tile[1], 40);
+    view.setBackground(h.shape(tile[0], 0, 13));
     view.setScaleType(ImageView.ScaleType.CENTER);
-    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(h.dp(40), h.dp(40));
-    params.setMarginEnd(h.dp(13));
-    view.setLayoutParams(params);
+    ((LinearLayout.LayoutParams) view.getLayoutParams()).setMarginEnd(h.dp(13));
+    return view;
+  }
+
+  /** Logins and codes show their initial in a colour of their own, so a long list scans quickly. */
+  static View avatar(MainActivity h, String kind, String name) {
+    int first = 0;
+    while (first < name.length() && !Character.isLetterOrDigit(name.codePointAt(first)))
+      first += Character.charCount(name.codePointAt(first));
+    if (first >= name.length() || !(kind.equals("login") || kind.equals("authenticator")))
+      return badge(h, kind);
+    String[] kinds = {"login", "card", "identity", "document", "note", "custom", "favourites"};
+    int[] tile = Palette.tile(kinds[Math.floorMod(name.toLowerCase(Locale.ROOT).hashCode(), kinds.length)]);
+    TextView view =
+        h.text(new String(Character.toChars(name.codePointAt(first))).toUpperCase(Locale.ROOT), 19, tile[1]);
+    view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    view.setLineSpacing(0, 1);
+    view.setIncludeFontPadding(false);
+    view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 19);
+    view.setGravity(Gravity.CENTER);
+    view.setBackground(h.shape(tile[0], 0, 13));
+    view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(h.dp(40), h.dp(40));
+    p.setMarginEnd(h.dp(13));
+    view.setLayoutParams(p);
     return view;
   }
 }

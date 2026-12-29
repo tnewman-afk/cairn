@@ -66,7 +66,7 @@ final class VaultDrawer {
       if (columns != 3 && (id.equals("login") || id.equals("trash"))) {
         h.gap(rows, h.shortWide() || compact ? 6 : 12);
         if (id.equals("login") && !h.shortWide() && !compact) {
-          TextView label = h.text("ITEM TYPES", 12, MainActivity.MUTED);
+          TextView label = h.text("ITEM TYPES", 12, Palette.MUTED);
           label.setTypeface(null, Typeface.BOLD);
           label.setLetterSpacing(.09f);
           label.setPadding(h.dp(12), h.dp(6), 0, h.dp(9));
@@ -88,12 +88,12 @@ final class VaultDrawer {
       row.setSelected(selected);
       row.setFocusable(true);
       row.setFilterTouchesWhenObscured(true);
-      row.setBackground(h.controlBackground(selected ? 0xffdcecdf : MainActivity.WHITE, 0));
+      row.setBackground(h.controlBackground(selected ? Palette.TINT : Palette.WHITE, 0));
       int total = count.applyAsInt(id);
       String text = name.apply(id);
       row.setContentDescription(text + ", " + total + (total == 1 ? " item" : " items"));
       row.addView(Symbols.badge(h, id));
-      TextView label = h.text(text, docked || columns == 3 ? 15 : 17, selected ? MainActivity.GREEN : MainActivity.INK);
+      TextView label = h.text(text, docked || columns == 3 ? 15 : 17, selected ? Palette.GREEN : Palette.INK);
       label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
       row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
       if (selected && columns != 3) {
@@ -102,7 +102,7 @@ final class VaultDrawer {
         check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(check, new LinearLayout.LayoutParams(h.dp(20), h.dp(20)));
       }
-      TextView number = h.text(String.valueOf(total), 15, MainActivity.MUTED);
+      TextView number = h.text(String.valueOf(total), 15, Palette.MUTED);
       number.setPadding(h.dp(10), 0, 0, 0);
       row.addView(number);
       row.setOnClickListener(v -> {

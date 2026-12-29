@@ -268,6 +268,12 @@ public class SecurityLifecycleTest {
       activity.onActivityResult(
           11, Activity.RESULT_OK, new Intent().setData(Uri.fromFile(imported)));
       assertFalse(new VaultStore(activity).exists());
+      long deadline = System.currentTimeMillis() + 15000;
+      while (!visible("RESTORE NOTEBOOK") && System.currentTimeMillis() < deadline) {
+        Thread.sleep(20);
+        ShadowLooper.idleMainLooper();
+      }
+      assertFalse("nothing is stored before the password", new VaultStore(activity).exists());
       unlock();
       assertArrayEquals(encrypted, new VaultStore(activity).read());
     } finally {
@@ -294,7 +300,7 @@ public class SecurityLifecycleTest {
   public void transferPageExplainsPasswordRequirement() throws Exception {
     unlock();
     activity.showTransfer();
-    assertTrue(visible("current notebook password"));
+    assertTrue(visible("current master password"));
     capture("transfer");
   }
 }

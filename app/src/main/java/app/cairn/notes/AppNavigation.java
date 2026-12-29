@@ -12,7 +12,7 @@ final class AppNavigation {
   static LinearLayout mount(MainActivity h, LinearLayout content, String selected) {
     boolean wide = h.getResources().getConfiguration().screenWidthDp >= 600;
     LinearLayout shell = h.column();
-    shell.setBackgroundColor(MainActivity.PAPER);
+    shell.setBackgroundColor(Palette.PAPER);
     shell.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
     shell.setTag(wide ? "app-shell-wide" : "app-shell-phone");
     content.setFitsSystemWindows(false);
@@ -21,7 +21,7 @@ final class AppNavigation {
     content.setPadding(edge, h.dp(h.shortWide() ? 6 : 12), edge, h.dp(h.shortWide() ? 4 : 10));
     LinearLayout nav = wide ? h.column() : h.row();
     nav.setTag(wide ? "navigation-rail" : "bottom-navigation");
-    nav.setBackgroundColor(MainActivity.WHITE);
+    nav.setBackgroundColor(Palette.WHITE);
     nav.setPadding(h.dp(4), h.dp(8), h.dp(4), h.dp(6));
     if (wide && h.getResources().getConfiguration().screenHeightDp >= 480) {
       LinearLayout.LayoutParams logo = new LinearLayout.LayoutParams(h.dp(34), h.dp(34));
@@ -39,9 +39,9 @@ final class AppNavigation {
       item.setSelected(active);
       item.setContentDescription(label + (active ? ", selected" : ""));
       item.setFilterTouchesWhenObscured(true);
-      item.setBackground(h.controlBackground(active ? 0xffe2ecdf : MainActivity.WHITE, 0));
+      item.setBackground(h.controlBackground(active ? Palette.TINT : Palette.WHITE, 0));
       item.addView(new Icon(h, i, active), new LinearLayout.LayoutParams(h.dp(26), h.dp(26)));
-      TextView text = h.text(label, 11, active ? MainActivity.GREEN : MainActivity.MUTED);
+      TextView text = h.text(label, 11, active ? Palette.GREEN : Palette.MUTED);
       text.setGravity(Gravity.CENTER);
       text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
       if (active) text.setTypeface(null, Typeface.BOLD);
@@ -100,7 +100,7 @@ final class AppNavigation {
     Icon(MainActivity h, int kind, boolean selected) {
       super(h);
       this.kind = kind;
-      colour = selected ? MainActivity.GREEN : MainActivity.MUTED;
+      colour = selected ? Palette.GREEN : Palette.MUTED;
       setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
       if (kind == 4) {
         wrench.moveTo(18, 3);

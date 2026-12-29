@@ -10,7 +10,7 @@ final class SensitiveClipboard {
   private String owner = "";
 
   SensitiveClipboard(Context c) {
-    manager = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
+    manager = (ClipboardManager) c.getApplicationContext().getSystemService(Context.CLIPBOARD_SERVICE);
   }
 
   void copy(String value) {
@@ -26,8 +26,11 @@ final class SensitiveClipboard {
 
   void clear() {
     try {
+      if (owner.isEmpty()) return;
+      // Android hides the clipboard from apps in the background, which is where Cairn is once the
+      // person has switched to paste. Clear it then too: leaving a password there is worse.
       ClipDescription d = manager.getPrimaryClipDescription();
-      if (d != null && owner.contentEquals(d.getLabel())) {
+      if (d == null || owner.contentEquals(String.valueOf(d.getLabel()))) {
         if (Build.VERSION.SDK_INT >= 28) manager.clearPrimaryClip();
         else manager.setPrimaryClip(ClipData.newPlainText("", ""));
       }
