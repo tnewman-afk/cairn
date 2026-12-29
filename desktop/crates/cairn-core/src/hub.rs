@@ -8,12 +8,13 @@
 use crate::channel::{self, Sender};
 use crate::codec;
 use crate::discovery::{self, Discovery, Found};
+use crate::files::{Files, Ref};
 use crate::merge::{self, Manifest};
 use crate::note::{Note, now_ms};
 use crate::syncstate::{self, Peer, SyncState};
 use crate::wire::{Msg, PROTOCOL};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -43,6 +44,43 @@ pub trait VaultHost: Send + Sync + 'static {
     fn busy(&self) -> HashSet<String>;
     /// Encrypts and stores the sync state with the vault key.
     fn save_state(&self, state: &SyncState) -> Result<(), String>;
+    /// Where attached files are kept, and every file the unlocked vault refers to.
+    fn files(&self) -> Option<(Files, Vec<Ref>)> {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    WiFi,
+    Bluetooth,
+    Usb,
+}
+
+impl Transport {
+    pub fn label(self) -> &'static str {
+        match self {
+            Transport::WiFi => "Wi-Fi",
+            Transport::Bluetooth => "Bluetooth",
+            Transport::Usb => "USB cable",
+        }
+    }
+}
+
+/// An attached file moving right now.
+#[derive(Clone, Copy, Debug)]
+pub struct Transfer {
+    pub receiving: bool,
+    pub done: u64,
+    pub total: u64,
+}
+
+/// One line of the recent-activity list.
+#[derive(Clone, Debug)]
+pub struct Activity {
+    pub when: i64,
+    pub text: String,
+    pub problem: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +101,12 @@ pub enum Event {
     PairFailed {
         reason: String,
     },
+    /// A merge round moved records.
+    Exchanged {
+        name: String,
+        received: usize,
+        sent: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +119,12 @@ pub struct PeerStatus {
     pub last_sync: i64,
     pub address: String,
     pub error: String,
+    pub transport: Option<Transport>,
+    pub transfer: Option<Transfer>,
+    /// Attached files no connected device has sent yet.
+    pub missing_files: usize,
+    /// What the two devices last agreed on, for counting changes that still have to sync.
+    pub base: Manifest,
 }
 
 enum Input {
@@ -89,6 +139,7 @@ struct Conn {
     peer: Option<[u8; 32]>,
     input: mpsc::Sender<Input>,
     stream: TcpStream,
+    transport: Transport,
 }
 
 struct Inner {
@@ -102,6 +153,10 @@ struct Inner {
     errors: Mutex<HashMap<[u8; 32], String>>,
     syncing: Mutex<HashSet<[u8; 32]>>,
     dialing: Mutex<HashMap<[u8; 32], Instant>>,
+    transfers: Mutex<HashMap<[u8; 32], (Option<Transfer>, usize)>>,
+    activity: Mutex<VecDeque<Activity>>,
+    /// Phones on a USB cable that are being dialled or connected.
+    usb: Mutex<HashSet<IpAddr>>,
     stop: Arc<AtomicBool>,
     /// Whether this device may accept connections, and whether it has started to.
     may_listen: AtomicBool,
@@ -157,6 +212,9 @@ impl Hub {
             errors: Mutex::new(HashMap::new()),
             syncing: Mutex::new(HashSet::new()),
             dialing: Mutex::new(HashMap::new()),
+            transfers: Mutex::new(HashMap::new()),
+            activity: Mutex::new(VecDeque::new()),
+            usb: Mutex::new(HashSet::new()),
             stop: Arc::new(AtomicBool::new(false)),
             may_listen: AtomicBool::new(listen),
             listening: AtomicBool::new(false),
@@ -173,6 +231,7 @@ impl Hub {
             hub.listen();
         }
         hub.start_dialer();
+        hub.watch_usb();
         hub
     }
 
@@ -218,9 +277,19 @@ impl Hub {
                         std::thread::Builder::new()
                             .name("cairn-conn".into())
                             .spawn(move || {
-                                let secret = inner.state.lock().unwrap().secret.clone();
+                                let (secret, bluetooth) = {
+                                    let s = inner.state.lock().unwrap();
+                                    (s.secret.clone(), s.bluetooth_enabled)
+                                };
+                                let peer = peer.unwrap();
+                                // Bluetooth connections are relayed through the loopback address.
+                                let via = if bluetooth && peer.ip().is_loopback() {
+                                    Transport::Bluetooth
+                                } else {
+                                    Transport::WiFi
+                                };
                                 if let Ok(sec) = channel::accept(stream, &secret) {
-                                    run(&inner, sec, false, peer.unwrap(), false);
+                                    run(&inner, sec, false, peer, false, via);
                                 }
                             });
                 }
@@ -240,6 +309,62 @@ impl Hub {
         if let Ok(d) = Discovery::start(&name, &id, port, self.0.found.clone(), changed) {
             *self.0.discovery.lock().unwrap() = Some(d);
         }
+    }
+
+    /// Looks for a phone on a USB cable while there is a reason to connect to one.
+    fn watch_usb(&self) {
+        if !self.0.may_listen.load(Ordering::Relaxed) {
+            return;
+        }
+        let inner = self.0.clone();
+        std::thread::Builder::new()
+            .name("cairn-usb".into())
+            .spawn(move || {
+                while !inner.stop.load(Ordering::Relaxed) {
+                    let wanted = {
+                        let s = inner.state.lock().unwrap();
+                        s.enabled && !s.peers.is_empty()
+                    } || inner.pairing_remaining().is_some();
+                    if wanted {
+                        for ip in crate::usb::phones() {
+                            dial_usb(&inner, IpAddr::V4(ip));
+                        }
+                    }
+                    for _ in 0..12 {
+                        std::thread::sleep(Duration::from_millis(250));
+                        if inner.stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+                    }
+                }
+            })
+            .ok();
+    }
+
+    /// Recent sync activity, newest first.
+    pub fn activity(&self) -> Vec<Activity> {
+        self.0.activity.lock().unwrap().iter().cloned().collect()
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.0.state.lock().unwrap().enabled
+    }
+
+    /// Pausing keeps the pairings; resuming reconnects.
+    pub fn set_enabled(&self, on: bool) {
+        {
+            let mut s = self.0.state.lock().unwrap();
+            s.enabled = on;
+            let _ = self.0.host.save_state(&s);
+        }
+        if on {
+            self.sync_now();
+        } else {
+            for c in self.0.conns.lock().unwrap().values() {
+                let _ = c.stream.shutdown(std::net::Shutdown::Both);
+            }
+        }
+        (self.0.notify)(Event::Status);
     }
 
     fn start_dialer(&self) {
@@ -356,9 +481,17 @@ impl Hub {
         let conns = self.0.conns.lock().unwrap();
         let errors = self.0.errors.lock().unwrap();
         let syncing = self.0.syncing.lock().unwrap();
+        let transfers = self.0.transfers.lock().unwrap();
         s.peers
             .iter()
             .map(|p| PeerStatus {
+                transport: conns
+                    .values()
+                    .find(|c| c.peer == Some(p.key))
+                    .map(|c| c.transport),
+                transfer: transfers.get(&p.key).and_then(|t| t.0),
+                missing_files: transfers.get(&p.key).map(|t| t.1).unwrap_or(0),
+                base: p.base.clone(),
                 key: p.key,
                 name: p.name.clone(),
                 fingerprint: syncstate::fingerprint(&p.key),
@@ -453,6 +586,59 @@ impl Inner {
                 let _ = c.input.send(Input::Local);
             }
         }
+    }
+
+    fn log(&self, text: String, problem: bool) {
+        let mut a = self.activity.lock().unwrap();
+        if a.front().is_some_and(|l| l.text == text) {
+            a.pop_front();
+        }
+        a.push_front(Activity {
+            when: now_ms(),
+            text,
+            problem,
+        });
+        a.truncate(30);
+    }
+
+    fn peer_name(&self, key: &[u8; 32]) -> String {
+        self.state
+            .lock()
+            .unwrap()
+            .peer(key)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "the other device".into())
+    }
+
+    /// Records what a round moved and tells the interface.
+    fn exchanged(&self, key: &[u8; 32], received: usize, sent: usize) {
+        if received + sent == 0 {
+            return;
+        }
+        let items = |n: usize| format!("{n} item{}", if n == 1 { "" } else { "s" });
+        let name = self.peer_name(key);
+        self.log(
+            match (received, sent) {
+                (0, _) => format!("Sent {} to {name}", items(sent)),
+                (_, 0) => format!("Received {} from {name}", items(received)),
+                _ => format!(
+                    "Received {} and sent {}, {name}",
+                    items(received),
+                    items(sent)
+                ),
+            },
+            false,
+        );
+        (self.notify)(Event::Exchanged {
+            name,
+            received,
+            sent,
+        });
+    }
+
+    fn set_transfer(&self, key: &[u8; 32], t: Option<Transfer>) {
+        self.transfers.lock().unwrap().entry(*key).or_default().0 = t;
+        (self.notify)(Event::Status);
     }
 
     fn set_error(&self, key: &[u8; 32], e: &str) {
@@ -602,7 +788,7 @@ fn dial(inner: &Arc<Inner>, addr: SocketAddr, pairing: bool) -> Result<(), Strin
     let secret = zeroize::Zeroizing::new(secret);
     let sec = channel::connect(stream, &secret, |k| pairing || known.contains(k))
         .map_err(|e| e.to_string())?;
-    match run(inner, sec, true, addr, pairing) {
+    match run(inner, sec, true, addr, pairing, Transport::WiFi) {
         Some(e) => Err(e),
         None => Ok(()),
     }
@@ -627,8 +813,28 @@ fn dial_bluetooth(inner: &Arc<Inner>, address: &str, key: [u8; 32]) -> Result<()
         true,
         SocketAddr::from(([127, 0, 0, 1], 0)),
         false,
+        Transport::Bluetooth,
     )
     .map_or(Ok(()), Err)
+}
+
+/// Opens a connection to a phone on a USB cable. The phone then drives the protocol as usual, so
+/// this side answers the handshake although it opened the socket.
+fn dial_usb(inner: &Arc<Inner>, ip: IpAddr) {
+    if !allowed(ip) || !inner.usb.lock().unwrap().insert(ip) {
+        return;
+    }
+    let inner = inner.clone();
+    std::thread::spawn(move || {
+        let addr = SocketAddr::new(ip, crate::usb::PORT);
+        if let Ok(stream) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
+            let secret = inner.state.lock().unwrap().secret.clone();
+            if let Ok(sec) = channel::accept(stream, &secret) {
+                run(&inner, sec, false, addr, false, Transport::Usb);
+            }
+        }
+        inner.usb.lock().unwrap().remove(&ip);
+    });
 }
 
 /// Runs one authenticated connection. Returns the reason it ended, or `None` after a clean session.
@@ -638,6 +844,7 @@ fn run(
     initiator: bool,
     addr: SocketAddr,
     pairing: bool,
+    transport: Transport,
 ) -> Option<String> {
     let id = inner.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
@@ -652,6 +859,7 @@ fn run(
             peer: None,
             input: tx.clone(),
             stream,
+            transport,
         },
     );
     let mut reader = sec.rx;
@@ -689,11 +897,17 @@ fn run(
         initiator,
         addr,
         due: None,
+        transport,
+        moves: VecDeque::new(),
+        skipped: HashSet::new(),
+        sent: 0,
+        received: 0,
     };
     let result = s.main(pairing);
     s.tx.shutdown();
     inner.conns.lock().unwrap().remove(&id);
     inner.syncing.lock().unwrap().remove(&sec.remote);
+    inner.transfers.lock().unwrap().remove(&sec.remote);
     let ended = result.err();
     if !inner.stop.load(Ordering::Relaxed) {
         if let Some(e) = &ended
@@ -719,6 +933,19 @@ struct Session {
     addr: SocketAddr,
     /// When the initiator should run its next round.
     due: Option<Instant>,
+    transport: Transport,
+    /// Files moving on this connection. Record rounds go before the next chunk.
+    moves: VecDeque<Move>,
+    skipped: HashSet<String>,
+    /// Records moved since the devices last agreed, when the other device drives.
+    sent: usize,
+    received: usize,
+}
+
+struct Move {
+    file: Ref,
+    receiving: bool,
+    next: u32,
 }
 
 impl Session {
@@ -831,6 +1058,14 @@ impl Session {
             }
         }
         self.inner.set_error(&self.remote, "");
+        self.inner.log(
+            format!(
+                "Connected to {} over {}",
+                self.inner.peer_name(&self.remote),
+                self.transport.label()
+            ),
+            false,
+        );
         (self.inner.notify)(Event::Status);
         if self.initiator {
             self.due = Some(Instant::now());
@@ -938,12 +1173,16 @@ impl Session {
             {
                 self.due = None;
                 self.round()?;
+                self.plan_files()?;
                 continue;
             }
-            let wait = self
-                .due
-                .map(|d| d.saturating_duration_since(Instant::now()).min(PING))
-                .unwrap_or(PING);
+            let wait = if self.moves.is_empty() {
+                self.due
+                    .map(|d| d.saturating_duration_since(Instant::now()).min(PING))
+                    .unwrap_or(PING)
+            } else {
+                Duration::ZERO
+            };
             match self.rx.recv_timeout(wait) {
                 Ok(Input::Remote(Msg::Ping)) => self.send(Msg::Pong)?,
                 Ok(Input::Remote(Msg::Pong)) => {}
@@ -959,7 +1198,9 @@ impl Session {
                 Ok(Input::User(_)) => {}
                 Ok(Input::Closed(e)) => return if e == "locked" { Ok(()) } else { Err(e) },
                 Err(RecvTimeoutError::Timeout) => {
-                    if self.due.is_none() {
+                    if !self.moves.is_empty() {
+                        self.move_chunk()?;
+                    } else if self.due.is_none() {
                         self.send(Msg::Ping)?
                     }
                 }
@@ -974,10 +1215,6 @@ impl Session {
         match m {
             Msg::GetManifest => match host.manifest() {
                 Some((m, version)) => {
-                    // The initiator only asks while it syncs, so this marks the device as up to date.
-                    if let Some(p) = self.inner.state.lock().unwrap().peer_mut(&self.remote) {
-                        p.last_sync = now_ms();
-                    }
                     self.send(Msg::Manifest {
                         version,
                         entries: m.into_iter().collect(),
@@ -990,6 +1227,7 @@ impl Session {
             },
             Msg::GetRecords(ids) => {
                 let notes = host.records(&ids).unwrap_or_default();
+                self.sent += notes.len();
                 let mut out = Vec::with_capacity(notes.len());
                 for n in &notes {
                     out.push(codec::record_bytes(n).map_err(|e| e.to_string())?);
@@ -1013,8 +1251,10 @@ impl Session {
                 if deletes.iter().any(|d| !codec::valid_uuid(d)) {
                     return self.fail("Invalid record ID");
                 }
+                let changes = notes.len() + deletes.len();
                 match host.apply(if_version, notes, &deletes) {
                     Ok(Some(version)) => {
+                        self.received += changes;
                         (self.inner.notify)(Event::VaultUpdated);
                         self.inner.broadcast(Some(self.id));
                         self.send(Msg::Applied { ok: true, version })
@@ -1026,8 +1266,254 @@ impl Session {
                     Err(e) => self.fail(&e),
                 }
             }
+            Msg::Synced { version, except } => {
+                if let Some((now, v)) = host.manifest()
+                    && v == version
+                {
+                    // Nothing changed here since the other device compared, so this is exactly
+                    // what both hold. Anything less certain must not become the merge base.
+                    let old = self.base();
+                    let mut agreed = now;
+                    for id in &except {
+                        match old.get(id) {
+                            Some(h) => agreed.insert(id.clone(), *h),
+                            None => agreed.remove(id),
+                        };
+                    }
+                    self.commit_base(agreed, &old, &HashSet::new())?;
+                }
+                let (received, sent) = (
+                    std::mem::take(&mut self.received),
+                    std::mem::take(&mut self.sent),
+                );
+                self.inner.exchanged(&self.remote, received, sent);
+                (self.inner.notify)(Event::Status);
+                Ok(())
+            }
+            Msg::GetFiles => {
+                let (files, refs) = host
+                    .files()
+                    .unwrap_or_else(|| (Files::new(Default::default()), Vec::new()));
+                let (have, need): (Vec<Ref>, Vec<Ref>) =
+                    refs.into_iter().partition(|r| files.has(r));
+                self.inner
+                    .transfers
+                    .lock()
+                    .unwrap()
+                    .entry(self.remote)
+                    .or_default()
+                    .1 = need.len();
+                let wanted = need
+                    .iter()
+                    .filter(|r| !self.skipped.contains(&r.id))
+                    .map(|r| (r.id.clone(), files.received(r)))
+                    .collect();
+                self.inner.set_transfer(&self.remote, None);
+                self.send(Msg::Files {
+                    have: have.into_iter().map(|r| r.id).collect(),
+                    wanted,
+                })
+            }
+            Msg::GetChunk { id, index } => {
+                let found = host.files().and_then(|(files, refs)| {
+                    let r = refs.into_iter().find(|r| r.id == id)?;
+                    Some((files.sealed(&r, index).ok()?, r))
+                });
+                let (data, file) = match found {
+                    Some((d, r)) => (d, Some(r)),
+                    None => (Vec::new(), None),
+                };
+                if let Some(r) = file {
+                    self.progress(&r, false, index);
+                }
+                self.send(Msg::Chunk { id, index, data })
+            }
+            Msg::PutChunk { id, index, data } => {
+                let Some((files, refs)) = host.files() else {
+                    return self.send(Msg::ChunkStored(false));
+                };
+                let Some(r) = refs.into_iter().find(|r| r.id == id) else {
+                    return self.send(Msg::ChunkStored(false));
+                };
+                match files.receive(&r, index, &data) {
+                    Ok(done) => {
+                        self.progress(&r, true, index);
+                        self.send(Msg::ChunkStored(true))?;
+                        if done {
+                            self.file_arrived();
+                        }
+                        Ok(())
+                    }
+                    Err(_) => {
+                        self.skipped.insert(id);
+                        self.inner.log(
+                            "A file could not be stored here. Check free space.".into(),
+                            true,
+                        );
+                        self.send(Msg::ChunkStored(false))
+                    }
+                }
+            }
             _ => self.fail("Unexpected message"),
         }
+    }
+
+    fn base(&self) -> Manifest {
+        self.inner
+            .state
+            .lock()
+            .unwrap()
+            .peer(&self.remote)
+            .map(|p| p.base.clone())
+            .unwrap_or_default()
+    }
+
+    fn progress(&self, r: &Ref, receiving: bool, index: u32) {
+        let last = index + 1 >= r.chunks();
+        if last && !receiving {
+            self.inner.log(
+                format!("Sent a file to {}", self.inner.peer_name(&self.remote)),
+                false,
+            );
+        }
+        self.inner.set_transfer(
+            &self.remote,
+            (!last).then(|| Transfer {
+                receiving,
+                done: ((index as u64 + 1) * crate::files::CHUNK as u64).min(r.size),
+                total: r.size,
+            }),
+        );
+    }
+
+    fn file_arrived(&self) {
+        self.inner.log(
+            format!(
+                "Received a file from {}",
+                self.inner.peer_name(&self.remote)
+            ),
+            false,
+        );
+        if let Some(t) = self.inner.transfers.lock().unwrap().get_mut(&self.remote) {
+            t.1 = t.1.saturating_sub(1);
+        }
+        (self.inner.notify)(Event::VaultUpdated);
+        // Other connected devices may be waiting for the same file.
+        self.inner.broadcast(Some(self.id));
+    }
+
+    /// Compares which attached files each side holds and queues the ones that need to move.
+    fn plan_files(&mut self) -> Result<(), String> {
+        self.moves.clear();
+        let Some((files, mut refs)) = self.inner.host.files() else {
+            return Ok(());
+        };
+        self.send(Msg::GetFiles)?;
+        let Msg::Files { have, wanted } = self.reply(REPLY)? else {
+            return self.fail("Unexpected reply");
+        };
+        let have: HashSet<String> = have.into_iter().collect();
+        let wanted: HashMap<String, u32> = wanted.into_iter().collect();
+        let mut missing = 0;
+        refs.sort_by_key(|r| r.size);
+        for r in refs {
+            let next = if files.has(&r) {
+                wanted.get(&r.id).copied().filter(|n| *n < r.chunks())
+            } else {
+                missing += 1;
+                have.contains(&r.id).then(|| files.received(&r))
+            };
+            if let Some(next) = next
+                && !self.skipped.contains(&r.id)
+            {
+                self.moves.push_back(Move {
+                    receiving: !files.has(&r),
+                    file: r,
+                    next,
+                });
+            }
+        }
+        self.inner
+            .transfers
+            .lock()
+            .unwrap()
+            .entry(self.remote)
+            .or_default()
+            .1 = missing;
+        Ok(())
+    }
+
+    /// Moves one chunk, so edits made meanwhile still sync within a second.
+    fn move_chunk(&mut self) -> Result<(), String> {
+        let Some(m) = self.moves.pop_front() else {
+            return Ok(());
+        };
+        let Some((files, _)) = self.inner.host.files() else {
+            return Err("locked".into());
+        };
+        let id = m.file.id.clone();
+        let problem = if m.receiving {
+            self.send(Msg::GetChunk {
+                id: id.clone(),
+                index: m.next,
+            })?;
+            let Msg::Chunk {
+                id: got,
+                index,
+                data,
+            } = self.reply(REPLY)?
+            else {
+                return self.fail("Unexpected reply");
+            };
+            if got != id || index != m.next {
+                return self.fail("Unexpected file data");
+            }
+            if data.is_empty() {
+                Some("A file is no longer on the other device")
+            } else {
+                match files.receive(&m.file, m.next, &data) {
+                    Ok(done) => {
+                        if done {
+                            self.file_arrived();
+                        }
+                        None
+                    }
+                    Err(_) => Some("A file could not be stored here. Check free space."),
+                }
+            }
+        } else {
+            match files.sealed(&m.file, m.next) {
+                Err(_) => Some("A file on this computer could not be read"),
+                Ok(data) => {
+                    self.send(Msg::PutChunk {
+                        id: id.clone(),
+                        index: m.next,
+                        data,
+                    })?;
+                    match self.reply(REPLY)? {
+                        Msg::ChunkStored(true) => None,
+                        Msg::ChunkStored(false) => {
+                            Some("The other device could not store a file. Check its free space.")
+                        }
+                        _ => return self.fail("Unexpected reply"),
+                    }
+                }
+            }
+        };
+        if let Some(p) = problem {
+            self.skipped.insert(id);
+            self.inner.log(p.into(), true);
+            self.inner.set_transfer(&self.remote, None);
+            return Ok(());
+        }
+        self.progress(&m.file, m.receiving, m.next);
+        if m.next + 1 < m.file.chunks() {
+            self.moves.push_front(Move {
+                next: m.next + 1,
+                ..m
+            });
+        }
+        Ok(())
     }
 
     fn round(&mut self) -> Result<(), String> {
@@ -1061,19 +1547,16 @@ impl Session {
                 return self.fail("Invalid record ID");
             }
             let remote_m: Manifest = entries.into_iter().collect();
-            let base = self
-                .inner
-                .state
-                .lock()
-                .unwrap()
-                .peer(&self.remote)
-                .map(|p| p.base.clone())
-                .unwrap_or_default();
+            let base = self.base();
             let busy = host.busy();
             let plan = merge::plan(&local_m, &remote_m, &base, &busy);
             if plan.is_noop() {
                 let agreed: Manifest = plan.agreed.iter().cloned().collect();
-                return self.commit_base(agreed, &base, &busy);
+                self.commit_base(agreed, &base, &busy)?;
+                return self.send(Msg::Synced {
+                    version: remote_v,
+                    except: busy.into_iter().collect(),
+                });
             }
             let fetch = plan.fetch();
             let mut fetched = Vec::new();
@@ -1099,6 +1582,9 @@ impl Session {
             let Ok(mut outcome) = merge::resolve(&plan, &local, fetched) else {
                 continue;
             };
+            let mut agreed_v = remote_v;
+            let received = outcome.local_upserts.len() + outcome.local_deletes.len();
+            let sent = outcome.remote_upserts.len() + outcome.remote_deletes.len();
             if outcome.remote_changes() {
                 let mut upserts = Vec::with_capacity(outcome.remote_upserts.len());
                 for n in &outcome.remote_upserts {
@@ -1110,7 +1596,7 @@ impl Session {
                     deletes: outcome.remote_deletes.clone(),
                 })?;
                 match self.reply(REPLY)? {
-                    Msg::Applied { ok: true, .. } => {}
+                    Msg::Applied { ok: true, version } => agreed_v = version,
                     Msg::Applied { ok: false, .. } => continue,
                     _ => return self.fail("Unexpected reply"),
                 }
@@ -1126,7 +1612,12 @@ impl Session {
                 }
             }
             let agreed = std::mem::take(&mut outcome.agreed);
-            return self.commit_base(agreed, &base, &busy);
+            self.commit_base(agreed, &base, &busy)?;
+            self.inner.exchanged(&self.remote, received, sent);
+            return self.send(Msg::Synced {
+                version: agreed_v,
+                except: busy.into_iter().collect(),
+            });
         }
         Err("Items kept changing during sync. Cairn will try again.".into())
     }

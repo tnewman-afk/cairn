@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 aes-gcm = "0.11.1"
 argon2 = "0.6.0"
+base64 = "0.22.1"
 hmac = "0.13.0"
 mdns-sd = "0.21.6"
 percent-encoding = "2.3.2"
@@ -21,4 +22,4 @@ zeroize = { version = "1.9.1", features = ["derive"] }
 tempfile = "3.27.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Devices_Bluetooth", "Win32_Networking_WinSock", "Win32_Foundation", "Win32_System_Com"] }
+windows-sys = { version = "0.59", features = ["Win32_Devices_Bluetooth", "Win32_Networking_WinSock", "Win32_Foundation", "Win32_System_Com", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }

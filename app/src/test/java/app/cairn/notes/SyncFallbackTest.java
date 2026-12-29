@@ -52,7 +52,7 @@ public class SyncFallbackTest {
               return link;
             }
           };
-      SyncInteropTest.MemHost phone = new SyncInteropTest.MemHost();
+      SyncInteropTest.MemHost phone = new SyncInteropTest.MemHost(null);
       manager =
           new SyncManager(
               phone,

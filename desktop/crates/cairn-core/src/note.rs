@@ -157,6 +157,7 @@ pub fn type_name(kind: &str) -> &'static str {
         "document" => "Document",
         "custom" => "Custom item",
         "folder" => "Folder",
+        "authenticator" => "Login code",
         _ => "Secure note",
     }
 }
@@ -166,7 +167,9 @@ pub fn field_label(key: &str) -> String {
         "url" => "Website",
         "username" => "Username or email",
         "password" => "Password",
-        "totp" => "Authenticator secret or otpauth URI",
+        "totp" => "Login code setup key",
+        "issuer" => "Service",
+        "account" => "Account",
         "cardholdername" => "Cardholder",
         "cardnumber" => "Card number",
         "expirydate" => "Expiry (MM/YY)",

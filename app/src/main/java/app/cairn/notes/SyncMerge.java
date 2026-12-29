@@ -229,6 +229,12 @@ final class SyncMerge {
           new Note.Revision(lost, loser.passwordChanged > 0 ? loser.passwordChanged : loser.modified));
     revisions.sort(
         (a, b) -> a.when != b.when ? Long.compare(b.when, a.when) : a.value.compareTo(b.value));
+    // A file added on either side survives. Removing one again is easy; losing one is not.
+    Set<String> files = new HashSet<>();
+    for (Note.Attachment a : merged.attachments) files.add(a.id);
+    for (Note.Attachment a : loser.attachments)
+      if (merged.attachments.size() < NoteCodec.MAX_ATTACHMENTS && files.add(a.id))
+        merged.attachments.add(new Note.Attachment(a.id, a.name, a.mime, a.data.clone()));
     String current = merged.field("password");
     Set<String> seen = new HashSet<>();
     merged.history.clear();

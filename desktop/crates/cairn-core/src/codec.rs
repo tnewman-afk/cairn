@@ -12,8 +12,16 @@ pub const MAX_BODY: usize = 262_144;
 pub const MAX_FIELD: usize = 16_384;
 pub const MAX_ATTACHMENT: usize = 1024 * 1024;
 pub const VERSION: i32 = -20_261_021;
-pub const TYPES: [&str; 7] = [
-    "note", "login", "card", "identity", "document", "custom", "folder",
+pub const MAX_ATTACHMENTS: usize = 100;
+pub const TYPES: [&str; 8] = [
+    "note",
+    "login",
+    "card",
+    "identity",
+    "document",
+    "custom",
+    "folder",
+    "authenticator",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +183,7 @@ pub fn write_record(o: &mut Out, n: &Note) -> Result<()> {
     o.string(&n.tags, 1024)?;
     o.i64(n.trashed_at);
     o.i64(n.password_changed);
-    if n.fields.len() > 64 || n.history.len() > 10 || n.attachments.len() > 8 {
+    if n.fields.len() > 64 || n.history.len() > 10 || n.attachments.len() > MAX_ATTACHMENTS {
         return Err(CodecError("Item limit"));
     }
     let mut keys = HashSet::new();
@@ -257,7 +265,7 @@ pub fn read_record(i: &mut In, modern: bool) -> Result<Note> {
             }
             n.history.push(Revision { value, when });
         }
-        let attachments = i.count(8)?;
+        let attachments = i.count(MAX_ATTACHMENTS)?;
         for _ in 0..attachments {
             let aid = i.string(36)?;
             check_id(&aid)?;

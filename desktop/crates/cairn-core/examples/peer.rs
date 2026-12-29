@@ -2,8 +2,10 @@
 //! pairing code automatically, and reports its records on stdout.
 //!
 //! Usage: `peer [title,title,...]`. Prints `PORT n`, `CODE ddd ddd` and `TITLES a|b|c`.
-//! Reads `add <title>`, `delete <title>`, `titles` and `quit` from stdin.
+//! Reads `add <title>`, `delete <title>`, `attach <title>`, `titles` and `quit` from stdin. Attached
+//! files that are complete are listed as `FILES name:sha256|...`.
 
+use cairn_core::files::{self, Files, Ref};
 use cairn_core::hub::{Event, Hub, VaultHost};
 use cairn_core::merge::{self, Manifest};
 use cairn_core::note::Note;
@@ -12,8 +14,7 @@ use std::collections::HashSet;
 use std::io::BufRead;
 use std::sync::{Arc, Mutex};
 
-#[derive(Default)]
-struct Mem(Mutex<(Vec<Note>, u64)>);
+struct Mem(Mutex<(Vec<Note>, u64)>, Files);
 
 impl VaultHost for Mem {
     fn manifest(&self) -> Option<(Manifest, u64)> {
@@ -52,6 +53,29 @@ impl VaultHost for Mem {
     fn save_state(&self, _: &SyncState) -> Result<(), String> {
         Ok(())
     }
+    fn files(&self) -> Option<(Files, Vec<Ref>)> {
+        Some((self.1.clone(), files::refs(&self.0.lock().unwrap().0)))
+    }
+}
+
+fn stored(m: &Mem) -> String {
+    use sha2::Digest;
+    let v = m.0.lock().unwrap();
+    let mut out: Vec<String> =
+        v.0.iter()
+            .flat_map(|n| &n.attachments)
+            .filter_map(|a| {
+                let r = Ref::of(a)?;
+                let b = m.1.contents(&r, u64::MAX).ok()?;
+                let hash: String = sha2::Sha256::digest(&b[..])
+                    .iter()
+                    .map(|x| format!("{x:02x}"))
+                    .collect();
+                Some(format!("{}:{hash}", a.name))
+            })
+            .collect();
+    out.sort();
+    format!("FILES {}", out.join("|"))
 }
 
 fn titles(m: &Mem) -> String {
@@ -67,7 +91,8 @@ fn titles(m: &Mem) -> String {
 }
 
 fn main() {
-    let host = Arc::new(Mem::default());
+    let dir = std::env::temp_dir().join(format!("cairn-peer-{}", std::process::id()));
+    let host = Arc::new(Mem(Mutex::default(), Files::new(dir.clone())));
     for t in std::env::args()
         .nth(1)
         .unwrap_or_default()
@@ -90,7 +115,7 @@ fn main() {
                     h.answer(conn, true);
                 }
             }
-            Event::VaultUpdated => println!("{}", titles(&events_host)),
+            Event::VaultUpdated => println!("{}\n{}", titles(&events_host), stored(&events_host)),
             Event::Paired { .. } => println!("PAIRED"),
             _ => {}
         },
@@ -115,6 +140,15 @@ fn main() {
                 v.0.retain(|n| n.title != arg);
                 v.1 += 1;
             }
+            "attach" => {
+                let data: Vec<u8> = (0..2_500_000u32).map(|i| (i * 7) as u8).collect();
+                let r = host.1.add(&mut &data[..], &mut |_| true).unwrap();
+                let mut v = host.0.lock().unwrap();
+                if let Some(n) = v.0.iter_mut().find(|n| n.title == arg) {
+                    n.attachments.push(r.attachment("desk.bin", ""));
+                }
+                v.1 += 1;
+            }
             "titles" => {}
             _ => break,
         }
@@ -124,4 +158,5 @@ fn main() {
         println!("{}", titles(&host));
     }
     hub.stop();
+    let _ = std::fs::remove_dir_all(dir);
 }

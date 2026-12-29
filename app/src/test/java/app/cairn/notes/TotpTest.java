@@ -73,15 +73,28 @@ public class TotpTest {
         new String[] {
           "otpauth://hotp/test?secret=" + secret,
           "otpauth://totp/test?secret=" + secret + "&secret=" + secret,
-          "otpauth://totp/test?secret=" + secret + "&digits=7",
-          "otpauth://totp/test?secret=" + secret + "&period=10"
+          "otpauth://totp/test?secret=" + secret + "&digits=12",
+          "otpauth://totp/test?secret=" + secret + "&period=0"
         }) assertThrows(IllegalArgumentException.class, () -> new Totp(s));
+  }
+
+  @Test
+  public void acceptsKeysAsSitesIssueThem() {
+    String key = base32("12345678901234567890");
+    assertEquals("287082", new Totp(key.toLowerCase().replaceAll("(.{4})", "$1-")).code(59));
+    // Sites hand out keys of 26 or 13 characters whose last bits are not zero.
+    assertEquals(6, new Totp("GEZDGNBVGY3TQOJQGEZDGNBVGZ").code(59).length());
+    assertEquals(6, new Totp("GEZDGNBVGY3TQ").code(59).length());
+    assertEquals("4287082", new Totp("otpauth://totp/x?secret=" + key + "&digits=7").code(59));
+    assertEquals("PV9M4", new Totp("steam://" + key).code(59));
+    assertEquals("123 456", Totp.grouped("123456"));
+    assertEquals(key, Totp.encode(Totp.decode(key)));
   }
 
   @Test
   public void rejectsMalformedBase32() {
     for (String s :
-        new String[] {"", "A", "ABCDEFGH!", "MZXW6===", "A1INVALID", "ABCDEFGHIJKLMNOP="})
+        new String[] {"", "A", "ABCDEFGH!", "MZXW6===", "A1INVALID", "ABCDEFGHIJKLMN0P"})
       assertThrows(IllegalArgumentException.class, () -> new Totp(s));
   }
 }

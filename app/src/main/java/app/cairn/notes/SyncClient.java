@@ -25,6 +25,16 @@ final class SyncClient implements Runnable {
 
     /** Encrypts and stores the encoded sync state with the vault key. */
     void saveState(byte[] encodedState) throws Exception;
+
+    /** Where attached files are kept, or null when this host has none. Safe on any thread. */
+    default FileVault files() {
+      return null;
+    }
+
+    /** Every attached file the unlocked vault refers to; null when locked. */
+    default List<FileVault.Ref> fileRefs() {
+      return Collections.emptyList();
+    }
   }
 
   static final class Snapshot {
@@ -56,6 +66,25 @@ final class SyncClient implements Runnable {
   volatile String code;
   volatile String remoteName = "";
   private long due = -1;
+  /** A connection the computer opened over a USB cable; the phone still drives the protocol. */
+  private final SyncLink opened;
+
+  private static final class Move {
+    final FileVault.Ref ref;
+    final boolean arriving;
+    int next;
+
+    Move(FileVault.Ref ref, boolean arriving, int next) {
+      this.ref = ref;
+      this.arriving = arriving;
+      this.next = next;
+    }
+  }
+
+  /** Files moving on this connection, smallest first. Record rounds go before the next chunk. */
+  private final ArrayDeque<Move> moves = new ArrayDeque<>();
+  private final Set<String> skipped = new HashSet<>();
+  private long bytesDone, bytesTotal;
 
   /** {@code target} is the paired computer expected at this address, or null to pair. */
   SyncClient(SyncManager manager, String host, int port, byte[] target) {
@@ -64,6 +93,17 @@ final class SyncClient implements Runnable {
     this.port = port;
     this.target = target;
     this.pairing = target == null;
+    opened = null;
+  }
+
+  /** Uses a connection the computer opened over USB. */
+  SyncClient(SyncManager manager, SyncLink opened, boolean pairing) {
+    this.manager = manager;
+    this.opened = opened;
+    this.pairing = pairing;
+    host = "usb:" + opened.remoteHost();
+    port = 0;
+    target = null;
   }
 
   byte[] remoteKey() {
@@ -101,6 +141,12 @@ final class SyncClient implements Runnable {
     String failure = null;
     try {
       session();
+    } catch (java.net.ConnectException | java.net.SocketTimeoutException
+        | java.net.NoRouteToHostException | java.net.UnknownHostException e) {
+      failure =
+          channel == null
+              ? "Not reachable. Unlock Cairn on the computer and use the same network."
+              : "The connection dropped";
     } catch (Exception e) {
       failure = e.getMessage() == null ? "Connection closed" : e.getMessage();
     } finally {
@@ -119,7 +165,7 @@ final class SyncClient implements Runnable {
   }
 
   private void session() throws Exception {
-    SyncLink s = manager.connector().connect(host, port, false);
+    SyncLink s = opened != null ? opened : manager.connector().connect(host, port, false);
     socket = s;
     if (closed) {
       s.close();
@@ -135,8 +181,10 @@ final class SyncClient implements Runnable {
     NoiseXX.writeFrame(out, hs.message1());
     remote = hs.readMessage2(NoiseXX.readFrame(data));
     // The computer's identity is checked before this phone reveals its own.
-    if (!pairing && !Arrays.equals(remote, target))
+    if (!pairing && (opened != null ? !manager.knows(remote) : !Arrays.equals(remote, target)))
       throw new IOException("A different device answered at this address");
+    // A cable is faster and steadier, so it takes over from an open Wi-Fi or Bluetooth link.
+    if (opened != null && !pairing && manager.replaceOthers(this)) Thread.sleep(400);
     NoiseXX.writeFrame(out, hs.message3());
     byte[] handshake = hs.handshakeHash();
     channel = new NoiseXX.Channel(hs.split(), in, out);
@@ -251,13 +299,18 @@ final class SyncClient implements Runnable {
         manager.syncing(this, true);
         try {
           round();
+          planFiles();
         } finally {
           manager.syncing(this, false);
         }
         continue;
       }
-      long wait = due >= 0 ? Math.min(due - now, PING_MS) : PING_MS;
+      long wait = !moves.isEmpty() ? 0 : due >= 0 ? Math.min(due - now, PING_MS) : PING_MS;
       Object o = inbox.poll(wait, TimeUnit.MILLISECONDS);
+      if (o == null && !moves.isEmpty()) {
+        moveChunk();
+        continue;
+      }
       if (o == null) {
         if (due < 0) channel.send(SyncWire.simple(SyncWire.PING));
         continue;
@@ -316,6 +369,7 @@ final class SyncClient implements Runnable {
     SyncMerge.Plan plan = SyncMerge.plan(local, remoteManifest, base, snap.busy);
     if (plan.noop()) {
       manager.commitBase(remote, plan.agreed, base, snap.busy);
+      channel.send(SyncWire.synced(manifest.version, snap.busy));
       return true;
     }
     List<Note> fetched = new ArrayList<>();
@@ -341,10 +395,13 @@ final class SyncClient implements Runnable {
       } catch (IOException changed) {
         return false;
       }
+      long agreedVersion = manifest.version;
       if (outcome.remoteChanges()) {
         channel.send(
             SyncWire.apply(manifest.version, outcome.remoteUpserts, outcome.remoteDeletes));
-        if (!reply(SyncWire.APPLIED, REPLY_MS).flag) return false;
+        SyncWire.Msg applied = reply(SyncWire.APPLIED, REPLY_MS);
+        if (!applied.flag) return false;
+        agreedVersion = applied.version;
       }
       if (outcome.localChanges()) {
         if (manager.host().apply(snap.version, outcome.localUpserts, outcome.localDeletes) < 0)
@@ -352,10 +409,99 @@ final class SyncClient implements Runnable {
         manager.vaultUpdated(this);
       }
       manager.commitBase(remote, outcome.agreed, base, snap.busy);
+      channel.send(SyncWire.synced(agreedVersion, snap.busy));
+      manager.exchanged(
+          this,
+          outcome.localUpserts.size() + outcome.localDeletes.size(),
+          outcome.remoteUpserts.size() + outcome.remoteDeletes.size());
       return true;
     } finally {
       for (Note n : fetched) n.clear();
     }
+  }
+
+  /** Compares which attached files each side holds and queues the ones that need to move. */
+  private void planFiles() throws Exception {
+    moves.clear();
+    bytesDone = bytesTotal = 0;
+    FileVault files = manager.host().files();
+    List<FileVault.Ref> refs = manager.host().fileRefs();
+    if (files == null || refs == null) return;
+    channel.send(SyncWire.simple(SyncWire.GET_FILES));
+    SyncWire.Msg there = reply(SyncWire.FILES, REPLY_MS);
+    Set<String> have = new HashSet<>(there.ids), seen = new HashSet<>();
+    List<Move> queue = new ArrayList<>();
+    int waiting = 0;
+    long free = refs.isEmpty() ? 0 : files.freeSpace() - FileVault.RESERVE;
+    boolean full = false;
+    refs = new ArrayList<>(refs);
+    refs.sort(Comparator.comparingLong(r -> r.size));
+    for (FileVault.Ref r : refs) {
+      if (!seen.add(r.id)) continue;
+      if (files.has(r)) {
+        Integer next = there.wanted.get(r.id);
+        if (next != null && next >= 0 && next < r.chunks() && !skipped.contains(r.id))
+          queue.add(new Move(r, false, next));
+      } else if (!have.contains(r.id)) waiting++;
+      else if (r.size > free) full = true;
+      else if (!skipped.contains(r.id)) {
+        free -= r.size;
+        queue.add(new Move(r, true, files.received(r)));
+      }
+    }
+    for (Move m : queue) {
+      moves.add(m);
+      bytesTotal += m.ref.size;
+      bytesDone += Math.min(m.ref.size, (long) m.next * FileVault.CHUNK);
+    }
+    if (full) manager.note(this, "Some files are waiting. Free up space on this phone to receive them.");
+    manager.transfer(this, moves.size(), bytesDone, bytesTotal, waiting);
+  }
+
+  /** Moves one chunk, so edits made meanwhile still sync within a second. */
+  private void moveChunk() throws Exception {
+    Move m = moves.peek();
+    FileVault files = manager.host().files();
+    boolean finished = false;
+    String problem = null;
+    if (m.arriving) {
+      channel.send(SyncWire.getChunk(m.ref.id, m.next));
+      SyncWire.Msg chunk = reply(SyncWire.CHUNK, REPLY_MS);
+      if (!chunk.id.equals(m.ref.id) || chunk.index != m.next) throw fail("Unexpected file data");
+      if (chunk.data.length == 0) problem = "A file is no longer on the computer";
+      else
+        try {
+          finished = files.receive(m.ref, m.next, chunk.data);
+        } catch (IOException e) {
+          problem = "A file could not be stored here. Check free space.";
+        }
+    } else {
+      byte[] sealed = new byte[0];
+      try {
+        sealed = files.sealed(m.ref, m.next);
+      } catch (IOException e) {
+        problem = "A file on this phone could not be read";
+      }
+      if (problem == null) {
+        channel.send(SyncWire.chunk(SyncWire.PUT_CHUNK, m.ref.id, m.next, sealed));
+        if (!reply(SyncWire.CHUNK_STORED, REPLY_MS).flag)
+          problem = "The computer could not store a file. Check its free space.";
+        else finished = m.next == m.ref.chunks() - 1;
+      }
+    }
+    if (problem != null) {
+      skipped.add(m.ref.id);
+      moves.poll();
+      manager.note(this, problem);
+    } else {
+      bytesDone = Math.min(bytesTotal, bytesDone + m.ref.plainLength(m.next));
+      m.next++;
+      if (finished) {
+        moves.poll();
+        manager.fileMoved(this, m.arriving);
+      }
+    }
+    manager.transfer(this, moves.size(), bytesDone, bytesTotal, -1);
   }
 
   static boolean validId(String id) {

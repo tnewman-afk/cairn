@@ -28,6 +28,21 @@ public class SyncInteropTest {
   static final class MemHost implements SyncClient.Host {
     final List<Note> notes = new ArrayList<>();
     long version = 1;
+    final FileVault files;
+
+    MemHost(FileVault files) {
+      this.files = files;
+    }
+
+    @Override
+    public FileVault files() {
+      return files;
+    }
+
+    @Override
+    public synchronized List<FileVault.Ref> fileRefs() {
+      return files == null ? Collections.emptyList() : FileVault.refs(notes);
+    }
 
     @Override
     public synchronized SyncClient.Snapshot snapshot() {
@@ -46,6 +61,10 @@ public class SyncInteropTest {
     @Override
     public void saveState(byte[] encoded) throws IOException {
       SyncState.decode(encoded);
+    }
+
+    MemHost() {
+      this(null);
     }
 
     synchronized void edit(java.util.function.Consumer<List<Note>> f) {
@@ -76,11 +95,31 @@ public class SyncInteropTest {
     }
   }
 
+  @org.junit.Rule public org.junit.rules.TemporaryFolder temp = new org.junit.rules.TemporaryFolder();
+
+  private static String await(BlockingQueue<String> lines, String prefix, String wanted) throws Exception {
+    String seen = null;
+    long deadline = System.currentTimeMillis() + 20_000;
+    while (System.currentTimeMillis() < deadline && !wanted.equals(seen)) {
+      String l = lines.poll(1, TimeUnit.SECONDS);
+      if (l != null && l.startsWith(prefix)) seen = l.substring(prefix.length());
+    }
+    return seen;
+  }
+
+  private static String hash(byte[] b) {
+    StringBuilder s = new StringBuilder();
+    for (byte x : SyncMerge.sha256(b)) s.append(String.format("%02x", x & 255));
+    return s.toString();
+  }
+
   @Test
   public void pairsAndSyncsWithDesktopEngine() throws Exception {
     Path binary = peerBinary();
     assumeTrue("desktop test peer not built", binary != null);
-    Process peer = new ProcessBuilder(binary.toString(), "Desk 1,Shared login").start();
+    ProcessBuilder launch = new ProcessBuilder(binary.toString(), "Desk 1,Shared login");
+    launch.environment().put("CAIRN_TEST_USB", "127.0.0.1");
+    Process peer = launch.start();
     BlockingQueue<String> lines = new LinkedBlockingQueue<>();
     Thread reader =
         new Thread(
@@ -99,7 +138,7 @@ public class SyncInteropTest {
       assertNotNull(first);
       int port = Integer.parseInt(first.substring("PORT ".length()));
 
-      MemHost phone = new MemHost();
+      MemHost phone = new MemHost(new FileVault(temp.newFolder("files")));
       phone.edit(n -> {
         n.add(login("Phone 1"));
         n.add(login("Phone 2"));
@@ -166,6 +205,65 @@ public class SyncInteropTest {
       assertEquals(expected, phone.titles());
       assertEquals(1, manager.status().size());
       assertTrue(manager.status().get(0).connected);
+      assertEquals("Wi-Fi", manager.status().get(0).transport);
+
+      // A file attached on the phone arrives whole on the computer, and the other way round.
+      byte[] data = new byte[2 * FileVault.CHUNK + 12345];
+      new Random(4).nextBytes(data);
+      FileVault.Ref ref = phone.files.add(new ByteArrayInputStream(data), n -> {});
+      phone.edit(n -> n.get(0).attachments.add(FileVault.attachment(ref, "phone.bin", "")));
+      manager.localChanged();
+      assertEquals("phone.bin:" + hash(data), await(lines, "FILES ", "phone.bin:" + hash(data)));
+      commands.write("attach Desk 1\n");
+      commands.flush();
+      byte[] desk = new byte[2_500_000];
+      for (int i = 0; i < desk.length; i++) desk[i] = (byte) (i * 7);
+      eventually(
+          "file from the computer",
+          () ->
+              phone.fileRefs().stream()
+                  .anyMatch(r -> !r.id.equals(ref.id) && r.size == desk.length && phone.files.has(r)));
+      for (FileVault.Ref r : phone.fileRefs())
+        if (!r.id.equals(ref.id)) assertArrayEquals(desk, phone.files.contents(r, 5_000_000));
+
+      // Plugging in a cable takes over from Wi-Fi without losing anything.
+      UsbLink usb =
+          new UsbLink(
+              new UsbLink.Listener() {
+                public void cable(boolean connected) {}
+
+                public void incoming(SyncLink link) {
+                  manager.incoming(link);
+                }
+              },
+              n -> {
+                try {
+                  return n.isLoopback();
+                } catch (java.net.SocketException e) {
+                  return false;
+                }
+              },
+              UsbLink.PORT);
+      usb.start();
+      eventually(
+          "cable takes over",
+          () -> {
+            SyncManager.Status s = manager.status().get(0);
+            return s.connected && s.transport.equals("USB cable");
+          });
+      phone.edit(n -> n.add(login("Added over USB")));
+      manager.localChanged();
+      String wired = "Added on desk|Added over USB|Desk 1|Phone 1|Phone 3|Phone 4|Shared login";
+      assertEquals(wired, await(lines, "TITLES ", wired));
+      eventually(
+          "nothing left to sync",
+          () -> manager.overview(SyncMerge.manifest(phone.snapshot().notes)).pending == 0);
+      phone.edit(n -> n.add(login("Not sent yet")));
+      SyncManager.Overview o = manager.overview(SyncMerge.manifest(phone.snapshot().notes));
+      assertEquals(1, o.pending);
+      assertEquals(SyncManager.State.SYNCED, o.state);
+      assertTrue(manager.events().size() > 3);
+      usb.stop();
       manager.stop();
     } finally {
       try {

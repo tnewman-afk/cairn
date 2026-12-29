@@ -1,78 +1,84 @@
 package app.cairn.notes;
 
-import java.net.*;
 import java.nio.*;
 import java.util.*;
 import javax.crypto.*;
 import javax.crypto.spec.SecretKeySpec;
 
+/**
+ * RFC 6238 codes from a Base32 key or an otpauth:// address. Sites issue keys of odd lengths, with
+ * dashes, lower case or stray trailing bits, so those are accepted the way other authenticators do.
+ */
 public final class Totp {
+  private static final String STEAM = "23456789BCDFGHJKMNPQRTVWXY";
+  static final int MIN_KEY_BYTES = 5;
+
   public final String secret, algorithm;
   public final int digits, period;
+  /** Steam Guard shows five letters and digits instead of a number. */
+  public final boolean steam;
 
   public Totp(String value) {
-    String s = value.trim(), algo = "SHA1";
-    int d = 6, p = 30;
-    if (s.startsWith("otpauth:")) {
-      try {
-        URI uri = new URI(s);
-        if (!"totp".equals(uri.getHost())
-            || !"otpauth".equals(uri.getScheme())
-            || uri.getRawQuery() == null) throw new IllegalArgumentException();
-        Map<String, String> args = new HashMap<>();
-        for (String part : uri.getRawQuery().split("&")) {
-          String[] kv = part.split("=", 2);
-          String k = URLDecoder.decode(kv[0], "UTF-8"),
-              v = kv.length == 2 ? URLDecoder.decode(kv[1], "UTF-8") : "";
-          if (args.put(k, v) != null) throw new IllegalArgumentException();
-        }
-        s = args.getOrDefault("secret", "");
-        algo = args.getOrDefault("algorithm", "SHA1");
-        d = Integer.parseInt(args.getOrDefault("digits", "6"));
-        p = Integer.parseInt(args.getOrDefault("period", "30"));
-      } catch (Exception e) {
-        throw new IllegalArgumentException("Invalid TOTP URI");
-      }
-    }
-    algorithm = algo.toUpperCase(Locale.ROOT);
-    digits = d;
-    period = p;
-    secret = s.replace(" ", "").toUpperCase(Locale.ROOT);
-    if (!Arrays.asList("SHA1", "SHA256", "SHA512").contains(algorithm)
-        || (d != 6 && d != 8)
-        || (p != 30 && p != 60)) throw new IllegalArgumentException("Unsupported TOTP settings");
-    byte[] key = decode(secret);
-    Arrays.fill(key, (byte) 0);
+    this(OtpAuth.parse(value));
   }
 
-  static byte[] decode(String s) {
-    String raw = s.replaceAll("=+$", "");
-    int pad = s.length() - raw.length();
-    if (raw.isEmpty()
-        || raw.length() > 1024
-        || !raw.matches("[A-Z2-7]+")
-        || !(raw.length() % 8 == 0
-            || raw.length() % 8 == 2
-            || raw.length() % 8 == 4
-            || raw.length() % 8 == 5
-            || raw.length() % 8 == 7)
-        || pad > 0 && (s.length() % 8 != 0 || pad != (8 - raw.length() % 8) % 8))
-      throw new IllegalArgumentException("Invalid Base32 secret");
+  Totp(OtpAuth.Account a) {
+    secret = a.secret;
+    algorithm = a.algorithm;
+    digits = a.digits;
+    period = a.period;
+    steam = a.steam;
+  }
+
+  /** Upper case without spaces, dashes or padding. Throws when it cannot be a Base32 key. */
+  static String normalize(String value) {
+    String raw = value.replaceAll("[\\s\\-]", "").replaceAll("=+$", "").toUpperCase(Locale.ROOT);
+    if (raw.isEmpty()) throw new IllegalArgumentException("Enter a setup key");
+    if (raw.length() > 1024 || !raw.matches("[A-Z2-7]+"))
+      throw new IllegalArgumentException("A setup key has only the letters A–Z and digits 2–7");
+    if (raw.length() * 5 / 8 < MIN_KEY_BYTES)
+      throw new IllegalArgumentException("This setup key is too short");
+    return raw;
+  }
+
+  static byte[] decode(String raw) {
     byte[] out = new byte[raw.length() * 5 / 8];
     int bits = 0, value = 0, i = 0;
-    for (char c : raw.toCharArray()) {
-      int n = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c);
-      value = (value << 5) | n;
+    for (int at = 0; at < raw.length(); at++) {
+      value = (value << 5) | "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(raw.charAt(at));
       bits += 5;
       if (bits >= 8) {
         bits -= 8;
         out[i++] = (byte) (value >> bits);
       }
     }
-    if (bits > 0 && (value & ((1 << bits) - 1)) != 0)
-      throw new IllegalArgumentException("Invalid Base32 padding");
-    if (out.length < 10) throw new IllegalArgumentException("Secret is too short");
     return out;
+  }
+
+  static String encode(byte[] key) {
+    StringBuilder out = new StringBuilder();
+    int bits = 0, value = 0;
+    for (byte b : key) {
+      value = (value << 8) | (b & 255);
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        out.append("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".charAt((value >> bits) & 31));
+      }
+    }
+    if (bits > 0) out.append("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".charAt((value << (5 - bits)) & 31));
+    return out.toString();
+  }
+
+  /** Seconds until the code changes. */
+  public int remaining(long seconds) {
+    return (int) (period - seconds % period);
+  }
+
+  /** The code in readable groups, for example {@code 123 456}. */
+  static String grouped(String code) {
+    int split = code.length() == 5 ? 5 : code.length() / 2;
+    return split == code.length() ? code : code.substring(0, split) + " " + code.substring(split);
   }
 
   public String code(long seconds) {
@@ -88,8 +94,14 @@ public final class Totp {
               | ((hash[offset + 1] & 255) << 16)
               | ((hash[offset + 2] & 255) << 8)
               | (hash[offset + 3] & 255);
-      return String.format(
-          Locale.ROOT, "%0" + digits + "d", n % (digits == 6 ? 1000000 : 100000000));
+      if (steam) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < digits; i++, n /= STEAM.length()) out.append(STEAM.charAt(n % STEAM.length()));
+        return out.toString();
+      }
+      int modulo = 1;
+      for (int i = 0; i < digits; i++) modulo *= 10;
+      return String.format(Locale.ROOT, "%0" + digits + "d", n % modulo);
     } catch (java.security.GeneralSecurityException e) {
       throw new IllegalStateException(e);
     } finally {

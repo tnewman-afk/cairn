@@ -13,11 +13,14 @@ import java.util.*;
 final class SyncWire {
   private SyncWire() {}
 
-  static final int PROTOCOL = 1;
+  /** 2 adds attached files and login-code items; both devices must understand them. */
+  static final int PROTOCOL = 2;
   static final int HELLO = 1, PAIR_COMMIT = 2, PAIR_NONCE = 3, PAIR_CONFIRM = 4, PAIR_REJECT = 5;
   static final int GET_MANIFEST = 6, MANIFEST = 7, GET_RECORDS = 8, RECORDS = 9, APPLY = 10;
   static final int APPLIED = 11, CHANGED = 12, PING = 13, PONG = 14, LOCKED = 15, ERROR = 16;
-  private static final int MAX_ITEMS = 6000;
+  static final int GET_FILES = 17, FILES = 18, GET_CHUNK = 19, CHUNK = 20, PUT_CHUNK = 21;
+  static final int CHUNK_STORED = 22, SYNCED = 23;
+  private static final int MAX_ITEMS = 6000, MAX_FILES = 300_000;
 
   /** A decoded message. Only the fields used by its type are set. */
   static final class Msg {
@@ -27,6 +30,12 @@ final class SyncWire {
     boolean flag;
     long version;
     byte[] hash;
+    /** The file and chunk a transfer message is about. */
+    String id = "";
+    int index;
+    byte[] data;
+    /** Files a device still needs, with the next chunk it wants. */
+    final Map<String, Integer> wanted = new LinkedHashMap<>();
     final List<String> ids = new ArrayList<>();
     final List<byte[]> hashes = new ArrayList<>();
     final List<byte[]> records = new ArrayList<>();
@@ -63,8 +72,12 @@ final class SyncWire {
   }
 
   private static int count(DataInputStream in) throws IOException {
+    return count(in, MAX_ITEMS);
+  }
+
+  private static int count(DataInputStream in, int max) throws IOException {
     int n = in.readInt();
-    if (n < 0 || n > MAX_ITEMS) throw new IOException("Invalid count");
+    if (n < 0 || n > max) throw new IOException("Invalid count");
     return n;
   }
 
@@ -140,6 +153,44 @@ final class SyncWire {
     });
   }
 
+  static byte[] files(Collection<String> have, Map<String, Integer> wanted) throws IOException {
+    return build(FILES, o -> {
+      o.writeInt(have.size());
+      for (String id : have) string(o, id);
+      o.writeInt(wanted.size());
+      for (Map.Entry<String, Integer> e : wanted.entrySet()) {
+        string(o, e.getKey());
+        o.writeInt(e.getValue());
+      }
+    });
+  }
+
+  static byte[] getChunk(String id, int index) throws IOException {
+    return build(GET_CHUNK, o -> {
+      string(o, id);
+      o.writeInt(index);
+    });
+  }
+
+  /** {@code type} is CHUNK or PUT_CHUNK. Empty data means the file is no longer available. */
+  static byte[] chunk(int type, String id, int index, byte[] data) throws IOException {
+    return build(type, o -> {
+      string(o, id);
+      o.writeInt(index);
+      o.writeInt(data.length);
+      o.write(data);
+    });
+  }
+
+  /** Both vaults agreed when the computer's was at {@code version}, except for these records. */
+  static byte[] synced(long version, Collection<String> except) throws IOException {
+    return build(SYNCED, o -> {
+      o.writeLong(version);
+      o.writeInt(except.size());
+      for (String id : except) string(o, id);
+    });
+  }
+
   static byte[] error(String message) throws IOException {
     return build(ERROR, o -> string(o, message));
   }
@@ -205,12 +256,34 @@ final class SyncWire {
         m.flag = in.readUnsignedByte() == 1;
         m.version = in.readLong();
         break;
+      case FILES:
+        for (int i = 0, n = count(in, MAX_FILES); i < n; i++) m.ids.add(string(in, 36));
+        for (int i = 0, n = count(in, MAX_FILES); i < n; i++) {
+          String id = string(in, 36);
+          m.wanted.put(id, in.readInt());
+        }
+        break;
+      case GET_CHUNK:
+      case CHUNK:
+      case PUT_CHUNK:
+        m.id = string(in, 36);
+        m.index = in.readInt();
+        if (m.type != GET_CHUNK) m.data = blob(in);
+        break;
+      case SYNCED:
+        m.version = in.readLong();
+        for (int i = 0, n = count(in); i < n; i++) m.ids.add(string(in, 36));
+        break;
+      case CHUNK_STORED:
+        m.flag = in.readUnsignedByte() == 1;
+        break;
       case ERROR:
         m.text = string(in, 1000);
         break;
       case PAIR_CONFIRM:
       case PAIR_REJECT:
       case GET_MANIFEST:
+      case GET_FILES:
       case CHANGED:
       case PING:
       case PONG:

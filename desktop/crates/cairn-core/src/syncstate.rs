@@ -16,7 +16,7 @@ pub struct Peer {
     pub port: u16,
     pub bluetooth: String,
     pub last_sync: i64,
-    /// Records both devices held after the last completed sync. Only the initiator uses it.
+    /// Records both devices held after the last completed sync.
     pub base: Manifest,
 }
 

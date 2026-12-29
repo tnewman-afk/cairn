@@ -18,6 +18,10 @@ final class SyncManager {
     void pairFailed(String reason);
 
     void vaultUpdated();
+
+    default void exchanged(String name, int received, int sent) {}
+
+    default void fileArrived() {}
   }
 
   static final class Status {
@@ -25,7 +29,43 @@ final class SyncManager {
     String name, fingerprint, address, error, transport = "Wi-Fi";
     boolean connected, syncing;
     long lastSync;
+    /** Records changed on this phone that the computer does not have yet. */
+    int pending;
+    /** Files moving now, and ones no connected device has. */
+    int files, missingFiles;
+    long bytesDone, bytesTotal;
   }
+
+  /** One line of the recent-activity list. */
+  static final class Event {
+    final long when;
+    final String text;
+    final boolean problem;
+
+    Event(long when, String text, boolean problem) {
+      this.when = when;
+      this.text = text;
+      this.problem = problem;
+    }
+  }
+
+  private static final class Transfer {
+    int files, missing;
+    long done, total;
+  }
+
+  enum State { OFF, WAITING, SYNCING, SYNCED, ATTENTION }
+
+  /** The one-line answer to "is it synced?" shown on every main page. */
+  static final class Overview {
+    State state = State.OFF;
+    String title = "Sync is not set up", detail = "";
+    int pending;
+  }
+
+  private final ArrayDeque<Event> events = new ArrayDeque<>();
+  private final Map<SyncClient, Transfer> transfers = new HashMap<>();
+  private volatile boolean usbPairing;
 
   private static final long RETRY_MS = 20_000, DIAL_MS = 5_000;
 
@@ -205,6 +245,43 @@ final class SyncManager {
     launch(c);
   }
 
+  /** The next computer that connects over the cable is a new one to pair. */
+  void pairOverUsb(boolean on) {
+    usbPairing = on;
+  }
+
+  /** A computer opened a connection over the USB cable. */
+  void incoming(SyncLink link) {
+    SyncClient c = new SyncClient(this, link, usbPairing);
+    synchronized (this) {
+      if (stopped || (!state.enabled && !usbPairing)) {
+        c.close();
+        try {
+          link.close();
+        } catch (java.io.IOException ignored) {
+          // The computer sees the closed connection either way.
+        }
+        return;
+      }
+      usbPairing = false;
+      clients.put(c, Boolean.FALSE);
+    }
+    launch(c);
+  }
+
+  /** Closes other links to the same computer. Returns whether there were any. */
+  boolean replaceOthers(SyncClient c) {
+    List<SyncClient> close = new ArrayList<>();
+    synchronized (this) {
+      for (SyncClient other : clients.keySet())
+        if (other != c && other.remoteKey() != null && Arrays.equals(other.remoteKey(), c.remoteKey()))
+          close.add(other);
+      clients.keySet().removeAll(close);
+    }
+    for (SyncClient other : close) other.close();
+    return !close.isEmpty();
+  }
+
   /** A Cairn computer seen by network discovery. */
   void discovered(String id, String address, int port) {
     synchronized (this) {
@@ -249,7 +326,96 @@ final class SyncManager {
     listener.changed();
   }
 
+  synchronized List<Event> events() {
+    return new ArrayList<>(events);
+  }
+
+  private synchronized void log(String text, boolean problem) {
+    Event last = events.peekFirst();
+    if (last != null && last.text.equals(text) && last.problem == problem) events.pollFirst();
+    events.addFirst(new Event(System.currentTimeMillis(), text, problem));
+    while (events.size() > 30) events.pollLast();
+  }
+
+  private String peerName(SyncClient c) {
+    SyncState.Peer p = c.remoteKey() == null ? null : state.peer(c.remoteKey());
+    return p == null ? c.remoteName : p.name;
+  }
+
+  static String transport(String host) {
+    return host.startsWith("bt:") ? "Bluetooth" : host.startsWith("usb:") ? "USB cable" : "Wi-Fi";
+  }
+
+  /** How many records differ from what a computer is known to have. */
+  private static int pending(Map<String, byte[]> local, Map<String, byte[]> base) {
+    int n = 0;
+    for (Map.Entry<String, byte[]> e : local.entrySet())
+      if (!Arrays.equals(e.getValue(), base.get(e.getKey()))) n++;
+    for (String id : base.keySet()) if (!local.containsKey(id)) n++;
+    return n;
+  }
+
+  Overview overview(Map<String, byte[]> local) {
+    Overview o = new Overview();
+    List<Status> all = status(local);
+    if (all.isEmpty()) return o;
+    if (!enabled()) {
+      o.title = "Sync is paused";
+      o.detail = "Changes stay on this phone";
+      return o;
+    }
+    Status active = null, connected = null, problem = null, recent = null;
+    for (Status s : all) {
+      o.pending = Math.max(o.pending, s.pending);
+      if (s.connected && (s.syncing || s.files > 0)) active = s;
+      if (s.connected) connected = s;
+      if (!s.connected && attention(s.error)) problem = s;
+      if (recent == null || s.lastSync > recent.lastSync) recent = s;
+    }
+    if (active != null) {
+      o.state = State.SYNCING;
+      o.title = "Syncing with " + active.name;
+      o.detail =
+          active.files > 0
+              ? active.files + (active.files == 1 ? " file · " : " files · ") + percent(active) + "%"
+              : "Checking for changes";
+    } else if (problem != null) {
+      o.state = State.ATTENTION;
+      o.title = "Sync needs attention";
+      o.detail = problem.error;
+    } else if (connected != null && !connected.error.isEmpty()) {
+      o.state = State.ATTENTION;
+      o.title = "Synced, with a warning";
+      o.detail = connected.error;
+    } else if (connected != null) {
+      o.state = State.SYNCED;
+      o.title = "Up to date with " + connected.name;
+      o.detail = "Connected over " + connected.transport;
+    } else {
+      o.state = State.WAITING;
+      o.title =
+          o.pending == 0
+              ? "Nothing waiting to sync"
+              : o.pending + (o.pending == 1 ? " change" : " changes") + " waiting to sync";
+      o.detail = "Open Cairn on " + (all.size() == 1 ? recent.name : "your other device");
+    }
+    return o;
+  }
+
+  static int percent(Status s) {
+    return s.bytesTotal <= 0 ? 0 : (int) Math.min(99, s.bytesDone * 100 / s.bytesTotal);
+  }
+
+  /** Problems that waiting will not fix. */
+  private static boolean attention(String error) {
+    return error.contains("Update Cairn") || error.contains("not paired") || error.contains("different device");
+  }
+
   synchronized List<Status> status() {
+    return status(null);
+  }
+
+  synchronized List<Status> status(Map<String, byte[]> local) {
     List<Status> out = new ArrayList<>();
     for (SyncState.Peer p : state.peers) {
       Status s = new Status();
@@ -259,12 +425,20 @@ final class SyncManager {
       s.address = p.host.isEmpty() ? "" : p.host + ":" + p.port;
       s.error = p.error;
       s.lastSync = p.lastSync;
+      if (local != null) s.pending = pending(local, p.base);
       for (Map.Entry<SyncClient, Boolean> e : clients.entrySet()) {
         byte[] k = e.getKey().remoteKey();
         if (e.getValue() && k != null && Arrays.equals(k, p.key)) {
           s.connected = true;
-          s.transport = e.getKey().host.startsWith("bt:") ? "Bluetooth" : "Wi-Fi";
+          s.transport = transport(e.getKey().host);
           s.syncing = syncing.contains(e.getKey());
+          Transfer t = transfers.get(e.getKey());
+          if (t != null) {
+            s.files = t.files;
+            s.missingFiles = t.missing;
+            s.bytesDone = t.done;
+            s.bytesTotal = t.total;
+          }
         }
       }
       out.add(s);
@@ -346,12 +520,13 @@ final class SyncManager {
       if (c.host.startsWith("bt:")) {
         p.bluetooth = c.host.substring(3);
         state.bluetoothEnabled = true;
-      } else {
+      } else if (!c.host.startsWith("usb:")) {
         p.host = c.host;
         p.port = c.port;
       }
       routeIndex.remove(hex(p.key));
       p.error = "";
+      log("Connected to " + name + " over " + transport(c.host), false);
       retryAt.remove(hex(p.key));
     }
     save();
@@ -371,12 +546,13 @@ final class SyncManager {
       if (c.host.startsWith("bt:")) {
         p.bluetooth = c.host.substring(3);
         state.bluetoothEnabled = true;
-      } else {
+      } else if (!c.host.startsWith("usb:")) {
         p.host = c.host;
         p.port = c.port;
       }
       routeIndex.remove(hex(p.key));
       state.peers.add(p);
+      log("Paired with " + name, false);
     }
     save();
     listener.paired(name);
@@ -418,19 +594,65 @@ final class SyncManager {
   synchronized void note(SyncClient c, String message) {
     SyncState.Peer p = c.remoteKey() == null ? null : state.peer(c.remoteKey());
     if (p != null) p.error = message;
+    log(message, true);
+  }
+
+  private static String items(int n) {
+    return n + (n == 1 ? " item" : " items");
+  }
+
+  /** A merge round finished. Rounds that moved nothing are not worth a line. */
+  void exchanged(SyncClient c, int received, int sent) {
+    if (received + sent == 0) return;
+    String name;
+    synchronized (this) {
+      name = peerName(c);
+      log(
+          received == 0
+              ? "Sent " + items(sent) + " to " + name
+              : sent == 0
+                  ? "Received " + items(received) + " from " + name
+                  : "Received " + items(received) + " and sent " + items(sent) + ", " + name,
+          false);
+    }
+    listener.exchanged(name, received, sent);
+  }
+
+  void transfer(SyncClient c, int files, long done, long total, int missing) {
+    synchronized (this) {
+      Transfer t = transfers.computeIfAbsent(c, k -> new Transfer());
+      t.files = files;
+      t.done = done;
+      t.total = total;
+      if (missing >= 0) t.missing = missing;
+    }
+    listener.changed();
+  }
+
+  void fileMoved(SyncClient c, boolean arrived) {
+    synchronized (this) {
+      log(arrived ? "Received a file from " + peerName(c) : "Sent a file to " + peerName(c), false);
+    }
+    if (arrived) {
+      listener.fileArrived();
+      notifyClients(c);
+    }
   }
 
   void ended(SyncClient c, String failure) {
     synchronized (this) {
-      clients.remove(c);
+      boolean open = Boolean.TRUE.equals(clients.remove(c));
       syncing.remove(c);
+      transfers.remove(c);
       if (stopped) return;
+      if (open) log("Disconnected from " + peerName(c), false);
       byte[] key = c.remoteKey() != null ? c.remoteKey() : c.target;
       SyncState.Peer p = key == null ? null : state.peer(key);
       if (p != null) {
         if (failure != null) {
           p.error = failure;
           routeIndex.merge(hex(p.key), 1, Integer::sum);
+          if (attention(failure)) log(failure, true);
         }
         retryAt.put(
             hex(p.key),

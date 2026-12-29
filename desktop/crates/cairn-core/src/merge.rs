@@ -276,6 +276,14 @@ pub fn merge_conflict(local: &Note, remote: &Note) -> Note {
     revisions.retain(|r| r.value != current && seen.insert(r.value.clone()));
     revisions.truncate(10);
     merged.history = revisions;
+    // A file added on either side survives. Removing one again is easy; losing one is not.
+    for a in &loser.attachments {
+        if merged.attachments.len() < crate::codec::MAX_ATTACHMENTS
+            && !merged.attachments.iter().any(|x| x.id == a.id)
+        {
+            merged.attachments.push(a.clone());
+        }
+    }
     merged
 }
 
