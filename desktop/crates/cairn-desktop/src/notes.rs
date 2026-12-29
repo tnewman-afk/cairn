@@ -1,7 +1,7 @@
 //! Notes: the notebook list and a distraction-free editor that saves after a short typing pause.
 
 use crate::app::{Action, App, Deferred, Modal, Nav};
-use crate::theme::{self, INK, LINE, MUTED};
+use crate::theme::{self, colour};
 use crate::vault::Unlocked;
 use cairn_core::note::{self, Note};
 use eframe::egui::{self, Align, Layout, RichText, TextEdit, Ui, Vec2};
@@ -125,7 +125,7 @@ impl App {
                         } else {
                             title
                         };
-                        ui.label(RichText::new(t).font(theme::serif(21.0)).color(INK));
+                        ui.label(RichText::new(t).font(theme::serif(21.0)).color(colour::ink()));
                         let preview: String = if body.trim().is_empty() {
                             "Start writing…".into()
                         } else {
@@ -133,7 +133,7 @@ impl App {
                         };
                         ui.add(
                             egui::Label::new(
-                                RichText::new(preview).font(theme::sans(14.0)).color(MUTED),
+                                RichText::new(preview).font(theme::sans(14.0)).color(colour::muted()),
                             )
                             .truncate(),
                         );
@@ -146,7 +146,7 @@ impl App {
                                 crate::app::date(n.modified)
                             ),
                             11.0,
-                            MUTED,
+                            colour::muted(),
                         );
                     });
                     #[cfg(windows)]
@@ -176,7 +176,7 @@ impl App {
                             "Choose New note to start writing."
                         },
                         15.0,
-                        MUTED,
+                        colour::muted(),
                     );
                 }
             });
@@ -197,7 +197,7 @@ impl App {
             ui.add_space(60.0);
             ui.vertical_centered(|ui| {
                 theme::heading(ui, "Nothing open", 26.0);
-                theme::text(ui, "Choose a note or start a new one.", 15.0, MUTED);
+                theme::text(ui, "Choose a note or start a new one.", 15.0, colour::muted());
             });
             return;
         };
@@ -248,7 +248,7 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 let failed = d.status.starts_with("Not saved");
-                theme::text(ui, &d.status, 13.0, if failed { theme::RED } else { MUTED });
+                theme::text(ui, &d.status, 13.0, if failed { colour::red() } else { colour::muted() });
                 if failed && theme::small(ui, "Retry").clicked() {
                     save = true;
                 }
@@ -259,9 +259,9 @@ impl App {
             let title = ui.add(
                 TextEdit::multiline(&mut d.title)
                     .id(egui::Id::unique(("note-title", &id)))
-                    .hint_text(RichText::new("Title").color(MUTED))
+                    .hint_text(RichText::new("Title").color(colour::muted()))
                     .font(theme::serif(30.0))
-                    .text_color(INK)
+                    .text_color(colour::ink())
                     .char_limit(cairn_core::codec::MAX_TITLE)
                     .desired_rows(1)
                     .frame(egui::Frame::NONE)
@@ -275,7 +275,7 @@ impl App {
             }
             ui.add_space(4.0);
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), egui::Sense::hover());
-            ui.painter().rect_filled(r, 0.0, LINE);
+            ui.painter().rect_filled(r, 0.0, colour::line());
             ui.add_space(8.0);
             let mut body_changed = false;
             egui::ScrollArea::vertical()
@@ -288,9 +288,9 @@ impl App {
                         .add(
                             TextEdit::multiline(&mut d.body)
                                 .id(egui::Id::unique(("note-body", &id)))
-                                .hint_text(RichText::new("Start writing…").color(MUTED))
+                                .hint_text(RichText::new("Start writing…").color(colour::muted()))
                                 .font(job_font)
-                                .text_color(INK)
+                                .text_color(colour::ink())
                                 .char_limit(cairn_core::codec::MAX_BODY)
                                 .desired_rows(rows)
                                 .frame(egui::Frame::NONE)

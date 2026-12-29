@@ -4,11 +4,15 @@
 mod app;
 #[cfg(any(windows, test))]
 mod ctap;
+mod codes;
+mod files_ui;
 mod items;
+mod jobs;
 mod keyring;
 mod modals;
 mod notes;
 mod passkeys;
+mod qr;
 mod platform;
 mod settings;
 mod setup_ui;

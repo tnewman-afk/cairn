@@ -1,6 +1,6 @@
 use crate::{
     app::{App, Gate, Modal},
-    theme::{self, GREEN, INK, MUTED},
+    theme,
 };
 use cairn_core::{
     bluetooth,
@@ -47,7 +47,7 @@ impl App {
                     theme::brand(ui, "ENCRYPTED STORAGE");
                     ui.add_space(30.0);
                     theme::heading(ui, "Welcome to Cairn", 38.0);
-                    theme::text(ui, "Transfer a vault from another device and keep its password, or start a new vault on this computer.", 16.0, INK);
+                    theme::text(ui, "Transfer a vault from another device and keep its password, or start a new vault on this computer.", 16.0, crate::theme::colour::ink());
                     ui.add_space(20.0);
                     if theme::full(ui, "Use an existing vault", true).clicked() {
                         self.gate.error.clear();
@@ -61,15 +61,12 @@ impl App {
                     theme::line(ui);
                     ui.add_space(12.0);
                     theme::muted(ui, "Already have a .cairn file?");
-                    if theme::full(ui, "Open encrypted backup", false).clicked()
-                        && let Some(path) = rfd::FileDialog::new().add_filter("Cairn backup", &["cairn"]).pick_file() {
-                        match std::fs::File::open(path).and_then(|mut f| cairn_core::store::read_bounded(&mut f)) {
-                            Ok(b) => { self.gate.error.clear(); self.gate.importing = Some(b); }
-                            Err(_) => self.gate.error = "The backup could not be read. Choose a complete Cairn backup.".into(),
-                        }
+                    if theme::full(ui, "Open encrypted backup", false).clicked() {
+                        self.gate.error.clear();
+                        self.read_bundle(true);
                     }
                     if !self.gate.error.is_empty() {
-                        theme::text(ui, &self.gate.error, 14.0, theme::RED);
+                        theme::text(ui, &self.gate.error, 14.0, crate::theme::colour::red());
                     }
                 });
             });
@@ -190,17 +187,17 @@ impl App {
     pub fn setup_gate(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().show(ui,|ui|{ui.vertical_centered(|ui|{
             ui.set_max_width(440.0);ui.add_space(30.0);theme::heading(ui,"Use an existing vault",32.0);
-            theme::text(ui,"On the device that already has your vault, unlock Cairn and choose Devices and sync > Set up another device. You will keep its existing password.",16.0,INK);
+            theme::text(ui,"On the device that already has your vault, unlock Cairn and choose Devices and sync > Set up another device. You will keep its existing password.",16.0,crate::theme::colour::ink());
             theme::input(ui,&mut self.setup.address,"Transfer address, e.g. 192.168.1.20:47813",false,80);
             if !self.gate.busy && theme::full(ui,"Connect over Wi-Fi",true).clicked(){self.receive_setup(self.setup.address.trim().to_string());}
-            if self.gate.busy{theme::text(ui,"Connecting… Keep both apps open and compare the code when it appears.",14.0,GREEN);}
+            if self.gate.busy{theme::text(ui,"Connecting… Keep both apps open and compare the code when it appears.",14.0,crate::theme::colour::green());}
             if bluetooth::supported(){
                 if !self.gate.busy && theme::secondary(ui,"Connect over Bluetooth").clicked(){match bluetooth::devices(){Ok(d)=>self.setup.devices=d,Err(e)=>self.gate.error=e.to_string()};}
                 for d in self.setup.devices.clone(){if theme::secondary(ui,&format!("{} · {}",d.name,d.address)).clicked()&&!self.gate.busy{self.receive_setup(format!("bt:{}",d.address));}}
-                theme::text(ui,"Pair the devices in Windows Bluetooth settings first. Enable Bluetooth on the existing device's transfer screen.",13.0,MUTED);
+                theme::text(ui,"Pair the devices in Windows Bluetooth settings first. Enable Bluetooth on the existing device's transfer screen.",13.0,crate::theme::colour::muted());
                 if theme::secondary(ui,"Open Bluetooth settings").clicked(){let _=std::process::Command::new("explorer.exe").arg("ms-settings:bluetooth").spawn();}
             }
-            if !self.gate.error.is_empty(){theme::text(ui,&self.gate.error,14.0,MUTED);}
+            if !self.gate.error.is_empty(){theme::text(ui,&self.gate.error,14.0,crate::theme::colour::muted());}
             if theme::secondary(ui,"Cancel").clicked(){self.cancel_setup();self.gate=Gate::default();}
         });});
     }

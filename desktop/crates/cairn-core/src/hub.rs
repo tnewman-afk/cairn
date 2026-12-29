@@ -244,10 +244,17 @@ impl Hub {
         {
             return;
         }
+        // Automated checks stay on the loopback address. Release builds ignore this.
+        let address = if cfg!(debug_assertions) && std::env::var_os("CAIRN_TEST_LOOPBACK").is_some()
+        {
+            "127.0.0.1"
+        } else {
+            "0.0.0.0"
+        };
         let listener = PORTS
             .into_iter()
             .chain([0])
-            .find_map(|p| TcpListener::bind(("0.0.0.0", p)).ok());
+            .find_map(|p| TcpListener::bind((address, p)).ok());
         let Some(listener) = listener else {
             self.0.listening.store(false, Ordering::Relaxed);
             self.0

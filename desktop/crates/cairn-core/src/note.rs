@@ -168,8 +168,6 @@ pub fn field_label(key: &str) -> String {
         "username" => "Username or email",
         "password" => "Password",
         "totp" => "Login code setup key",
-        "issuer" => "Service",
-        "account" => "Account",
         "cardholdername" => "Cardholder",
         "cardnumber" => "Card number",
         "expirydate" => "Expiry (MM/YY)",

@@ -177,14 +177,14 @@ impl eframe::App for Prompt {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::PAPER).inner_margin(24)).show(ui,|ui|{
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(crate::theme::colour::paper()).inner_margin(24)).show(ui,|ui|{
             egui::ScrollArea::vertical().show(ui,|ui|{
                 theme::section_label(ui,"CAIRN    /    PASSKEYS");
                 let req=&self.pending.request;
                 let make=req.account.is_some();
                 theme::heading(ui,if make{"Save passkey"}else{"Sign in"},30.0);
-                theme::strong(ui,&req.rp,20.0,theme::GREEN);
-                if let Some((label,_))=&req.account{theme::text(ui,label,17.0,theme::INK);}
+                theme::strong(ui,&req.rp,20.0,crate::theme::colour::green());
+                if let Some((label,_))=&req.account{theme::text(ui,label,17.0,crate::theme::colour::ink());}
                 ui.add_space(12.0);
                 if let Some((_,keys))=&self.choices{
                     let mut result=None;
@@ -204,7 +204,7 @@ impl eframe::App for Prompt {
                         self.pw=Default::default();
                     }
                 }
-                if !self.error.is_empty(){theme::text(ui,self.error,15.0,theme::RED);}
+                if !self.error.is_empty(){theme::text(ui,self.error,15.0,crate::theme::colour::red());}
                 if theme::secondary(ui,"Cancel").clicked() || self.finished {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }

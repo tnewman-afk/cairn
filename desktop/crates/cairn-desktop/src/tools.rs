@@ -1,7 +1,7 @@
 //! Tools: generator, password health, document dates, imports and exports.
 
-use crate::app::{AfterVerify, App, Deferred, Modal, Nav, Page, Pane, PasswordPrompt, Purpose};
-use crate::theme::{self, INK, MUTED, RED};
+use crate::app::{AfterVerify, App, Deferred, Modal, Nav, Page, Pane};
+use crate::theme::{self, colour};
 use crate::vault::Unlocked;
 use cairn_core::{csv, tools};
 use eframe::egui::{self, RichText, Ui};
@@ -19,36 +19,27 @@ impl App {
             if theme::action_row(ui, "Generator", "Passwords, passphrases and usernames").clicked() {
                 self.deferred.push(Deferred::Nav(Nav::Go(Page::Generator)));
             }
-            if theme::action_row(ui, "Password health", "Review reused and older passwords").clicked() {
+            let flagged = tools::review(&v.notes).len();
+            let health = if flagged == 0 { "Nothing to fix right now".to_string() } else { format!("{flagged} to review") };
+            if theme::action_row(ui, "Password health", &health).clicked() {
                 self.deferred.push(Deferred::Nav(Nav::Go(Page::Health)));
             }
             if theme::action_row(ui, "Document due dates", "Review upcoming expiries").clicked() {
                 self.deferred.push(Deferred::Nav(Nav::Go(Page::DueDates)));
             }
             theme::section_label(ui, "PHONE & COMPUTER SYNC");
-            if theme::action_row(ui, "Devices and sync", "Pair your phone over Wi-Fi and keep both up to date").clicked() {
+            if theme::action_row(ui, "Devices and sync", "Keep your phone and computer in step over Wi-Fi, a USB cable or Bluetooth").clicked() {
                 self.deferred.push(Deferred::Nav(Nav::Go(Page::Devices)));
             }
             theme::section_label(ui, "IMPORT & BACKUP");
             if theme::action_row(ui, "Import NordPass / browser CSV", "Preview before importing").clicked() {
                 self.import_csv();
             }
-            if theme::action_row(ui, "Import encrypted Cairn file", "Merge a backup or shared item").clicked()
-                && let Some(bytes) = crate::app::pick_cairn_file() {
-                    self.modal = Some(Modal::Password(PasswordPrompt {
-                        title: "Open encrypted file".into(),
-                        purpose: Purpose::ImportFile(bytes),
-                        first: Zeroizing::new(String::new()),
-                        second: Zeroizing::new(String::new()),
-                        error: String::new(),
-                        working: false,
-                    }));
-                }
-            if theme::action_row(ui, "Save encrypted backup", "Notebook and passwords only. Back up passkeys separately.").clicked() {
-                match v.backup() {
-                    Ok(bytes) => self.save_file("Cairn-backup.cairn", "Cairn encrypted file", "cairn", &bytes),
-                    Err(_) => self.notice("Could not create backup", "Check the vault and try again."),
-                }
+            if theme::action_row(ui, "Import encrypted Cairn file", "Merge a backup or shared item").clicked() {
+                self.deferred.push(Deferred::ReadFile);
+            }
+            if theme::action_row(ui, "Save encrypted backup", &self.backup_note(v)).clicked() {
+                self.deferred.push(Deferred::Backup);
             }
             if theme::action_row(ui, "Export plaintext CSV", "Export unencrypted text after verification").clicked() {
                 self.verify("Export plaintext secrets", AfterVerify::ExportCsv);
@@ -58,9 +49,31 @@ impl App {
                 ui,
                 "Encrypted backups open on the phone with Open encrypted backup or Import encrypted Cairn file. With sync, you rarely need them, but keep one tested copy.",
                 13.0,
-                MUTED,
+                colour::muted(),
             );
         });
+    }
+
+    fn backup_note(&self, v: &Unlocked) -> String {
+        let files = cairn_core::files::refs(&v.notes);
+        let size: u64 = files.iter().map(|r| r.size).sum();
+        let what = if files.is_empty() {
+            "Everything in your vault in one encrypted file".to_string()
+        } else {
+            format!(
+                "Everything in your vault, with {} ({})",
+                crate::items::plural(files.len(), "file"),
+                cairn_core::files::readable(size)
+            )
+        };
+        let days = (cairn_core::note::now_ms() / 1000 - self.settings.last_backup) / 86_400;
+        let when = match (self.settings.last_backup, days) {
+            (0, _) => "No backup saved from this computer yet".to_string(),
+            (_, 0) => "Last saved today".to_string(),
+            (_, 1) => "Last saved yesterday".to_string(),
+            (_, d) => format!("Last saved {d} days ago"),
+        };
+        format!("{what}. {when}.")
     }
 
     fn import_csv(&mut self) {
@@ -104,24 +117,25 @@ impl App {
             for (i, m) in ["Password", "Passphrase", "Username"].iter().enumerate() {
                 if theme::tab(ui, m, g.mode == i).clicked() && g.mode != i {
                     g.mode = i;
-                    g.length = if i == 1 { "6".into() } else { "24".into() };
+                    g.length = if i == 1 { 6 } else { 20 };
                     regenerate = true;
                 }
             }
         });
         ui.add_space(8.0);
         if g.mode != 2 {
-            theme::text(
-                ui,
-                if g.mode == 1 {
-                    "Words (6–12)"
-                } else {
-                    "Characters (12–128)"
-                },
-                13.0,
-                MUTED,
-            );
-            regenerate |= theme::input(ui, &mut g.length, "", false, 3).changed();
+            let (range, unit) = if g.mode == 1 {
+                (6..=12, "words")
+            } else {
+                (12..=64, "characters")
+            };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().slider_width = (ui.available_width() - 150.0).max(140.0);
+                regenerate |= ui
+                    .add(egui::Slider::new(&mut g.length, range).show_value(false))
+                    .changed();
+                theme::strong(ui, &format!("{} {unit}", g.length), 15.0, colour::ink());
+            });
         }
         if g.mode == 0 {
             let labels = [
@@ -129,7 +143,7 @@ impl App {
                 "Uppercase",
                 "Digits",
                 "Symbols",
-                "Exclude ambiguous characters",
+                "Leave out look-alikes such as l, 1, O and 0",
             ];
             for (i, l) in labels.iter().enumerate() {
                 regenerate |= ui
@@ -141,16 +155,19 @@ impl App {
         theme::panel_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             if g.output.is_empty() {
-                theme::text(ui, "Check length and character choices.", 16.0, RED);
+                theme::text(ui, "Check length and character choices.", 16.0, colour::red());
             } else {
                 ui.add(
                     egui::Label::new(
                         RichText::new(g.output.as_str())
                             .font(theme::mono(20.0))
-                            .color(INK),
+                            .color(colour::ink()),
                     )
                     .wrap(),
                 );
+                if g.mode != 2 {
+                    theme::strength(ui, &g.output);
+                }
             }
         });
         ui.add_space(10.0);
@@ -171,7 +188,7 @@ impl App {
             }
         });
         if regenerate && !use_it {
-            let n: usize = g.length.trim().parse().unwrap_or(0);
+            let n = g.length;
             *g.output = match g.mode {
                 0 => tools::password(
                     n,
@@ -194,34 +211,59 @@ impl App {
 
     pub fn health_page(&mut self, ui: &mut Ui, v: &mut Unlocked) {
         self.sub_header(ui, "Password health", "Tools");
-        theme::text(
-            ui,
-            "Local review flags for reuse, short/common patterns and age. No breach monitoring, strength guarantee or cracking-time estimate.",
-            14.0,
-            MUTED,
-        );
-        ui.add_space(10.0);
         let flags = tools::review(&v.notes);
+        let total = v
+            .notes
+            .iter()
+            .filter(|n| n.kind == "login" && n.trashed_at == 0 && !n.field("password").is_empty())
+            .count();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_max_width(760.0);
-                for (id, f) in &flags {
-                    let title = v
-                        .find(id)
-                        .map(|n| n.display_title().to_string())
-                        .unwrap_or_default();
-                    if theme::action_row(ui, &title, &f.join(", ")).clicked() {
-                        self.open_item(id);
+                theme::inset(ui, |ui| {
+                    let headline = if total == 0 {
+                        "No passwords yet".to_string()
+                    } else if flags.is_empty() {
+                        format!("All {total} look good")
+                    } else {
+                        format!("{} of {total} need a look", flags.len())
+                    };
+                    theme::heading(ui, &headline, 24.0);
+                    theme::muted(ui, "Checks for reused, old or easily guessed passwords, on this computer only. It cannot tell whether a password has leaked.");
+                });
+                let mut shown = std::collections::HashSet::new();
+                for (problem, title, advice) in [
+                    ("Reused", "REUSED", "If one site leaks it, the others are open too. Change these first."),
+                    ("Short or common pattern", "EASY TO GUESS", "Replace with a generated password."),
+                    ("Over 90 days old", "OVER 90 DAYS OLD", "Fine if strong and unique. Change any you have shared."),
+                ] {
+                    let group: Vec<_> = flags
+                        .iter()
+                        .filter(|(id, f)| f.iter().any(|x| *x == problem) && shown.insert(id.clone()))
+                        .filter_map(|(id, _)| v.find(id).cloned())
+                        .collect();
+                    if group.is_empty() {
+                        continue;
                     }
-                }
-                if flags.is_empty() {
-                    theme::text(
-                        ui,
-                        "No passwords were flagged by these checks.",
-                        16.0,
-                        MUTED,
-                    );
+                    theme::section_label(ui, &format!("{title} · {}", group.len()));
+                    theme::muted(ui, advice);
+                    ui.add_space(4.0);
+                    for n in group {
+                        let r = theme::row(ui, ("health", &n.id), false, |ui| {
+                            ui.horizontal(|ui| {
+                                theme::avatar(ui, "login", n.display_title(), 36.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    theme::strong(ui, n.display_title(), 15.0, colour::ink());
+                                    theme::muted(ui, n.field("username"));
+                                });
+                            });
+                        });
+                        if r.clicked() {
+                            self.open_item(&n.id);
+                        }
+                    }
                 }
             });
     }
@@ -232,7 +274,7 @@ impl App {
             ui,
             "Dates remain encrypted. This is an in-app review with no background notifications. Use YYYY-MM-DD in document expiry.",
             14.0,
-            MUTED,
+            colour::muted(),
         );
         ui.add_space(10.0);
         let today = time::OffsetDateTime::now_utc().date();
@@ -263,7 +305,7 @@ impl App {
                     }
                 }
                 if !any {
-                    theme::text(ui, "No documents have an expiry date.", 16.0, MUTED);
+                    theme::text(ui, "No documents have an expiry date.", 16.0, colour::muted());
                 }
             });
     }

@@ -316,7 +316,7 @@ fn update(
         .filter(|n| matches_login(n, &[]))
         .cloned()
         .ok_or("Login unavailable.")?;
-    if !valid_totp(&n) {
+    if totp_problem(&n).is_some() {
         return Err("Check the authenticator settings in the full editor.");
     }
     n.title.zeroize();
@@ -387,7 +387,7 @@ impl App {
             }
         }
         if !self.quick.error.is_empty() {
-            theme::text(ui, self.quick.error, 14., RED);
+            theme::text(ui, self.quick.error, 14., colour::red());
         } else if self.quick.prefs.enabled {
             theme::muted(
                 ui,

@@ -16,7 +16,7 @@ fn main() {
         fn RegisterClipboardFormatW(name: *const u16) -> u32;
     }
 
-    let mut clip = platform::Clipboard::new();
+    let mut clip = platform::Clipboard::new(true);
     assert_eq!(
         unsafe { CountClipboardFormats() },
         0,

@@ -6,8 +6,14 @@ mod app;
 #[cfg(windows)]
 #[path = "../src/ctap.rs"]
 mod ctap;
+#[path = "../src/codes.rs"]
+mod codes;
+#[path = "../src/files_ui.rs"]
+mod files_ui;
 #[path = "../src/items.rs"]
 mod items;
+#[path = "../src/jobs.rs"]
+mod jobs;
 #[path = "../src/keyring.rs"]
 mod keyring;
 #[path = "../src/modals.rs"]
@@ -18,6 +24,8 @@ mod notes;
 mod passkeys;
 #[path = "../src/platform.rs"]
 mod platform;
+#[path = "../src/qr.rs"]
+mod qr;
 #[path = "../src/settings.rs"]
 mod settings;
 #[path = "../src/setup_ui.rs"]
@@ -45,6 +53,167 @@ struct Review {
     frame: usize,
     note_id: String,
     started: Instant,
+}
+
+/// Renders every main screen of the made-up vault from cairn-core's `demo` example:
+/// `cargo run --example fixture -- --demo <directory> [dark]`.
+struct Tour {
+    app: App,
+    step: usize,
+    wait: usize,
+    started: Instant,
+    suffix: &'static str,
+}
+
+impl Tour {
+    fn id(&self, kind: &str, title: &str) -> String {
+        let g = self.app.shared.lock().unwrap();
+        let notes = &g.as_ref().unwrap().notes;
+        let found = notes.iter().find(|n| n.kind == kind && n.title == title);
+        found.expect("demo item").id.clone()
+    }
+}
+
+impl eframe::App for Tour {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        assert!(self.started.elapsed() < Duration::from_secs(60), "timeout");
+        self.app.ui(ui, frame);
+        ctx.request_repaint_after(Duration::from_millis(30));
+        if self.app.gate.busy {
+            return;
+        }
+        if !self.app.unlocked() {
+            *self.app.gate.password = FIXTURE.into();
+            self.app.submit_gate(false);
+            return;
+        }
+        const SHOTS: [&str; 13] = [
+            "vault", "document", "codes", "code", "edit", "add-code", "devices", "settings",
+            "generator", "health", "tools", "notes", "narrow",
+        ];
+        self.wait += 1;
+        if self.wait == 8 {
+            let name = format!("{}{}", SHOTS[self.step], self.suffix);
+            capture(&ctx, name.leak());
+        }
+        if self.wait < 12 && self.step > 0 || self.wait < 9 {
+            return;
+        }
+        self.wait = 0;
+        self.step += 1;
+        let go = |app: &mut App, page| app.navigate(Nav::Go(page));
+        let app = &mut self.app;
+        match self.step {
+            1 => {
+                let id = self.id("document", "Passport");
+                self.app.navigate(Nav::Pane(Pane::Detail(id)));
+            }
+            2 => go(app, Page::Codes),
+            3 => {
+                let id = self.id("authenticator", "Forge");
+                self.app.navigate(Nav::Pane(Pane::Detail(id)));
+            }
+            4 => {
+                go(app, Page::Vault("login".into()));
+                let id = self.id("login", "Forge");
+                self.app.navigate(Nav::Pane(Pane::Edit(id)));
+            }
+            5 => {
+                go(app, Page::Codes);
+                app.modal = Some(app::Modal::AddCode { record: None });
+            }
+            6 => {
+                app.modal = None;
+                go(app, Page::Devices);
+            }
+            7 => go(app, Page::Settings),
+            8 => go(app, Page::Generator),
+            9 => go(app, Page::Health),
+            10 => go(app, Page::Tools),
+            11 => {
+                go(app, Page::Notes);
+                let id = self.id("note", "Weekend walk");
+                self.app.navigate(Nav::Note(Some(id)));
+            }
+            12 => {
+                go(app, Page::Vault("all".into()));
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(560.0, 720.0)));
+            }
+            _ => {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                self.step = 12;
+            }
+        }
+    }
+}
+
+/// Pairs an empty desktop vault with a phone or emulator that dials the printed port, then shows
+/// the result: `cargo run --example fixture -- --sync [seconds]`.
+struct Pairing {
+    app: App,
+    started: Instant,
+    limit: u64,
+    told: bool,
+    shots: usize,
+    settled: Option<Instant>,
+}
+
+impl eframe::App for Pairing {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.app.ui(ui, frame);
+        ctx.request_repaint_after(Duration::from_millis(60));
+        if self.app.gate.busy {
+            return;
+        }
+        if !self.app.unlocked() {
+            *self.app.gate.password = FIXTURE.into();
+            self.app.submit_gate(false);
+            return;
+        }
+        let Some(hub) = self.app.hub.clone() else {
+            return;
+        };
+        if !self.told {
+            self.told = true;
+            hub.open_pairing();
+            println!("PORT {}", hub.port());
+            self.app.navigate(Nav::Go(Page::Devices));
+        }
+        if let Some(app::Modal::Pair { conn, code, .. }) = &self.app.modal {
+            println!("CODE {code}");
+            hub.answer(*conn, true);
+            self.app.modal = None;
+        }
+        let waiting = {
+            let g = self.app.shared.lock().unwrap();
+            let v = g.as_ref().unwrap();
+            let refs = cairn_core::files::refs(&v.notes);
+            v.notes.len() < 5 || refs.iter().any(|r| !v.files.has(r))
+        };
+        if !waiting && self.app.sync.state == app::SyncState::Synced && self.settled.is_none() {
+            self.settled = Some(Instant::now());
+            println!("SYNCED {:?}", self.app.sync.title);
+            for a in hub.activity() {
+                println!("  {}", a.text);
+            }
+        }
+        if let Some(at) = self.settled {
+            let due = [1, 2, 4];
+            if self.shots < 3 && at.elapsed().as_secs() >= due[self.shots] {
+                match self.shots {
+                    0 => capture(&ctx, "sync-page"),
+                    1 => self.app.navigate(Nav::Go(Page::Vault("login".into()))),
+                    _ => capture(&ctx, "sync-vault"),
+                }
+                self.shots += 1;
+            }
+        }
+        if self.started.elapsed().as_secs() > self.limit {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
 }
 
 fn capture(ctx: &egui::Context, name: &'static str) {
@@ -171,6 +340,61 @@ fn main() -> eframe::Result {
     let paths = vault::Paths::locate();
     assert_eq!(paths.dir, dir.path());
     std::fs::create_dir_all("target/fixture").unwrap();
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--demo") {
+        let from = std::path::Path::new(&args[2]);
+        std::fs::copy(from.join("vault.cairn"), paths.dir.join("vault.cairn")).unwrap();
+        std::fs::create_dir_all(paths.dir.join("files")).unwrap();
+        for f in std::fs::read_dir(from.join("files")).unwrap().flatten() {
+            std::fs::copy(f.path(), paths.dir.join("files").join(f.file_name())).unwrap();
+        }
+        let dark = args.get(3).is_some_and(|a| a == "dark");
+        let mut settings = vault::Settings::load(&paths);
+        settings.dark = Some(dark);
+        settings.save(&paths);
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_inner_size([1320.0, 800.0]),
+            ..Default::default()
+        };
+        return eframe::run_native(
+            "Cairn demo",
+            options,
+            Box::new(move |cc| {
+                let mut app = App::new(cc);
+                app.page = Page::Vault("all".into());
+                Ok(Box::new(Tour {
+                    app,
+                    step: 0,
+                    wait: 0,
+                    started: Instant::now(),
+                    suffix: if dark { "-dark" } else { "" },
+                }))
+            }),
+        );
+    }
+    if args.get(1).map(String::as_str) == Some("--sync") {
+        let opened = vault::open(Zeroizing::new(FIXTURE.into()), None).unwrap();
+        drop(vault::Unlocked::new(&paths, opened, None).unwrap());
+        let limit = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(50);
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_inner_size([1320.0, 860.0]),
+            ..Default::default()
+        };
+        return eframe::run_native(
+            "Cairn sync check",
+            options,
+            Box::new(move |cc| {
+                Ok(Box::new(Pairing {
+                    app: App::new(cc),
+                    started: Instant::now(),
+                    limit,
+                    told: false,
+                    shots: 0,
+                    settled: None,
+                }))
+            }),
+        );
+    }
     let opened = vault::open(Zeroizing::new(FIXTURE.into()), None).unwrap();
     let mut vault = vault::Unlocked::new(&paths, opened, None).unwrap();
     let mut state = SyncState::generate("Fixture");

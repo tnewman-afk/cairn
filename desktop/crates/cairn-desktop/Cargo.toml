@@ -10,19 +10,22 @@ cc = "1"
 [dependencies]
 ciborium = "0.2.2"
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa","std"] }
-arboard = { version = "3.7.0", default-features = false }
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
 cairn-core = { version = "0.7.0-rc.6", path = "../cairn-core" }
 directories = "6.0.0"
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
 if-addrs = "0.15"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
 rfd = "0.17.2"
+rqrr = "0.10"
 sha2 = "0.11.1"
 time = { version = "0.3.55", features = ["local-offset", "formatting", "parsing", "macros"] }
 zeroize = "1.9.1"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_StationsAndDesktops"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_StationsAndDesktops", "Win32_Graphics_Gdi"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

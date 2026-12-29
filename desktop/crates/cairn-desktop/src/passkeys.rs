@@ -107,7 +107,7 @@ impl App {
                 theme::section_label(ui,if mgr.exporting{"BACK UP PASSKEYS"}else{"RESTORE PASSKEYS"});
                 theme::muted(ui,&path.display().to_string());
                 if !mgr.exporting{
-                    theme::text(ui,"Only open files you trust. Existing passkeys are kept.",16.0,theme::INK);
+                    theme::text(ui,"Only open files you trust. Existing passkeys are kept.",16.0,crate::theme::colour::ink());
                     theme::input(ui,&mut mgr.source,"Backup password (if different)",true,1024);
                 }
                 mgr.pw.draw(ui,mgr.legacy);
@@ -128,10 +128,10 @@ impl App {
             }
             theme::section_label(ui,"USE YOUR PHONE");
             theme::card(ui,false,|ui|{
-                theme::strong(ui,"Sign in with a QR code",18.0,theme::INK);
-                theme::text(ui,"1. Choose Sign in with a passkey on the site.",15.0,theme::INK);
-                theme::text(ui,"2. In the system prompt choose another device, then a phone or tablet.",15.0,theme::INK);
-                theme::text(ui,"3. Scan that QR with your phone camera. Choose Cairn if offered and approve the site.",15.0,theme::INK);
+                theme::strong(ui,"Sign in with a QR code",18.0,crate::theme::colour::ink());
+                theme::text(ui,"1. Choose Sign in with a passkey on the site.",15.0,crate::theme::colour::ink());
+                theme::text(ui,"2. In the system prompt choose another device, then a phone or tablet.",15.0,crate::theme::colour::ink());
+                theme::text(ui,"3. Scan that QR with your phone camera. Choose Cairn if offered and approve the site.",15.0,crate::theme::colour::ink());
                 theme::muted(ui,"Keep both devices online and nearby with Bluetooth on. The site starts the request. Cairn transfer codes are for backups only.");
                 #[cfg(windows)]
                 if theme::small(ui,"Bluetooth settings").clicked(){crate::winpass::settings(false);}
@@ -144,7 +144,7 @@ impl App {
                     1=>"Enable Cairn under Windows passkey settings.",
                     0=>"Register Cairn with Windows to use it for passkeys. Phone QR stays available.",
                     _=>"Native sign-in needs the signed Cairn package and a compatible Windows 11 update. Phone QR and backup transfer remain available.",
-                },16.0,theme::INK);
+                },16.0,crate::theme::colour::ink());
                 if status==0 && theme::primary(ui,"Register with Windows").clicked(){
                     if !crate::winpass::register(){mgr.message="Registration unavailable. Check the installed package and Windows updates.".into();}
                     mgr.state=None;
@@ -154,7 +154,7 @@ impl App {
             }
             theme::section_label(ui,"MOVE TO ANOTHER DEVICE");
             theme::muted(ui,"Your master password protects passkeys. Use a separate .cairnkeys backup to move them. Notebook backups, sync and CSV exclude passkeys.");
-            if !mgr.message.is_empty(){theme::strong(ui,&mgr.message,16.0,theme::INK);}
+            if !mgr.message.is_empty(){theme::strong(ui,&mgr.message,16.0,crate::theme::colour::ink());}
             let dialog=||rfd::FileDialog::new().add_filter("Encrypted passkeys",&["cairnkeys"]);
             if !new && theme::secondary(ui,"Back up passkeys").clicked(){
                 mgr.exporting=true;

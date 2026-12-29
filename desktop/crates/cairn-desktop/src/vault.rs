@@ -1,6 +1,7 @@
 //! The unlocked vault and its files. Locking drops `Unlocked`, which zeroes keys and records.
 
 use cairn_core::codec;
+use cairn_core::files::{self, Files, Ref};
 use cairn_core::crypto::{self, Key};
 use cairn_core::hub::VaultHost;
 use cairn_core::merge::{self, Manifest};
@@ -36,6 +37,9 @@ impl Paths {
     pub fn sync(&self) -> Store {
         Store::new(self.dir.join("sync.cairn"))
     }
+    pub fn files(&self) -> Files {
+        Files::new(self.dir.join("files"))
+    }
     pub fn settings(&self) -> PathBuf {
         self.dir.join("settings.txt")
     }
@@ -51,6 +55,8 @@ pub struct Unlocked {
     pub version: u64,
     /// IDs open in an editor; sync waits for them.
     pub busy: HashSet<String>,
+    /// Attached files, encrypted beside the vault.
+    pub files: Files,
 }
 
 pub type Shared = Arc<Mutex<Option<Unlocked>>>;
@@ -112,6 +118,7 @@ impl Unlocked {
             notes: o.notes,
             version: 1,
             busy: HashSet::new(),
+            files: paths.files(),
         };
         if let Some(sealed) = sealed {
             let had_sync = v.sync_store.exists();
@@ -249,7 +256,7 @@ impl VaultHost for Host {
             return Ok(None);
         }
         v.transaction(|all| merge::apply(all, upserts, deletes))
-            .map_err(|_| "The other device's vault could not be saved here. Check free space and the 8 MiB limit.".to_string())?;
+            .map_err(|_| "The other device's vault could not be saved here. Check free space.".to_string())?;
         Ok(Some(v.version))
     }
 
@@ -260,6 +267,12 @@ impl VaultHost for Host {
             .as_ref()
             .map(|v| v.busy.clone())
             .unwrap_or_default()
+    }
+
+    fn files(&self) -> Option<(Files, Vec<Ref>)> {
+        let g = self.0.lock().unwrap();
+        let v = g.as_ref()?;
+        Some((v.files.clone(), files::refs(&v.notes)))
     }
 
     fn save_state(&self, state: &SyncState) -> Result<(), String> {
@@ -273,6 +286,13 @@ pub struct Settings {
     pub open_notes: bool,
     pub idle_minutes: u64,
     pub lock_minimised: bool,
+    /// `None` follows the system appearance.
+    pub dark: Option<bool>,
+    pub alphabetical: bool,
+    /// Whether the one-time note about copying was shown.
+    pub copy_explained: bool,
+    /// Unix seconds of the last backup saved from this computer, or 0.
+    pub last_backup: i64,
 }
 
 impl Settings {
@@ -281,6 +301,10 @@ impl Settings {
             open_notes: false,
             idle_minutes: 5,
             lock_minimised: true,
+            dark: None,
+            alphabetical: false,
+            copy_explained: false,
+            last_backup: 0,
         };
         if let Ok(text) = std::fs::read_to_string(paths.settings()) {
             for line in text.lines() {
@@ -288,6 +312,16 @@ impl Settings {
                     Some(("open", v)) => s.open_notes = v == "notes",
                     Some(("idle", v)) => s.idle_minutes = v.parse().unwrap_or(5).clamp(1, 60),
                     Some(("minimised", v)) => s.lock_minimised = v != "0",
+                    Some(("theme", v)) => {
+                        s.dark = match v {
+                            "dark" => Some(true),
+                            "light" => Some(false),
+                            _ => None,
+                        }
+                    }
+                    Some(("order", v)) => s.alphabetical = v == "name",
+                    Some(("copy_explained", v)) => s.copy_explained = v == "1",
+                    Some(("last_backup", v)) => s.last_backup = v.parse().unwrap_or(0),
                     _ => {}
                 }
             }
@@ -298,10 +332,18 @@ impl Settings {
     pub fn save(&self, paths: &Paths) {
         let _ = std::fs::create_dir_all(&paths.dir);
         let text = format!(
-            "open={}\nidle={}\nminimised={}\n",
+            "open={}\nidle={}\nminimised={}\ntheme={}\norder={}\ncopy_explained={}\nlast_backup={}\n",
             if self.open_notes { "notes" } else { "vault" },
             self.idle_minutes,
-            self.lock_minimised as u8
+            self.lock_minimised as u8,
+            match self.dark {
+                Some(true) => "dark",
+                Some(false) => "light",
+                None => "system",
+            },
+            if self.alphabetical { "name" } else { "recent" },
+            self.copy_explained as u8,
+            self.last_backup,
         );
         let _ = std::fs::write(paths.settings(), text);
     }

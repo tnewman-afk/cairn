@@ -1,4 +1,4 @@
-//! Windows record menus contain labels only. Resolve the record at activation time.
+//! Record menus contain labels only. Resolve the record at activation time.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,7 +20,7 @@ fn choices(n: &Note, notes: bool) -> Vec<(RowAction, &'static str)> {
         return vec![(Restore, "Restore item")];
     }
     let mut list = Vec::new();
-    if n.kind == "login" {
+    if n.kind == "login" || n.kind == "authenticator" {
         if !n.field("username").is_empty() {
             list.push((User, "Copy username"));
         }
@@ -28,7 +28,7 @@ fn choices(n: &Note, notes: bool) -> Vec<(RowAction, &'static str)> {
             list.push((Pass, "Copy password"));
         }
         if !n.field("totp").is_empty() && Totp::parse(n.field("totp")).is_ok() {
-            list.push((Code, "Copy authenticator code"));
+            list.push((Code, "Copy login code"));
         }
     }
     if n.kind == "note" {
@@ -53,7 +53,7 @@ fn choices(n: &Note, notes: bool) -> Vec<(RowAction, &'static str)> {
 fn icon(ui: &Ui, r: egui::Rect, a: RowAction) {
     let c = r.left_center() + egui::vec2(19., 0.);
     let p = ui.painter();
-    let st = egui::Stroke::new(1.5, if a == Trash { RED } else { GREEN });
+    let st = egui::Stroke::new(1.5, if a == Trash { colour::red() } else { colour::green() });
     let pt = |x, y| c + egui::vec2(x, y);
     let line = |a, b| {
         p.line_segment([a, b], st);
@@ -129,8 +129,8 @@ impl App {
         popup
             .frame(
                 egui::Frame::popup(&r.ctx.global_style())
-                    .fill(theme::WHITE)
-                    .stroke(egui::Stroke::new(1., theme::LINE))
+                    .fill(colour::surface())
+                    .stroke(egui::Stroke::new(1., colour::line()))
                     .corner_radius(14)
                     .inner_margin(7),
             )
@@ -145,7 +145,7 @@ impl App {
                         egui::Label::new(
                             RichText::new(n.display_title())
                                 .font(theme::bold(14.))
-                                .color(GREEN),
+                                .color(colour::green()),
                         )
                         .truncate(),
                     );
@@ -168,9 +168,9 @@ impl App {
                             rect,
                             8.,
                             if a == Trash {
-                                egui::Color32::from_rgb(253, 232, 227)
+                                colour::danger_fill()
                             } else {
-                                theme::SELECTED
+                                colour::selected()
                             },
                         );
                     }
@@ -179,7 +179,7 @@ impl App {
                         egui::Align2::LEFT_CENTER,
                         label,
                         theme::sans(15.),
-                        if a == Trash { RED } else { INK },
+                        if a == Trash { colour::red() } else { colour::ink() },
                     );
                     icon(ui, row.rect, a);
                     if row.clicked() {
@@ -213,11 +213,7 @@ impl App {
         match a {
             User => self.copy_secret(n.field("username")),
             Pass => self.copy_secret(n.field("password")),
-            Code => {
-                if let Ok(t) = Totp::parse(n.field("totp")) {
-                    self.copy_secret(&t.code(unix_seconds()));
-                }
-            }
+            Code => self.copy_code(n.field("totp")),
             NoteText => {
                 let value = Zeroizing::new(if active {
                     let d = self.note.as_ref().unwrap();
@@ -256,7 +252,7 @@ impl App {
                 }
                 c.modified = note::now_ms();
                 if self.store(v, c) && a == Restore {
-                    self.toast("Item restored.");
+                    self.toast("Item restored");
                 }
             }
             Trash => {

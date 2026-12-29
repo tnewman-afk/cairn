@@ -1,7 +1,7 @@
 //! Window shell: unlock gate, navigation rail, locking rules, background work and dialogs.
 
 use crate::platform::{self, Clipboard};
-use crate::theme::{self, GREEN, INK, LINE, MUTED, PAPER, RED, SELECTED, WHITE};
+use crate::theme::{self, colour};
 use crate::vault::{self, Host, Opened, Paths, Settings, Shared, Unlocked};
 use cairn_core::crypto::{self, Key};
 use cairn_core::hub::{Event, Hub};
@@ -13,9 +13,42 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
-fn valid_totp(n: &Note) -> bool {
-    let totp = n.field("totp");
-    totp.is_empty() || cairn_core::totp::Totp::parse(totp).is_ok()
+/// Why the login-code key cannot be saved, if it cannot.
+fn totp_problem(n: &Note) -> Option<String> {
+    let totp = n.field("totp").trim();
+    if totp.is_empty() {
+        return None;
+    }
+    cairn_core::totp::Totp::parse(totp).err()
+}
+
+fn blank(n: &Note) -> bool {
+    n.title.trim().is_empty()
+        && n.body.trim().is_empty()
+        && n.tags.trim().is_empty()
+        && n.attachments.is_empty()
+        && n.fields.iter().all(|(_, v)| v.trim().is_empty())
+}
+
+/// How things stand with the paired devices, in the words shown in every page header.
+#[derive(Clone, Default)]
+pub struct SyncOverview {
+    pub configured: bool,
+    pub state: SyncState,
+    pub title: String,
+    pub detail: String,
+    /// Records changed here that each device does not have yet.
+    pub pending: Vec<([u8; 32], usize)>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum SyncState {
+    #[default]
+    Off,
+    Waiting,
+    Syncing,
+    Synced,
+    Attention,
 }
 
 pub const DESTINATIONS: [&str; 5] = ["Vault", "Folders", "Notes", "Codes", "Tools"];
@@ -65,6 +98,8 @@ pub struct Draft {
     pub show_password: bool,
     pub dirty_at: Option<Instant>,
     pub status: String,
+    /// Put the cursor in the title on the first frame.
+    pub focus: bool,
 }
 
 pub struct NoteDraft {
@@ -140,12 +175,38 @@ pub enum Modal {
     },
     Generator,
     Licences,
+    /// Choose how to add a login code, for a record or on its own.
+    AddCode {
+        record: Option<String>,
+    },
+    OfferLink {
+        code: String,
+        record: String,
+        name: String,
+    },
+    LinkCode {
+        code: String,
+        query: String,
+    },
+    ImportCodes {
+        items: Vec<Note>,
+        repeated: usize,
+        unsupported: usize,
+    },
+    SetupCode {
+        title: String,
+        address: Zeroizing<String>,
+    },
+    Preview {
+        name: String,
+        preview: crate::files_ui::Preview,
+    },
 }
 
 pub enum Action {
     TrashNote(String),
-    #[cfg(windows)]
     TrashRecord(String, i64),
+    EmptyTrash,
     DeletePermanently(String),
     DeleteFolder(String),
     ExportCsv,
@@ -172,6 +233,7 @@ pub enum TextAction {
     RenameFolder(String),
     ManualPair,
     DeviceName,
+    RenameFile(String, String),
 }
 
 #[derive(Clone)]
@@ -201,6 +263,7 @@ pub enum AfterVerify {
     ChangeMaster,
     ExportCsv,
     ExportAttachment(String, String),
+    SetupCode(String),
 }
 
 pub enum Work {
@@ -209,12 +272,20 @@ pub enum Work {
     NewKey(Key, [u8; 16]),
     TransferKey(String, Key, [u8; 16]),
     Imported(Result<Vec<Note>, String>),
+    Job(u64, Result<crate::jobs::Finished, String>),
+    Qr(Result<crate::qr::Found, String>, Option<String>, u64),
 }
 
 /// Changes that must run after the vault lock is released, because they reach the sync engine.
 pub enum Deferred {
-    #[cfg(windows)]
     Row(String, crate::items::RowAction),
+    PickFiles(String),
+    Preview(String, String),
+    Backup,
+    ReadFile,
+    Link(String, Option<String>),
+    Restore(String),
+    SearchAll(String),
     Nav(Nav),
     Lock,
     RemovePeer([u8; 32]),
@@ -235,9 +306,16 @@ pub struct Gate {
     pub focused: bool,
 }
 
+pub struct Toast {
+    pub text: String,
+    at: Instant,
+    /// A trashed item that Undo restores.
+    undo: Option<String>,
+}
+
 pub struct Generator {
     pub mode: usize,
-    pub length: String,
+    pub length: usize,
     pub groups: [bool; 5],
     pub output: Zeroizing<String>,
 }
@@ -283,7 +361,17 @@ pub struct App {
     pub clipboard: Clipboard,
     pub generator: Generator,
     pub deferred: Vec<Deferred>,
-    pub toast: Option<(String, Instant)>,
+    pub toast: Option<Toast>,
+    pub job: Option<crate::jobs::Job>,
+    pub job_ticket: u64,
+    /// A new item that is not stored yet; it joins the vault with its first content.
+    pub fresh: Option<Note>,
+    /// Ctrl+N was pressed; the open list handles it.
+    pub add_requested: bool,
+    pub sync: SyncOverview,
+    /// When a USB cable was last looked for, and whether one was found.
+    pub cable_checked: Option<(Instant, bool)>,
+    manifest: Option<(u64, cairn_core::merge::Manifest)>,
     last_input: Instant,
     last_os_check: Instant,
     protected: bool,
@@ -297,6 +385,7 @@ impl App {
     fn with_paths(ctx: egui::Context, paths: Paths) -> App {
         theme::install(&ctx);
         let settings = Settings::load(&paths);
+        theme::appearance(&ctx, settings.dark);
         let (sync_tx, sync_rx) = mpsc::channel();
         let (work_tx, work_rx) = mpsc::channel();
         App {
@@ -305,7 +394,6 @@ impl App {
             paths,
             passkeys: Default::default(),
             work_epoch: 0,
-            settings,
             shared: Arc::new(Mutex::new(None)),
             hub: None,
             sync_rx,
@@ -333,15 +421,23 @@ impl App {
             folder_query: String::new(),
             revealed: HashMap::new(),
             modal: None,
-            clipboard: Clipboard::new(),
+            clipboard: Clipboard::new(settings.copy_explained),
             generator: Generator {
                 mode: 0,
-                length: "24".into(),
+                length: 20,
                 groups: [true; 5],
                 output: Zeroizing::new(String::new()),
             },
             deferred: Vec::new(),
             toast: None,
+            job: None,
+            job_ticket: 0,
+            fresh: None,
+            add_requested: false,
+            sync: SyncOverview::default(),
+            cable_checked: None,
+            manifest: None,
+            settings,
             last_input: Instant::now(),
             last_os_check: Instant::now(),
             protected: false,
@@ -360,7 +456,19 @@ impl App {
     }
 
     pub fn toast(&mut self, message: &str) {
-        self.toast = Some((message.into(), Instant::now()));
+        self.toast = Some(Toast {
+            text: message.into(),
+            at: Instant::now(),
+            undo: None,
+        });
+    }
+
+    /// A message with Undo, for an item that was just moved to Trash.
+    pub fn toast_undo(&mut self, message: &str, id: &str) {
+        self.toast(message);
+        if let Some(t) = self.toast.as_mut() {
+            t.undo = Some(id.to_string());
+        }
     }
 
     /// Commits a change and tells connected devices. Shows a notice and keeps the old copy on failure.
@@ -375,7 +483,7 @@ impl App {
             Err(_) => {
                 self.notice(
                     "Could not save changes",
-                    "Check storage and the 8 MiB vault limit. Your previous saved vault is intact.",
+                    "Check free storage. Your previous vault is intact and nothing was lost.",
                 );
                 false
             }
@@ -550,15 +658,25 @@ impl App {
     fn start_edit(&mut self, id: &str) {
         let mut g = self.shared.lock().unwrap();
         let Some(v) = g.as_mut() else { return };
-        let Some(n) = v.find(id).cloned() else { return };
+        let stored = v.find(id).cloned();
+        let new = stored.is_none();
+        let Some(n) = stored.or_else(|| self.fresh.take().filter(|f| f.id == id)) else {
+            return;
+        };
+        self.fresh = None;
         v.busy.insert(id.to_string());
         self.draft = Some(Draft {
+            focus: new,
             id: id.to_string(),
             password: Zeroizing::new(n.field("password").to_string()),
             note: n,
             show_password: false,
             dirty_at: None,
-            status: "Saved on this computer".into(),
+            status: if new {
+                "Not saved yet".into()
+            } else {
+                "Saved on this computer".into()
+            },
         });
     }
 
@@ -589,10 +707,41 @@ impl App {
         if explicit {
             n.change_password(&d.password);
         }
-        if !valid_totp(&n) {
-            d.status = "Not saved: check the authenticator secret/settings.".into();
+        // The first password of an item replaces nothing, so it saves like any other field.
+        if !explicit && n.field("password").is_empty() && !d.password.is_empty() {
+            n.change_password(&d.password);
+        }
+        let stored = v.find(&d.id).is_some();
+        if !stored && blank(&n) {
+            d.dirty_at = None;
+            d.status = if explicit {
+                "Not saved. Add a name or some details first.".into()
+            } else {
+                "Not saved yet".into()
+            };
+            return !explicit;
+        }
+        if n.kind == "authenticator" && n.field("totp").trim().is_empty() {
+            d.dirty_at = None;
+            d.status = "Not saved. Add the setup key, or read the QR code.".into();
+            return !explicit;
+        }
+        if let Some(problem) = totp_problem(&n) {
+            d.status = format!("Not saved. {problem}.");
             d.dirty_at = Some(Instant::now());
             return false;
+        }
+        if explicit && let Ok(a) = cairn_core::otpauth::Account::parse(n.field("totp")) {
+            // A pasted setup address also names the service and account.
+            if n.kind == "authenticator" && cairn_core::otpauth::is_address(n.field("totp")) {
+                if n.title.trim().is_empty() {
+                    n.title = a.display_name().to_string();
+                }
+                if n.field("username").trim().is_empty() && !a.issuer.is_empty() {
+                    n.set_field("username", a.name.clone());
+                }
+            }
+            n.set_field("totp", a.stored());
         }
         n.modified = cairn_core::note::now_ms();
         let saved = n.clone();
@@ -626,6 +775,10 @@ impl App {
         }
         self.passkeys = Default::default();
         self.cancel_setup();
+        self.cancel_job();
+        self.work_epoch += 1;
+        self.manifest = None;
+        self.sync = SyncOverview::default();
         let saved = self.flush_drafts(true);
         self.note = None;
         self.draft = None;
@@ -635,6 +788,7 @@ impl App {
         self.focus_sections = false;
         self.focus_toggle = false;
         self.last_section = "login".into();
+        self.fresh = None;
         self.alphabetical = false;
         self.pinned_only = false;
         // TextEdit undo histories are scoped to the unlocked session.
@@ -677,6 +831,8 @@ impl App {
         ) {
             Ok(v) => {
                 self.setup.pending = None;
+                // Files whose records are gone are deleted now, before anything new can arrive.
+                v.files.sweep(&v.notes);
                 *self.shared.lock().unwrap() = Some(v);
                 self.gate = Gate::default();
                 self.page = if self.settings.open_notes {
@@ -756,7 +912,15 @@ impl App {
                     }
                     self.notice("Pairing did not finish", &reason);
                 }
-                Event::VaultUpdated | Event::Status => {}
+                Event::Exchanged { name, received, .. } if received > 0 => {
+                    if self.page != Page::Devices {
+                        self.toast(&format!(
+                            "Received {} from {name}",
+                            crate::items::plural(received, "item")
+                        ));
+                    }
+                }
+                Event::VaultUpdated | Event::Status | Event::Exchanged { .. } => {}
             }
         }
     }
@@ -820,20 +984,25 @@ impl App {
                     }
                 }
             }
+            Work::Job(ticket, result) => self.job_finished(ticket, result),
+            Work::Qr(_, _, epoch) if epoch != self.work_epoch => {}
+            Work::Qr(found, record, _) => self.received_codes(found, record),
             Work::TransferKey(id, key, salt) => {
                 self.modal = None;
                 let sealed = {
                     let g = self.shared.lock().unwrap();
                     let Some(v) = g.as_ref() else { return };
                     let Some(n) = v.find(&id) else { return };
+                    let refs = cairn_core::files::refs(std::slice::from_ref(n));
                     cairn_core::codec::encode(std::slice::from_ref(n))
                         .ok()
                         .map(Zeroizing::new)
                         .and_then(|plain| crypto::encrypt(&plain, &key, &salt).ok())
+                        .map(|sealed| (sealed, refs, v.files.clone()))
                 };
                 match sealed {
-                    Some(bytes) => {
-                        self.save_file("Cairn-item.cairn", "Cairn encrypted file", "cairn", &bytes)
+                    Some((bytes, refs, store)) => {
+                        self.write_bundle("Cairn-item.cairn", bytes, refs, store, false)
                     }
                     None => self.notice("Could not prepare copy", "Check the item and vault size."),
                 }
@@ -964,14 +1133,14 @@ impl App {
                 let active = *label == current;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(72.0, 62.0), Sense::click());
                 let fill = if active {
-                    SELECTED
+                    colour::selected()
                 } else if resp.hovered() {
-                    PAPER
+                    colour::paper()
                 } else {
-                    WHITE
+                    colour::surface()
                 };
                 ui.painter().rect_filled(rect, 18.0, fill);
-                let colour = if active { GREEN } else { MUTED };
+                let colour = if active { colour::green() } else { colour::muted() };
                 let icon = egui::Rect::from_center_size(
                     rect.center() - Vec2::new(0.0, 9.0),
                     Vec2::splat(24.0),
@@ -992,7 +1161,7 @@ impl App {
                     ui.painter().rect_stroke(
                         rect,
                         18.0,
-                        egui::Stroke::new(2.0, GREEN),
+                        egui::Stroke::new(2.0, colour::green()),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -1058,29 +1227,8 @@ impl App {
                 if title != "Settings" && theme::small(ui, "Settings").clicked() {
                     self.deferred.push(Deferred::Nav(Nav::Go(Page::Settings)));
                 }
-                if ui.available_width() > 145.0
-                    && let Some(h) = &self.hub
-                {
-                    let status = h.status();
-                    let live = status.iter().filter(|p| p.connected).count();
-                    if !status.is_empty() {
-                        let label = if live > 0 {
-                            format!("● Synced with {live}")
-                        } else {
-                            "○ Not connected".into()
-                        };
-                        let r = ui.add(
-                            egui::Label::new(
-                                RichText::new(label)
-                                    .font(theme::sans(12.0))
-                                    .color(if live > 0 { GREEN } else { MUTED }),
-                            )
-                            .sense(Sense::click()),
-                        );
-                        if r.on_hover_text("Devices and sync").clicked() {
-                            self.deferred.push(Deferred::Nav(Nav::Go(Page::Devices)));
-                        }
-                    }
+                if self.sync.configured && ui.available_width() > 60.0 {
+                    self.sync_chip(ui);
                 }
             });
         });
@@ -1088,6 +1236,135 @@ impl App {
             theme::muted(ui, subtitle);
         }
         ui.add_space(12.0);
+    }
+
+    /// Answers "is it synced?" on every page. Clicking opens the sync page.
+    fn sync_chip(&mut self, ui: &mut Ui) {
+        let wide = ui.available_width() > 230.0;
+        let (symbol, tint) = sync_symbol(self.sync.state);
+        let label = match self.sync.state {
+            SyncState::Synced => "Synced".to_string(),
+            SyncState::Syncing => "Syncing…".to_string(),
+            SyncState::Attention => "Sync problem".to_string(),
+            SyncState::Off => "Sync paused".to_string(),
+            SyncState::Waiting => match self.sync.pending.iter().map(|p| p.1).max().unwrap_or(0) {
+                0 => "Not connected".to_string(),
+                n => format!("{n} to sync"),
+            },
+        };
+        let r = theme::chip(ui, symbol, if wide { &label } else { "" }, tint)
+            .on_hover_text(format!("{}\n{}", self.sync.title, self.sync.detail));
+        r.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sync: {}", self.sync.title))
+        });
+        if r.clicked() {
+            self.deferred.push(Deferred::Nav(Nav::Go(Page::Devices)));
+        }
+    }
+
+    /// Works out the overview once per frame, before any page takes the vault lock.
+    fn update_sync(&mut self) {
+        let Some(hub) = &self.hub else {
+            let configured = self.sync.configured;
+            self.sync = SyncOverview {
+                configured,
+                title: "Sync is paused".into(),
+                detail: "Changes stay on this computer".into(),
+                ..Default::default()
+            };
+            return;
+        };
+        let peers = hub.status();
+        if peers.is_empty() {
+            self.sync = SyncOverview::default();
+            return;
+        }
+        {
+            let g = self.shared.lock().unwrap();
+            let Some(v) = g.as_ref() else { return };
+            if self.manifest.as_ref().map(|m| m.0) != Some(v.version) {
+                self.manifest = Some((v.version, cairn_core::merge::manifest(&v.notes)));
+            }
+        }
+        let Some((_, local)) = &self.manifest else {
+            return;
+        };
+        let pending: Vec<([u8; 32], usize)> = peers
+            .iter()
+            .map(|p| {
+                let changed = local.iter().filter(|(k, h)| p.base.get(*k) != Some(h)).count();
+                let deleted = p.base.keys().filter(|k| !local.contains_key(*k)).count();
+                (p.key, changed + deleted)
+            })
+            .collect();
+        let items = |n: usize| crate::items::plural(n, "change");
+        let of = |key: &[u8; 32]| pending.iter().find(|p| &p.0 == key).map_or(0, |p| p.1);
+        let connected = peers.iter().find(|p| p.connected);
+        let lasting = |e: &str| {
+            e.contains("Update Cairn") || e.contains("not paired") || e.contains("different device")
+        };
+        let (state, title, detail) = if let Some(p) =
+            peers.iter().find(|p| p.syncing || p.transfer.is_some())
+        {
+            let detail = match p.transfer {
+                Some(t) => format!(
+                    "{} a file: {} of {}",
+                    if t.receiving { "Receiving" } else { "Sending" },
+                    cairn_core::files::readable(t.done),
+                    cairn_core::files::readable(t.total)
+                ),
+                None => "Checking for changes".into(),
+            };
+            (SyncState::Syncing, format!("Syncing with {}", p.name), detail)
+        } else if let Some(p) = peers.iter().find(|p| !p.connected && lasting(&p.error)) {
+            (
+                SyncState::Attention,
+                "Sync needs attention".into(),
+                p.error.clone(),
+            )
+        } else if let Some(p) = connected {
+            let via = p.transport.map(|t| t.label()).unwrap_or("Wi-Fi");
+            let n = of(&p.key);
+            if n > 0 {
+                (
+                    SyncState::Waiting,
+                    format!("{} to send", items(n)),
+                    format!("Connected to {} over {via}. An open item syncs when you close it.", p.name),
+                )
+            } else {
+                let mut detail = format!("Connected over {via}");
+                for other in peers.iter().filter(|o| !o.connected && of(&o.key) > 0) {
+                    detail += &format!(". {} waiting for {}", items(of(&other.key)), other.name);
+                }
+                (SyncState::Synced, format!("Up to date with {}", p.name), detail)
+            }
+        } else {
+            let most = pending.iter().map(|p| p.1).max().unwrap_or(0);
+            (
+                SyncState::Waiting,
+                if most == 0 {
+                    "Nothing waiting to sync".into()
+                } else {
+                    format!("{} waiting to sync", items(most))
+                },
+                if peers.len() == 1 {
+                    format!("Open Cairn on {}", peers[0].name)
+                } else {
+                    "Open Cairn on your other device".into()
+                },
+            )
+        };
+        let pending = match state {
+            SyncState::Synced => Vec::new(),
+            _ => pending,
+        };
+        self.sync = SyncOverview {
+            configured: true,
+            state,
+            title,
+            detail,
+            pending,
+        };
     }
 
     /// Sub-page header with Back, as the phone's `pageHeading`.
@@ -1125,7 +1402,7 @@ impl App {
                     theme::brand(ui, "ENCRYPTED STORAGE");
                     ui.add_space(30.0);
                     let label = if importing { "RESTORE NOTEBOOK" } else if existing { "NOTEBOOK LOCKED" } else { "WELCOME" };
-                    ui.label(RichText::new(label).font(theme::bold(11.0)).color(GREEN).extra_letter_spacing(1.4));
+                    ui.label(RichText::new(label).font(theme::bold(11.0)).color(colour::green()).extra_letter_spacing(1.4));
                     ui.add_space(10.0);
                     theme::heading(
                         ui,
@@ -1149,7 +1426,7 @@ impl App {
                             "Use at least 12 characters. Choose a unique password you can remember. It cannot be reset."
                         },
                         16.0,
-                        MUTED,
+                        colour::muted(),
                     );
                     ui.add_space(20.0);
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -1171,7 +1448,7 @@ impl App {
                     }
                     ui.add_space(4.0);
                     if !self.gate.error.is_empty() {
-                        theme::text(ui, &self.gate.error, 14.0, if self.gate.busy { MUTED } else { RED });
+                        theme::text(ui, &self.gate.error, 14.0, if self.gate.busy { colour::muted() } else { colour::red() });
                     }
                     ui.add_space(6.0);
                     let label = if creating { "Create notebook" } else { "Unlock notebook" };
@@ -1196,7 +1473,7 @@ impl App {
                             "Cairn locks with your computer and according to your idle and minimise settings."
                         },
                         13.0,
-                        MUTED,
+                        colour::muted(),
                     );
                 });
             });
@@ -1293,11 +1570,26 @@ impl App {
                 return;
             }
         }
-        if self.page == Page::Notes && pressed(Key::N) {
-            self.navigate(Nav::NewNote);
+        if pressed(Key::N) {
+            if self.page == Page::Notes {
+                self.navigate(Nav::NewNote);
+            } else if matches!(self.page, Page::Vault(_) | Page::Codes | Page::Folder(_)) {
+                self.navigate(Nav::Pane(Pane::Empty));
+                self.add_requested = self.pane == Pane::Empty;
+            }
         }
-        if self.note.is_some() && pressed(Key::S) {
-            self.flush_drafts(false);
+        if pressed(Key::S) {
+            if self.note.is_some() {
+                self.flush_drafts(false);
+            } else if self.draft.is_some() {
+                let shared = self.shared.clone();
+                let mut g = shared.lock().unwrap();
+                if let Some(v) = g.as_mut()
+                    && self.save_draft(v, true)
+                {
+                    self.toast("Saved");
+                }
+            }
         }
         if pressed(Key::F)
             && matches!(
@@ -1348,8 +1640,32 @@ impl App {
     fn run_deferred(&mut self) {
         for d in std::mem::take(&mut self.deferred) {
             match d {
-                #[cfg(windows)]
                 Deferred::Row(id, action) => self.row_action(id, action),
+                Deferred::PickFiles(id) => {
+                    if let Some(paths) = rfd::FileDialog::new().pick_files() {
+                        self.add_files(&id, paths);
+                    }
+                }
+                Deferred::Preview(item, file) => self.preview_file(&item, &file),
+                Deferred::Backup => self.save_backup(),
+                Deferred::ReadFile => self.read_bundle(false),
+                Deferred::Link(code, record) => self.link(&code, record),
+                Deferred::Restore(id) => {
+                    let shared = self.shared.clone();
+                    let mut g = shared.lock().unwrap();
+                    if let Some(v) = g.as_mut()
+                        && let Some(mut n) = v.find(&id).cloned()
+                    {
+                        n.trashed_at = 0;
+                        if self.store(v, n) {
+                            self.toast("Item restored");
+                        }
+                    }
+                }
+                Deferred::SearchAll(query) => {
+                    self.navigate(Nav::Go(Page::Vault("all".into())));
+                    self.query = query;
+                }
                 Deferred::Nav(n) => self.navigate(n),
                 Deferred::Lock => self.lock(),
                 Deferred::RemovePeer(k) => {
@@ -1394,26 +1710,48 @@ impl App {
     }
 
     fn show_toast(&mut self, ctx: &egui::Context) {
-        let Some((msg, at)) = &self.toast else { return };
-        if at.elapsed() > Duration::from_secs(4) {
+        let Some(t) = &self.toast else { return };
+        let long = t.undo.is_some();
+        if t.at.elapsed() > Duration::from_secs(if long { 8 } else { 4 }) {
             self.toast = None;
             return;
         }
+        // A running job already uses this spot.
+        let lift = if self.job.is_some() { -150.0 } else { -24.0 };
+        let mut undo = None;
         egui::Area::new(egui::Id::unique("toast"))
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -24.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, lift))
+            .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(INK)
+                    .fill(colour::ink())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(Margin::symmetric(18, 10))
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(msg.as_str())
-                                .font(theme::sans(14.0))
-                                .color(WHITE),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(t.text.as_str())
+                                    .font(theme::sans(14.0))
+                                    .color(colour::paper()),
+                            );
+                            if let Some(id) = &t.undo {
+                                let tint = if colour::dark() {
+                                    egui::Color32::from_rgb(0x1d, 0x6a, 0x3f)
+                                } else {
+                                    egui::Color32::from_rgb(0xa8, 0xe0, 0xc0)
+                                };
+                                if theme::quiet(ui, "Undo", tint).clicked() {
+                                    undo = Some(id.clone());
+                                }
+                            }
+                        });
                     });
             });
+        if let Some(id) = undo {
+            self.toast = None;
+            self.deferred.push(Deferred::Restore(id));
+            ctx.request_repaint();
+        }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 }
@@ -1444,9 +1782,16 @@ impl App {
     fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.poll();
+        if self.job.is_some() {
+            // Work the person started counts as activity.
+            self.last_input = Instant::now();
+        }
+        theme::appearance(&ctx, self.settings.dark);
         self.security_checks(&ctx);
         if self.unlocked() {
             self.shortcuts(&ctx);
+            self.update_sync();
+            self.take_drops(&ctx);
         }
         // Cut must never delete a selection before a cancelled or failed clipboard write.
         ctx.input_mut(|i| i.events.retain(|event| !matches!(event, egui::Event::Cut)));
@@ -1458,15 +1803,15 @@ impl App {
                 .resizable(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(WHITE)
-                        .stroke(egui::Stroke::new(1.0, LINE)),
+                        .fill(colour::surface())
+                        .stroke(egui::Stroke::new(1.0, colour::line())),
                 )
                 .show(ui, |ui| self.rail(ui));
         }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(PAPER)
+                    .fill(colour::paper())
                     .inner_margin(Margin::symmetric(28, 20)),
             )
             .show(ui, |ui| {
@@ -1487,6 +1832,7 @@ impl App {
                 )
             })
         });
+        self.show_job(&ctx);
         self.show_toast(&ctx);
         self.run_deferred();
         if let Some(wait) = self.clipboard.tick() {
@@ -1509,12 +1855,23 @@ impl App {
     }
 }
 
-pub fn pick_cairn_file() -> Option<Vec<u8>> {
-    let path = rfd::FileDialog::new()
-        .add_filter("Cairn encrypted file", &["cairn"])
-        .pick_file()?;
-    let mut f = std::fs::File::open(path).ok()?;
-    cairn_core::store::read_bounded(&mut f).ok()
+pub fn sync_symbol(state: SyncState) -> (&'static str, egui::Color32) {
+    match state {
+        SyncState::Synced => ("check", colour::green()),
+        SyncState::Syncing => ("sync", colour::green()),
+        SyncState::Attention => ("alert", colour::amber()),
+        SyncState::Waiting | SyncState::Off => ("sync", colour::muted()),
+    }
+}
+
+/// Today as YYYY-MM-DD, for file names.
+pub fn day() -> String {
+    let fmt = time::macros::format_description!("[year]-[month]-[day]");
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    time::OffsetDateTime::now_utc()
+        .to_offset(offset)
+        .format(&fmt)
+        .unwrap_or_default()
 }
 
 pub fn hostname() -> String {
