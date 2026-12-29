@@ -21,12 +21,21 @@ public final class CairnAutofillService extends AutofillService {
         callback.onSuccess(null);
         return;
       }
+      if (!new VaultStore(this).exists()) {
+        callback.onSuccess(null);
+        return;
+      }
       AutofillTargets t =
-          AutofillTargets.parse(
+          AutofillTargets.read(
               this,
               request.getFillContexts().get(request.getFillContexts().size() - 1).getStructure());
       if (t == null) {
         callback.onSuccess(null);
+        return;
+      }
+      if (!t.fillable()) {
+        // Nothing to suggest on a sign-up or change-password form, but the result can be saved.
+        callback.onSuccess(new FillResponse.Builder().setSaveInfo(t.saveInfo()).build());
         return;
       }
       Intent intent =
@@ -54,7 +63,7 @@ public final class CairnAutofillService extends AutofillService {
         }
       }
       if (locked == null) locked = menu(t, view, auth).build();
-      callback.onSuccess(new FillResponse.Builder().addDataset(locked).build());
+      callback.onSuccess(new FillResponse.Builder().addDataset(locked).setSaveInfo(t.saveInfo()).build());
     } catch (RuntimeException e) {
       callback.onSuccess(null);
     }
@@ -90,6 +99,32 @@ public final class CairnAutofillService extends AutofillService {
 
   @Override
   public void onSaveRequest(SaveRequest request, SaveCallback callback) {
-    callback.onFailure("Add or update this login manually in Cairn.");
+    try {
+      CapturedLogin login = null;
+      java.util.List<FillContext> forms = request.getFillContexts();
+      if (!forms.isEmpty()) {
+        AutofillTargets t = AutofillTargets.read(this, forms.get(forms.size() - 1).getStructure());
+        login = t == null ? null : t.captured();
+      }
+      if (login == null) {
+        callback.onFailure("Cairn could not tell which password to save. Add this login in Cairn.");
+        return;
+      }
+      if (!new VaultStore(this).exists()) {
+        callback.onFailure("Open Cairn and set up your vault first.");
+        return;
+      }
+      Intent intent = new Intent(this, SaveLoginActivity.class)
+          .putExtra(SaveLoginActivity.TICKET, CapturedLogin.offer(login));
+      if (Build.VERSION.SDK_INT >= 28) {
+        callback.onSuccess(PendingIntent.getActivity(this, REQUEST.incrementAndGet(), intent,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT).getIntentSender());
+      } else {
+        callback.onSuccess();
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+      }
+    } catch (RuntimeException unreadable) {
+      callback.onFailure("Cairn could not read this form. Add this login in Cairn.");
+    }
   }
 }

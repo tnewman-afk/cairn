@@ -156,7 +156,7 @@ public class MainActivity extends Activity {
 
   /** Reopens the vault without a prompt while the post-authentication grace window is open. */
   private boolean resumeGrace() {
-    if (this instanceof AutofillActivity || busy || externalRequest != -1 || store == null || !store.exists()) return false;
+    if (oneTask() || busy || externalRequest != -1 || store == null || !store.exists()) return false;
     byte[][] saved = SessionGrace.take(this);
     if (saved == null) return false;
     final byte[] graceKey = saved[0], graceSalt = saved[1];
@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
     tasks.destroy();
     feedback.clear();
     biometrics.cancel();
-    if (!(this instanceof AutofillActivity)) clipboard.clear();
+    if (!oneTask()) clipboard.clear();
     unregisterReceiver(screenOff);
     handler.removeCallbacksAndMessages(null);
     worker.shutdownNow();
@@ -397,7 +397,7 @@ public class MainActivity extends Activity {
     if (Build.VERSION.SDK_INT >= 30)
       root.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
     windowRoot =
-        key != null && !(this instanceof AutofillActivity)
+        key != null && !oneTask()
             ? AppNavigation.mount(this, root, selectedDestination())
             : root;
     setContentView(windowRoot);
@@ -1719,6 +1719,11 @@ public class MainActivity extends Activity {
     navigateBack();
   }
 
+  /** True when another app opened Cairn for a single job, such as filling or saving a login. */
+  protected boolean oneTask() {
+    return false;
+  }
+
   boolean isUnlocked() {
     return key != null;
   }
@@ -1916,7 +1921,7 @@ public class MainActivity extends Activity {
   @Override
   public boolean onKeyShortcut(int code, KeyEvent event) {
     if (key != null && event.hasModifiers(KeyEvent.META_CTRL_ON) && !isFinishing()
-        && !(this instanceof AutofillActivity)) {
+        && !oneTask()) {
       if (code == KeyEvent.KEYCODE_L) { lockNow(); return true; }
       if (code == KeyEvent.KEYCODE_B && suite.drawer != null) {
         suite.drawer.toggle();
@@ -1991,7 +1996,7 @@ public class MainActivity extends Activity {
   }
 
   void headerActions(LinearLayout header, boolean settings) {
-    if (key != null && !(this instanceof AutofillActivity)) phoneSync.addIndicator(header);
+    if (key != null && !oneTask()) phoneSync.addIndicator(header);
     if (settings) header.addView(Symbols.action(this, R.drawable.ic_settings, "Settings",
         () -> openDestination("Settings")));
     header.addView(Symbols.action(this, R.drawable.ic_lock, "Lock", this::lockNow));

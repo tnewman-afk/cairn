@@ -33,6 +33,7 @@ Both devices need this version to sync with each other. Existing vaults open as 
 - A strength meter, clearer password health and a simpler generator.
 - Vibration on copy, save and scan, which can be turned off.
 - The idle lock can be set from 30 seconds to 10 minutes on Android.
-- Autofill can be searched, and copies the login code for the next step.
+- Autofill can save. After you type a login into an app or website, Android offers to save it to Cairn, which can add it, update the one you have or link it.
+- Autofill can be searched, fills the username in forms that do not label it, and copies the login code for the next step.
 - New items on the computer are stored with their first content, as on the phone, so backing out leaves nothing behind.
 - Fixed: on Android a copied secret was never cleared once you had switched to another app.

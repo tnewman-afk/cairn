@@ -1686,7 +1686,7 @@ final class PasswordSuite {
     h.actionRow(
         h.page,
         "Android autofill",
-        "Choose Cairn in Android settings",
+        "Fill and save logins in other apps",
         () -> {
           try {
             h.startActivity(

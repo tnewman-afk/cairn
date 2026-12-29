@@ -57,6 +57,14 @@ adb shell am instrument -w -r app.cairn.notes.test/app.cairn.notes.LauncherCheck
 adb shell settings put system font_scale 1.0
 ```
 
+To check autofill by hand, choose Cairn as the autofill service on the emulator and open the sample sign-in screen in the test package. It stands in for another app. Sign in, accept the save prompt, then sign in again with another password and check that Cairn offers an update.
+
+```powershell
+adb shell settings put secure autofill_service app.cairn.notes/.CairnAutofillService
+adb shell am start -n app.cairn.notes.test/app.cairn.notes.SampleSignIn
+adb shell am start -n app.cairn.notes.test/app.cairn.notes.SampleSignIn --ez signup true
+```
+
 For the optional small-phone and tablet checks, use the same disposable emulator at 440 dpi. Check the result after each run. Leave the fixture at its original display size and text scale.
 
 ```powershell

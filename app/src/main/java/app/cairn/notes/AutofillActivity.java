@@ -16,6 +16,11 @@ public final class AutofillActivity extends MainActivity {
     finish();
   }
 
+  @Override
+  protected boolean oneTask() {
+    return true;
+  }
+
   private String targetPackage, targetSigner, host;
   private AutofillId passwordId, usernameId;
 

@@ -57,7 +57,7 @@ replacing an app that already holds a vault.
 | **History and Undo** | The last ten versions of every password, a trash, and Undo where it matters |
 | **Moving in** | Imports NordPass and browser CSV files |
 | **Moving about** | One encrypted backup file with your files inside, or QR codes shown on one screen and scanned by the other |
-| **On Android** | Biometric unlock (Android 11+) with a hardware-backed key, and autofill that has the login code ready for the next step |
+| **On Android** | Biometric unlock (Android 11+) with a hardware-backed key, and autofill that saves new logins and has the login code ready for the next step |
 | **On Windows** | A Quick Search bar, and drag and drop for files |
 | **Light and dark** | Follows your phone or computer, or stays as you like it |
 

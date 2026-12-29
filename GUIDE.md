@@ -50,7 +50,7 @@ The suite includes:
 - Document expiry dates, reviewed inside the app. There are no background notifications.
 - NordPass/browser CSV import with confirmation before merge, and explicit plaintext CSV export after master-password verification.
 - Encrypted backups, QR transfer and individual encrypted item copies using a separate transfer password.
-- Native app and supported HTTPS browser login autofill, with a fresh unlock and explicit selection for each request.
+- Native app and supported HTTPS browser login autofill, with a fresh unlock and explicit selection for each request. New and changed logins can be saved from the app or website you typed them into.
 
 Android Back returns to the previous page and saves valid non-password edits. Pending password changes ask for a decision before leaving. At the first page it leaves the app, which locks the vault.
 
@@ -72,7 +72,11 @@ Biometrics add another local access route and extend trust to the phone's biomet
 
 Open **Tools > Android autofill** to select Cairn in Android settings. On Android 11+ tap **Unlock Cairn** on Gboard or use the system autofill menu. Unlock with biometrics if enabled or enter your master password, then choose a login. For native apps, first use requires confirming a link to the app's exact package name and signing certificate. A different certificate cannot silently inherit that link. Remove the link from the login details if it needs to change.
 
-For browser logins, save the full HTTPS URL in the login. Cairn requires a supported browser with a matching release signature and an unambiguous HTTPS host reported for the form. Only logins for that exact host appear. Subdomains must match. WebViews in other apps, missing or mixed website identities, new-password forms, automatic credential capture and card/address fill are unsupported. The separate passkey provider uses Credential Manager.
+After you sign in, sign up or change a password by hand, Android asks **Save to Cairn?** Tap **Save** and unlock Cairn to check the details first. Cairn suggests what to do: save a new login, update the one you have (the old password goes to its history), or link a login you already saved without an app or website. If it is already in Cairn, it says so and changes nothing. If you do nothing for two minutes the typed password is forgotten.
+
+Some sites ask for the username and the password on separate pages. Cairn then sees only the password, so add the username on the save screen.
+
+For browser logins, save the full HTTPS URL in the login. Cairn requires a supported browser with a matching release signature and an unambiguous HTTPS host reported for the form. Only logins for that exact host appear. Subdomains must match. WebViews in other apps, missing or mixed website identities, and card/address fill are unsupported. New-password forms are not filled, but can be saved. The separate passkey provider uses Credential Manager.
 
 Copying is explicit. Cairn warns before the first copy, marks clipboard data sensitive and tries to clear its own unchanged copy after 30 seconds. It preserves a later copy from another app. The timer is best effort while the process is alive; keyboards and other apps can access clipboard contents under Android's rules. The vault locks when you leave, while the copied value remains briefly available for pasting.
 

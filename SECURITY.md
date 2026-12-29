@@ -1,6 +1,6 @@
 # Security model
 
-Cairn (Android 0.7.0-rc.7 and desktop 0.7.0-rc.6) has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
+Cairn 0.8.0-rc.1 has not had an independent security audit. Hardware biometrics, autofill, camera transfer and device-specific controls need physical-device validation before production use.
 
 ## Trust and password encryption
 
@@ -63,7 +63,9 @@ Plaintext CSV/attachment exports require master-password verification before the
 
 The exported service requires `BIND_AUTOFILL_SERVICE`; its authentication activity is private, launched through an immutable PendingIntent. The service holds no vault keys or credentials. Each request requires unlock and explicit login choice. App links use exact package plus installed single-signer SHA-256 certificate, checked before selection and before return. First binding requires confirmation. Different/rotated certificates cannot inherit the link. CSV cannot import trusted app bindings.
 
-Parsing is bounded and rejects ambiguous password forms and new-password hints. Web fields must be scoped to a single HTTPS host reported by a browser with a pinned release certificate in passkey_browsers.json. This trusts the browser to supply accurate scheme and domain metadata. Android exposes no independent TLS verification here. Browser requests without host metadata fail closed for listed browsers. Cairn compares the exact host with saved HTTPS URLs and rejects userinfo and nondefault saved ports. The keyboard gets a generic unlock action with no credential values. The menu uses the same authenticated dataset. Unlock skips session grace, and the selected login is checked again before return. Automatic capture and card/address fill are deferred.
+Parsing is bounded. Ambiguous password forms and new-password fields are never filled. When a form does not label its account field, the text box just before the password receives the username, never the password. Web fields must be scoped to a single HTTPS host reported by a browser with a pinned release certificate in passkey_browsers.json. This trusts the browser to supply accurate scheme and domain metadata. Android exposes no independent TLS verification here. Browser requests without host metadata fail closed for listed browsers. Cairn compares the exact host with saved HTTPS URLs and rejects userinfo and nondefault saved ports. The keyboard gets a generic unlock action with no credential values. The menu uses the same authenticated dataset. Unlock skips session grace, and the selected login is checked again before return. Card and address fill are not supported.
+
+Saving: when Android reports that a sign-in, sign-up or change-password form is done, its own prompt asks whether to save to Cairn. Nothing reaches Cairn before that prompt is accepted. The service then reads the typed username and password from the form, under the same app and website identity checks as filling, and holds them in process memory for at most two minutes. The save screen collects them with a random single-use ticket. Only the ticket travels in an intent; the login itself never does. Saving needs an unlock and an explicit choice, and the identity checks run again before anything is stored. A repeated new password that does not match, or several different passwords, are refused rather than guessed. One-time codes and numeric PIN fields are never read. The captured login is dropped when the screen closes.
 
 ## Passkeys
 

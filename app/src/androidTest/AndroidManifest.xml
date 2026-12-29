@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Harbour Books">
+        <!-- Stands in for another app when checking autofill. Lives only in the test package. -->
+        <activity android:name="app.cairn.notes.SampleSignIn" android:label="Harbour Books" android:exported="true" />
+    </application>
+</manifest>
