@@ -116,6 +116,23 @@ public class FileVaultTest {
   }
 
   @Test
+  public void conflictingTextKeepsTheOlderVersion() {
+    Note a = new Note();
+    a.title = "Plan";
+    Note b = a.copy();
+    a.body = "Meet at ten";
+    a.modified = 5;
+    b.body = "Meet at the harbour";
+    b.modified = 9;
+    assertEquals("Meet at the harbour", SyncMerge.mergeConflict(a, b).body);
+    Note other = SyncMerge.otherVersion(a, b);
+    assertEquals("Plan (other version)", other.title);
+    assertEquals("Meet at ten", other.body);
+    b.body = "Meet at ten, by the harbour";
+    assertNull(SyncMerge.otherVersion(a, b));
+  }
+
+  @Test
   public void sizesReadNaturally() {
     assertEquals("1 byte", FileVault.readable(1));
     assertEquals("250 MB", FileVault.readable(250L << 20));

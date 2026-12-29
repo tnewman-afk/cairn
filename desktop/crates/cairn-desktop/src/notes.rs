@@ -360,10 +360,37 @@ impl App {
         n.title = d.title.clone();
         n.body = d.body.clone();
         n.modified = note::now_ms();
-        if v.upsert(n).is_err() {
+        let mut changes = Vec::new();
+        if let (Some(base), Some(now)) = (&d.base, v.find(&d.id))
+            && now != base
+        {
+            // Only the title and text are edited here; everything else follows the stored note.
+            let mut mine = base.clone();
+            mine.title = n.title.clone();
+            mine.body = n.body.clone();
+            mine.modified = n.modified;
+            let (merged, other) = cairn_core::merge::rebase(base, &mine, now);
+            changes.extend(other);
+            n = merged;
+        }
+        let saved = n.clone();
+        changes.push(n);
+        if v.transaction(|all| cairn_core::merge::apply(all, changes, &[]))
+            .is_err()
+        {
             d.status = "Not saved. Check storage or shorten this note.".into();
             return false;
         }
+        // Text not edited here follows the other device, so the next save cannot undo it.
+        if let Some(base) = &d.base {
+            if d.title == base.title {
+                d.title = saved.title.clone();
+            }
+            if d.body == base.body {
+                d.body = saved.body.clone();
+            }
+        }
+        d.base = Some(saved);
         d.fresh = false;
         d.dirty_at = None;
         d.status = "Saved on this computer".into();

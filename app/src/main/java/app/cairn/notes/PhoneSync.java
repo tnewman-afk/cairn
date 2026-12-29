@@ -778,12 +778,20 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
         .toString();
   }
 
+  /** The name the owner gave this phone, which means more than a model number. */
+  private String phoneName() {
+    String name = android.provider.Settings.Global.getString(h.getContentResolver(), "device_name");
+    if (name == null || name.trim().isEmpty()) name = Build.MODEL;
+    if (name == null || name.trim().isEmpty()) name = "Android phone";
+    return name.length() > 60 ? name.substring(0, 60) : name;
+  }
+
   /** Creates this phone's sync identity on first use and starts discovery. */
   void setUp() {
     if (manager == null) {
       SyncState state = load();
       if (state == null) {
-        state = SyncState.generate(Build.MODEL == null ? "Android phone" : Build.MODEL);
+        state = SyncState.generate(phoneName());
         byte[] plain = null;
         try {
           plain = state.encode();

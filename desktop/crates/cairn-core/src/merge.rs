@@ -235,6 +235,11 @@ pub fn resolve(plan: &Plan, local: &[Note], fetched: Vec<Note>) -> Result<Outcom
         out.agreed.insert(id.clone(), record_hash(&merged));
         out.local_upserts.push(merged.clone());
         out.remote_upserts.push(merged);
+        if let Some(other) = other_version(local_of(id)?, &r) {
+            out.agreed.insert(other.id.clone(), record_hash(&other));
+            out.local_upserts.push(other.clone());
+            out.remote_upserts.push(other);
+        }
     }
     out.local_deletes.extend(plan.delete_local.iter().cloned());
     out.remote_deletes
@@ -242,11 +247,101 @@ pub fn resolve(plan: &Plan, local: &[Note], fetched: Vec<Note>) -> Result<Outcom
     Ok(out)
 }
 
+/// Reapplies edits made in an open editor on top of a record that changed meanwhile. `base` is
+/// what the editor opened: only what differs from it counts as an edit, so an untouched field
+/// never undoes a change from another device. Returns the record and, when both rewrote the
+/// text, the other text as a note of its own.
+pub fn rebase(base: &Note, mine: &Note, theirs: &Note) -> (Note, Option<Note>) {
+    let mut n = theirs.clone();
+    let mut other = None;
+    if mine.title != base.title {
+        n.title = mine.title.clone();
+    }
+    if mine.body != base.body {
+        if theirs.body != base.body {
+            let mut newest = mine.clone();
+            newest.modified = i64::MAX;
+            other = other_version(&newest, theirs);
+        }
+        n.body = mine.body.clone();
+    }
+    if mine.folder != base.folder {
+        n.folder = mine.folder.clone();
+    }
+    if mine.tags != base.tags {
+        n.tags = mine.tags.clone();
+    }
+    if mine.pinned != base.pinned {
+        n.pinned = mine.pinned;
+    }
+    if mine.trashed_at != base.trashed_at {
+        n.trashed_at = mine.trashed_at;
+    }
+    for (k, v) in &mine.fields {
+        if base.field(k) == v && base.has_field(k) {
+            continue;
+        }
+        if k == "password" {
+            n.change_password(v);
+        } else if n.field(k) != v || !n.has_field(k) {
+            n.set_field(k, v.clone());
+        }
+    }
+    for (k, _) in &base.fields {
+        if !mine.has_field(k) {
+            n.remove_field(k);
+        }
+    }
+    let had = |list: &Note, id: &str| list.attachments.iter().any(|a| a.id == id);
+    n.attachments
+        .retain(|a| !(had(base, &a.id) && !had(mine, &a.id)));
+    for a in &mine.attachments {
+        if !had(base, &a.id) && !had(&n, &a.id) {
+            n.attachments.push(a.clone());
+        }
+    }
+    n.modified = mine.modified.max(theirs.modified);
+    (n, other)
+}
+
+fn local_wins(local: &Note, remote: &Note) -> bool {
+    (local.modified, record_hash(local)) > (remote.modified, record_hash(remote))
+}
+
+/// When both sides rewrote the same text, the older text as a note of its own, so nothing a
+/// person wrote disappears. `None` when the newer text already contains it.
+pub fn other_version(local: &Note, remote: &Note) -> Option<Note> {
+    let (winner, loser) = if local_wins(local, remote) {
+        (local, remote)
+    } else {
+        (remote, local)
+    };
+    let text = loser.body.trim();
+    if text.is_empty() || loser.trashed_at != 0 || winner.body.contains(text) {
+        return None;
+    }
+    let suffix = " (other version)";
+    let mut title = if loser.title.trim().is_empty() {
+        "Untitled note".to_string()
+    } else {
+        loser.title.clone()
+    };
+    while crate::codec::utf16_len(&title) + suffix.len() > crate::codec::MAX_TITLE {
+        title.pop();
+    }
+    let mut copy = Note::new("note");
+    copy.title = title + suffix;
+    copy.body = loser.body.clone();
+    copy.modified = loser.modified;
+    copy.folder = loser.folder.clone();
+    copy.tags = loser.tags.clone();
+    Some(copy)
+}
+
 /// Both sides edited one record. The later edit wins (ties broken by hash so the choice is
 /// deterministic); password history from both is kept so no saved password is lost.
 pub fn merge_conflict(local: &Note, remote: &Note) -> Note {
-    let local_wins = (local.modified, record_hash(local)) > (remote.modified, record_hash(remote));
-    let (winner, loser) = if local_wins {
+    let (winner, loser) = if local_wins(local, remote) {
         (local, remote)
     } else {
         (remote, local)
@@ -414,5 +509,71 @@ mod tests {
         sync(&mut phone, &mut laptop, &mut phone_laptop);
         assert!(laptop.iter().all(|n| n.id != x));
         assert_eq!(laptop.len(), 1);
+    }
+
+    #[test]
+    fn conflicting_text_and_files_both_survive() {
+        let mut a = Note::new("note");
+        a.title = "Plan".into();
+        a.body = "Meet at nine".into();
+        let mut b = a.clone();
+        a.body = "Meet at ten".into();
+        a.modified += 5;
+        b.body = "Meet at the harbour".into();
+        b.modified += 9;
+        for (n, name) in [(&mut a, "phone"), (&mut b, "desk")] {
+            n.attachments.push(crate::note::Attachment {
+                id: crate::note::new_id(),
+                name: name.into(),
+                mime: String::new(),
+                data: vec![1],
+            });
+        }
+        let merged = merge_conflict(&a, &b);
+        assert_eq!(merged.body, "Meet at the harbour");
+        assert_eq!(merged.attachments.len(), 2);
+        let other = other_version(&a, &b).unwrap();
+        assert_eq!(
+            (other.title.as_str(), other.body.as_str()),
+            ("Plan (other version)", "Meet at ten")
+        );
+        // Text that was only extended needs no second copy.
+        b.body = "Meet at ten, by the harbour".into();
+        assert!(other_version(&a, &b).is_none());
+    }
+
+    #[test]
+    fn open_editors_keep_changes_from_other_devices() {
+        let mut base = Note::new("login");
+        base.title = "Forge".into();
+        base.set_field("username", "me".into());
+        base.set_field("password", "old".into());
+        let mut mine = base.clone();
+        mine.set_field("username", "me@example.com".into());
+        mine.modified += 1;
+        let mut theirs = base.clone();
+        theirs.change_password("changed on the phone");
+        theirs.attachments.push(crate::note::Attachment {
+            id: crate::note::new_id(),
+            name: "added on the phone".into(),
+            mime: String::new(),
+            data: vec![],
+        });
+        let (n, other) = rebase(&base, &mine, &theirs);
+        assert_eq!(n.field("username"), "me@example.com");
+        assert_eq!(n.field("password"), "changed on the phone");
+        assert_eq!(n.attachments.len(), 1);
+        assert!(other.is_none());
+        // Both changed the password: the editor's is used and the phone's stays in history.
+        mine.change_password("typed here");
+        let (n, _) = rebase(&base, &mine, &theirs);
+        assert_eq!(n.field("password"), "typed here");
+        assert!(n.history.iter().any(|r| r.value == "changed on the phone"));
+        // Both rewrote the text: the other text is kept as its own note.
+        mine.body = "Mine".into();
+        theirs.body = "Theirs".into();
+        let (n, other) = rebase(&base, &mine, &theirs);
+        assert_eq!(n.body, "Mine");
+        assert_eq!(other.unwrap().body, "Theirs");
     }
 }

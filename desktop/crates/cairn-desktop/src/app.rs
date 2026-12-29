@@ -100,9 +100,12 @@ pub struct Draft {
     pub status: String,
     /// Put the cursor in the title on the first frame.
     pub focus: bool,
+    /// The stored record this draft started from, to notice changes that sync made meanwhile.
+    pub base: Option<Note>,
 }
 
 pub struct NoteDraft {
+    pub base: Option<Note>,
     pub id: String,
     /// Put the cursor in the title on the first frame, for a fresh note.
     pub focus_title: bool,
@@ -634,6 +637,7 @@ impl App {
                 let id = Note::new("note").id.clone();
                 v.busy.insert(id.clone());
                 self.note = Some(NoteDraft {
+                    base: None,
                     id,
                     fresh: true,
                     focus_title: true,
@@ -666,6 +670,7 @@ impl App {
         self.fresh = None;
         v.busy.insert(id.to_string());
         self.draft = Some(Draft {
+            base: (!new).then(|| n.clone()),
             focus: new,
             id: id.to_string(),
             password: Zeroizing::new(n.field("password").to_string()),
@@ -685,6 +690,7 @@ impl App {
         let Some(v) = g.as_mut() else { return };
         let Some(n) = v.find(id) else { return };
         let draft = NoteDraft {
+            base: Some(n.clone()),
             id: id.into(),
             fresh: false,
             words: crate::notes::words(&n.body),
@@ -744,9 +750,23 @@ impl App {
             n.set_field("totp", a.stored());
         }
         n.modified = cairn_core::note::now_ms();
+        let mut changes = vec![];
+        if let (Some(base), Some(now)) = (&d.base, v.find(&d.id))
+            && now != base
+        {
+            let (merged, other) = cairn_core::merge::rebase(base, &n, now);
+            changes.extend(other);
+            n = merged;
+        }
         let saved = n.clone();
-        match v.upsert(n) {
+        changes.push(n);
+        match v.transaction(|all| cairn_core::merge::apply(all, changes, &[])) {
             Ok(()) => {
+                d.base = Some(saved.clone());
+                // The password box follows a change from another device unless it was edited here.
+                if *d.password == d.note.field("password") {
+                    d.password = Zeroizing::new(saved.field("password").to_string());
+                }
                 d.note = saved;
                 d.dirty_at = None;
                 d.status = if *d.password != d.note.field("password") {
