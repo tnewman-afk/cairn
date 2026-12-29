@@ -620,7 +620,7 @@ final class PasswordSuite {
   }
 
   private static final String[] SECTIONS = {
-    "all", "favourites", "login", "card", "identity", "document", "note", "custom", "trash"
+    "all", "favourites", "login", "authenticator", "card", "identity", "document", "note", "custom", "trash"
   };
 
   void showSection(String section) {

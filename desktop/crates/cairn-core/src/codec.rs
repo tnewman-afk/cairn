@@ -380,7 +380,7 @@ mod tests {
     #[test]
     fn rejects_trailing_and_duplicates() {
         let n = sample();
-        let mut bytes = encode(&[n.clone()]).unwrap();
+        let mut bytes = encode(std::slice::from_ref(&n)).unwrap();
         bytes.push(0);
         assert!(decode(&bytes).is_err());
         assert!(encode(&[n.clone(), n]).is_err());

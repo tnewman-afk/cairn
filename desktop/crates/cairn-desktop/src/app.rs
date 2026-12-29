@@ -1160,7 +1160,11 @@ impl App {
                     colour::surface()
                 };
                 ui.painter().rect_filled(rect, 18.0, fill);
-                let colour = if active { colour::green() } else { colour::muted() };
+                let colour = if active {
+                    colour::green()
+                } else {
+                    colour::muted()
+                };
                 let icon = egui::Rect::from_center_size(
                     rect.center() - Vec2::new(0.0, 9.0),
                     Vec2::splat(24.0),
@@ -1275,7 +1279,11 @@ impl App {
         let r = theme::chip(ui, symbol, if wide { &label } else { "" }, tint)
             .on_hover_text(format!("{}\n{}", self.sync.title, self.sync.detail));
         r.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sync: {}", self.sync.title))
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                format!("Sync: {}", self.sync.title),
+            )
         });
         if r.clicked() {
             self.deferred.push(Deferred::Nav(Nav::Go(Page::Devices)));
@@ -1312,7 +1320,10 @@ impl App {
         let pending: Vec<([u8; 32], usize)> = peers
             .iter()
             .map(|p| {
-                let changed = local.iter().filter(|(k, h)| p.base.get(*k) != Some(h)).count();
+                let changed = local
+                    .iter()
+                    .filter(|(k, h)| p.base.get(*k) != Some(h))
+                    .count();
                 let deleted = p.base.keys().filter(|k| !local.contains_key(*k)).count();
                 (p.key, changed + deleted)
             })
@@ -1335,7 +1346,11 @@ impl App {
                 ),
                 None => "Checking for changes".into(),
             };
-            (SyncState::Syncing, format!("Syncing with {}", p.name), detail)
+            (
+                SyncState::Syncing,
+                format!("Syncing with {}", p.name),
+                detail,
+            )
         } else if let Some(p) = peers.iter().find(|p| !p.connected && lasting(&p.error)) {
             (
                 SyncState::Attention,
@@ -1349,14 +1364,21 @@ impl App {
                 (
                     SyncState::Waiting,
                     format!("{} to send", items(n)),
-                    format!("Connected to {} over {via}. An open item syncs when you close it.", p.name),
+                    format!(
+                        "Connected to {} over {via}. An open item syncs when you close it.",
+                        p.name
+                    ),
                 )
             } else {
                 let mut detail = format!("Connected over {via}");
                 for other in peers.iter().filter(|o| !o.connected && of(&o.key) > 0) {
                     detail += &format!(". {} waiting for {}", items(of(&other.key)), other.name);
                 }
-                (SyncState::Synced, format!("Up to date with {}", p.name), detail)
+                (
+                    SyncState::Synced,
+                    format!("Up to date with {}", p.name),
+                    detail,
+                )
             }
         } else {
             let most = pending.iter().map(|p| p.1).max().unwrap_or(0);

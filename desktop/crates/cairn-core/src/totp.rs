@@ -122,12 +122,10 @@ mod tests {
         // Sites hand out keys of 26 or 13 characters whose last bits are not zero.
         let odd = Totp::parse("gezd-gnbv gy3t qojq gezd gnbv gz").unwrap();
         assert_eq!(odd.code(59).len(), 6);
-        assert_eq!(
-            Totp::parse("GEZDGNBVGY3TQ").unwrap().code(0).len(),
-            6
-        );
-        let seven = Totp::parse("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=7")
-            .unwrap();
+        assert_eq!(Totp::parse("GEZDGNBVGY3TQ").unwrap().code(0).len(), 6);
+        let seven =
+            Totp::parse("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=7")
+                .unwrap();
         assert_eq!(seven.code(59), "4287082");
         let steam = Totp::parse("steam://GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ").unwrap();
         assert_eq!(steam.code(59), "PV9M4");

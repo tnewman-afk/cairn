@@ -458,7 +458,6 @@ impl App {
             );
         }
     }
-
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -488,10 +487,15 @@ fn explain(e: &std::io::Error) -> String {
     match e.kind() {
         std::io::ErrorKind::StorageFull => "There is not enough free space.".into(),
         std::io::ErrorKind::NotFound => "The file has been moved or deleted.".into(),
-        std::io::ErrorKind::PermissionDenied => "Windows or another program is blocking this file.".replace(
-            "Windows",
-            if cfg!(windows) { "Windows" } else { "The system" },
-        ),
+        std::io::ErrorKind::PermissionDenied => "Windows or another program is blocking this file."
+            .replace(
+                "Windows",
+                if cfg!(windows) {
+                    "Windows"
+                } else {
+                    "The system"
+                },
+            ),
         _ => format!("{}.", e.to_string().trim_end_matches('.')),
     }
 }

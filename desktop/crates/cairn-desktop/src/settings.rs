@@ -271,7 +271,12 @@ impl App {
     }
 
     fn device_row(&mut self, ui: &mut Ui, hub: &Hub, p: &PeerStatus) {
-        let pending = self.sync.pending.iter().find(|x| x.0 == p.key).map_or(0, |x| x.1);
+        let pending = self
+            .sync
+            .pending
+            .iter()
+            .find(|x| x.0 == p.key)
+            .map_or(0, |x| x.1);
         theme::inset(ui, |ui| {
             ui.horizontal(|ui| {
                 let symbol = match p.transport {
@@ -335,10 +340,20 @@ impl App {
         } else {
             format!(
                 "Ready at {}",
-                addrs.iter().map(|a| format!("{a}:{port}")).collect::<Vec<_>>().join("  or  ")
+                addrs
+                    .iter()
+                    .map(|a| format!("{a}:{port}"))
+                    .collect::<Vec<_>>()
+                    .join("  or  ")
             )
         };
-        route(ui, "wifi", !addrs.is_empty(), "Wi-Fi or network cable", &network);
+        route(
+            ui,
+            "wifi",
+            !addrs.is_empty(),
+            "Wi-Fi or network cable",
+            &network,
+        );
         let cable = self.cable();
         route(
             ui,
@@ -365,7 +380,16 @@ impl App {
                     "Off. A fallback for phones already paired in Windows Bluetooth settings."
                 },
             );
-            if theme::small(ui, if on { "Turn off Bluetooth fallback" } else { "Turn on Bluetooth fallback" }).clicked() {
+            if theme::small(
+                ui,
+                if on {
+                    "Turn off Bluetooth fallback"
+                } else {
+                    "Turn on Bluetooth fallback"
+                },
+            )
+            .clicked()
+            {
                 state.bluetooth_enabled = !on;
                 {
                     let g = self.shared.lock().unwrap();
@@ -380,8 +404,14 @@ impl App {
 
     /// Whether a phone shares a USB network. Checked every few seconds while the page is open.
     fn cable(&mut self) -> bool {
-        if self.cable_checked.is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(3)) {
-            self.cable_checked = Some((std::time::Instant::now(), !cairn_core::usb::phones().is_empty()));
+        if self
+            .cable_checked
+            .is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(3))
+        {
+            self.cable_checked = Some((
+                std::time::Instant::now(),
+                !cairn_core::usb::phones().is_empty(),
+            ));
         }
         self.cable_checked.is_some_and(|(_, on)| on)
     }
@@ -411,9 +441,17 @@ fn route(ui: &mut Ui, symbol: &str, ready: bool, title: &str, detail: &str) {
             ui.painter().rect_filled(
                 r,
                 12.0,
-                if ready { colour::selected() } else { colour::surface() },
+                if ready {
+                    colour::selected()
+                } else {
+                    colour::surface()
+                },
             );
-            let tint = if ready { colour::green() } else { colour::muted() };
+            let tint = if ready {
+                colour::green()
+            } else {
+                colour::muted()
+            };
             theme::glyph(ui.painter(), r.center(), symbol, tint);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
@@ -430,7 +468,9 @@ fn plain_problem(error: &str) -> String {
         "Not found on this network" | "Could not reach the device" => {
             "Not reachable. Unlock Cairn there and use the same network.".into()
         }
-        "Connection closed" => "It disconnected. It connects again when Cairn is unlocked there.".into(),
+        "Connection closed" => {
+            "It disconnected. It connects again when Cairn is unlocked there.".into()
+        }
         e => format!("{}.", e.trim_end_matches('.')),
     }
 }

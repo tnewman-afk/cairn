@@ -53,7 +53,14 @@ fn choices(n: &Note, notes: bool) -> Vec<(RowAction, &'static str)> {
 fn icon(ui: &Ui, r: egui::Rect, a: RowAction) {
     let c = r.left_center() + egui::vec2(19., 0.);
     let p = ui.painter();
-    let st = egui::Stroke::new(1.5, if a == Trash { colour::red() } else { colour::green() });
+    let st = egui::Stroke::new(
+        1.5,
+        if a == Trash {
+            colour::red()
+        } else {
+            colour::green()
+        },
+    );
     let pt = |x, y| c + egui::vec2(x, y);
     let line = |a, b| {
         p.line_segment([a, b], st);
@@ -179,7 +186,11 @@ impl App {
                         egui::Align2::LEFT_CENTER,
                         label,
                         theme::sans(15.),
-                        if a == Trash { colour::red() } else { colour::ink() },
+                        if a == Trash {
+                            colour::red()
+                        } else {
+                            colour::ink()
+                        },
                     );
                     icon(ui, row.rect, a);
                     if row.clicked() {

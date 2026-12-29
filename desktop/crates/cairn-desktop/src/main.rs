@@ -2,9 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod codes;
 #[cfg(any(windows, test))]
 mod ctap;
-mod codes;
 mod files_ui;
 mod items;
 mod jobs;
@@ -12,8 +12,8 @@ mod keyring;
 mod modals;
 mod notes;
 mod passkeys;
-mod qr;
 mod platform;
+mod qr;
 mod settings;
 mod setup_ui;
 mod theme;

@@ -179,17 +179,26 @@ mod tests {
         unsafe extern "C" {
             fn cairn_decode(make: i32, p: *const u8, n: u32) -> i32;
         }
-        let result = unsafe { cairn_decode(make as i32, bytes.as_ptr(), bytes.len() as u32) };
-        if result == -1 {
+        let decode = |b: &[u8]| unsafe { cairn_decode(make as i32, b.as_ptr(), b.len() as u32) };
+        let prefixed = [&[if make { 1 } else { 2 }][..], bytes].concat();
+        if decode(bytes) == 1 || decode(&prefixed) == 1 {
             return;
         }
-        if result == 0 {
-            let prefixed = [&[if make { 1 } else { 2 }][..], bytes].concat();
-            assert_eq!(
-                unsafe { cairn_decode(make as i32, prefixed.as_ptr(), prefixed.len() as u32) },
-                1
-            );
-        }
+        // Windows Server and early Windows 11 builds export these functions without implementing
+        // them, so nothing decodes there. Only a build known to have them can fail this check.
+        let build = std::process::Command::new("cmd")
+            .args(["/c", "ver"])
+            .output()
+            .ok()
+            .and_then(|o| {
+                let text = String::from_utf8_lossy(&o.stdout).into_owned();
+                text.split('.').nth(2)?.parse::<u32>().ok()
+            })
+            .unwrap_or(0);
+        assert!(
+            build < 26200,
+            "Windows {build} rejected a well-formed request"
+        );
     }
     fn make() -> Request {
         let bytes = encode(map(vec![

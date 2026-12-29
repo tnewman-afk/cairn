@@ -1,4 +1,4 @@
-# Cairn Android 0.7.0-rc.3 and desktop 0.7.0-rc.2 local checks
+# Cairn 0.8.0-rc.1 local checks
 
 Use an isolated checkout on Windows x64 with Rust stable and MSVC, a JDK compatible with Gradle 8.13, Android platform 35 and Build Tools 35.0.0. The release uses R8. The Android test APK uses the default local debug identity on this machine. Release signing requires a separate approved process.
 
@@ -13,6 +13,17 @@ cargo run --locked --release -p cairn --example fixture
 Pop-Location
 .\gradlew.bat --console=plain --max-workers=4 testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease
 ```
+
+Two more fixture modes render every screen of a made-up vault and pair with a phone or emulator. Debug builds only accept `CAIRN_TEST_LOOPBACK` and `CAIRN_TEST_USB`, which keep these checks off the real network.
+
+```powershell
+cargo run -p cairn-core --example demo -- target/demo
+cargo run -p cairn --example fixture -- --demo ../../target/demo dark
+$env:CAIRN_TEST_LOOPBACK = '1'; cargo run -p cairn --example fixture -- --sync 60
+cargo run -p cairn --example fixture -- --screen
+```
+
+Start a test emulator with `-no-window`. An emulator window shares its clipboard with the computer, which replaces the clip under test and removes its sensitive flag.
 
 The desktop fixture uses a temporary encrypted vault and disabled sync, and writes PPM frames under `desktop/target/fixture`. For an optional clipboard test on an **empty Windows test clipboard** run `cargo run --locked -p cairn --example clipboard_fixture` from desktop. The test deliberately copies synthetic text and waits 31 seconds for expiry. It refuses an occupied clipboard.
 

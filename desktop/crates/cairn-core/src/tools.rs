@@ -178,14 +178,7 @@ pub fn strength(password: &str) -> usize {
     let mut bits = length * (pool as f64).log2();
     let lower = password.to_lowercase();
     for common in [
-        "password",
-        "qwerty",
-        "letmein",
-        "welcome",
-        "admin",
-        "123456",
-        "abc123",
-        "iloveyou",
+        "password", "qwerty", "letmein", "welcome", "admin", "123456", "abc123", "iloveyou",
     ] {
         if lower.contains(common) {
             bits -= common.len() as f64 * 5.0;

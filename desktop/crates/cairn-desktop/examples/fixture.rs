@@ -3,11 +3,11 @@
 #![allow(dead_code)]
 #[path = "../src/app.rs"]
 mod app;
+#[path = "../src/codes.rs"]
+mod codes;
 #[cfg(windows)]
 #[path = "../src/ctap.rs"]
 mod ctap;
-#[path = "../src/codes.rs"]
-mod codes;
 #[path = "../src/files_ui.rs"]
 mod files_ui;
 #[path = "../src/items.rs"]
@@ -89,8 +89,19 @@ impl eframe::App for Tour {
             return;
         }
         const SHOTS: [&str; 13] = [
-            "vault", "document", "codes", "code", "edit", "add-code", "devices", "settings",
-            "generator", "health", "tools", "notes", "narrow",
+            "vault",
+            "login",
+            "codes",
+            "code",
+            "edit",
+            "add-code",
+            "devices",
+            "settings",
+            "generator",
+            "health",
+            "tools",
+            "notes",
+            "narrow",
         ];
         self.wait += 1;
         if self.wait == 8 {
@@ -106,7 +117,7 @@ impl eframe::App for Tour {
         let app = &mut self.app;
         match self.step {
             1 => {
-                let id = self.id("document", "Passport");
+                let id = self.id("login", "Northbank");
                 self.app.navigate(Nav::Pane(Pane::Detail(id)));
             }
             2 => go(app, Page::Codes),
@@ -145,6 +156,32 @@ impl eframe::App for Tour {
                 self.step = 12;
             }
         }
+    }
+}
+
+/// Draws a setup QR code in a window and checks that it is found on the real screen:
+/// `cargo run --example fixture -- --screen`. The capture is never saved.
+#[cfg(windows)]
+struct ScreenCheck(usize);
+
+#[cfg(windows)]
+impl eframe::App for ScreenCheck {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let address = "otpauth://totp/Screen:me?secret=JBSWY3DPEHPK3PXP&issuer=Screen";
+        egui::CentralPanel::default().show(ui, |ui| {
+            qr::draw(ui, address, 360.0);
+        });
+        self.0 += 1;
+        if self.0 == 25 {
+            match qr::from_screen() {
+                Ok((found, _)) => {
+                    println!("PASS found {}", found.iter().any(|a| a.issuer == "Screen"))
+                }
+                Err(e) => println!("FAIL {e}"),
+            }
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(40));
     }
 }
 
@@ -336,6 +373,19 @@ fn main() -> eframe::Result {
     // Single-threaded startup, before eframe or an app worker can read the environment.
     unsafe {
         std::env::set_var("CAIRN_DATA_DIR", dir.path());
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--screen") {
+        return eframe::run_native(
+            "Cairn screen check",
+            eframe::NativeOptions {
+                viewport: egui::ViewportBuilder::default()
+                    .with_inner_size([400.0, 400.0])
+                    .with_always_on_top(),
+                ..Default::default()
+            },
+            Box::new(|_| Ok(Box::new(ScreenCheck(0)))),
+        );
     }
     let paths = vault::Paths::locate();
     assert_eq!(paths.dir, dir.path());

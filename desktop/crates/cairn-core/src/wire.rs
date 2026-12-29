@@ -189,7 +189,11 @@ impl Msg {
                 o.u32(*index);
             }
             Msg::Chunk { id, index, data } | Msg::PutChunk { id, index, data } => {
-                o.u8(if matches!(self, Msg::Chunk { .. }) { 20 } else { 21 });
+                o.u8(if matches!(self, Msg::Chunk { .. }) {
+                    20
+                } else {
+                    21
+                });
                 o.string(id, 36)?;
                 o.u32(*index);
                 o.blob(data);

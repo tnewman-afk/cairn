@@ -55,9 +55,7 @@ impl Preview {
             )));
         }
         match std::str::from_utf8(bytes) {
-            Ok(t) if bytes.len() <= 1024 * 1024 => {
-                Ok(Preview::Text(Zeroizing::new(t.to_string())))
-            }
+            Ok(t) if bytes.len() <= 1024 * 1024 => Ok(Preview::Text(Zeroizing::new(t.to_string()))),
             _ => Err("This file cannot be shown here. You can still save a copy.".into()),
         }
     }

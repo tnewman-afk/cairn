@@ -155,7 +155,12 @@ impl App {
         theme::panel_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             if g.output.is_empty() {
-                theme::text(ui, "Check length and character choices.", 16.0, colour::red());
+                theme::text(
+                    ui,
+                    "Check length and character choices.",
+                    16.0,
+                    colour::red(),
+                );
             } else {
                 ui.add(
                     egui::Label::new(
@@ -240,7 +245,7 @@ impl App {
                 ] {
                     let group: Vec<_> = flags
                         .iter()
-                        .filter(|(id, f)| f.iter().any(|x| *x == problem) && shown.insert(id.clone()))
+                        .filter(|(id, f)| f.contains(&problem) && shown.insert(id.clone()))
                         .filter_map(|(id, _)| v.find(id).cloned())
                         .collect();
                     if group.is_empty() {
@@ -305,7 +310,12 @@ impl App {
                     }
                 }
                 if !any {
-                    theme::text(ui, "No documents have an expiry date.", 16.0, colour::muted());
+                    theme::text(
+                        ui,
+                        "No documents have an expiry date.",
+                        16.0,
+                        colour::muted(),
+                    );
                 }
             });
     }

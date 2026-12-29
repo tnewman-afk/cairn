@@ -61,15 +61,14 @@ fn accounts(texts: Vec<Zeroizing<String>>) -> Result<Found, String> {
         }
     }
     if out.is_empty() && skipped == 0 {
-        return Err(problem
-            .unwrap_or_else(|| "That QR code is not for login codes".into())
-            + ".");
+        return Err(problem.unwrap_or_else(|| "That QR code is not for login codes".into()) + ".");
     }
     Ok((out, skipped))
 }
 
 pub fn from_picture(bytes: &[u8]) -> Result<Found, String> {
-    let picture = image::load_from_memory(bytes).map_err(|_| "This is not a picture Cairn can read.")?;
+    let picture =
+        image::load_from_memory(bytes).map_err(|_| "This is not a picture Cairn can read.")?;
     // Transparent pictures expect a white page behind them.
     let mut rgba = picture.to_rgba8();
     for p in rgba.pixels_mut() {
@@ -151,7 +150,9 @@ fn capture() -> Result<image::GrayImage, String> {
             return Err(failed());
         }
         let grey = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| ((p[0] as u32 * 29 + p[1] as u32 * 150 + p[2] as u32 * 77) >> 8) as u8)
             .collect();
         image::GrayImage::from_raw(w as u32, h as u32, grey).ok_or_else(failed)
@@ -169,8 +170,7 @@ pub fn draw(ui: &mut egui::Ui, text: &str, side: f32) -> bool {
     let cell = side / (n as f32 + 8.0);
     for (i, c) in code.to_colors().iter().enumerate() {
         if *c == qrcode::Color::Dark {
-            let at = rect.min
-                + egui::vec2((i % n) as f32 + 4.0, (i / n) as f32 + 4.0) * cell;
+            let at = rect.min + egui::vec2((i % n) as f32 + 4.0, (i / n) as f32 + 4.0) * cell;
             ui.painter().rect_filled(
                 egui::Rect::from_min_size(at, egui::Vec2::splat(cell + 0.4)),
                 0.0,
@@ -192,8 +192,8 @@ mod tests {
         let img = image::GrayImage::from_fn((n + 8) * cell, (n + 8) * cell, |x, y| {
             let (cx, cy) = (x / cell, y / cell);
             let inside = (4..n + 4).contains(&cx) && (4..n + 4).contains(&cy);
-            let is_dark = inside
-                && colours[((cy - 4) * n + cx - 4) as usize] == qrcode::Color::Dark;
+            let is_dark =
+                inside && colours[((cy - 4) * n + cx - 4) as usize] == qrcode::Color::Dark;
             image::Luma([if is_dark { dark } else { light }])
         });
         let mut out = std::io::Cursor::new(Vec::new());

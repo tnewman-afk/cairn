@@ -125,7 +125,11 @@ impl App {
                         } else {
                             title
                         };
-                        ui.label(RichText::new(t).font(theme::serif(21.0)).color(colour::ink()));
+                        ui.label(
+                            RichText::new(t)
+                                .font(theme::serif(21.0))
+                                .color(colour::ink()),
+                        );
                         let preview: String = if body.trim().is_empty() {
                             "Start writing…".into()
                         } else {
@@ -133,7 +137,9 @@ impl App {
                         };
                         ui.add(
                             egui::Label::new(
-                                RichText::new(preview).font(theme::sans(14.0)).color(colour::muted()),
+                                RichText::new(preview)
+                                    .font(theme::sans(14.0))
+                                    .color(colour::muted()),
                             )
                             .truncate(),
                         );
@@ -197,7 +203,12 @@ impl App {
             ui.add_space(60.0);
             ui.vertical_centered(|ui| {
                 theme::heading(ui, "Nothing open", 26.0);
-                theme::text(ui, "Choose a note or start a new one.", 15.0, colour::muted());
+                theme::text(
+                    ui,
+                    "Choose a note or start a new one.",
+                    15.0,
+                    colour::muted(),
+                );
             });
             return;
         };
@@ -248,7 +259,16 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 let failed = d.status.starts_with("Not saved");
-                theme::text(ui, &d.status, 13.0, if failed { colour::red() } else { colour::muted() });
+                theme::text(
+                    ui,
+                    &d.status,
+                    13.0,
+                    if failed {
+                        colour::red()
+                    } else {
+                        colour::muted()
+                    },
+                );
                 if failed && theme::small(ui, "Retry").clicked() {
                     save = true;
                 }

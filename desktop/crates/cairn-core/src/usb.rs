@@ -151,7 +151,9 @@ mod tests {
 
     #[test]
     fn recognises_phone_networks() {
-        assert!(is_phone_adapter("Remote NDIS based Internet Sharing Device #2"));
+        assert!(is_phone_adapter(
+            "Remote NDIS based Internet Sharing Device #2"
+        ));
         assert!(is_phone_adapter("UsbNcm Host Device"));
         assert!(!is_phone_adapter("Intel(R) Wi-Fi 6E AX211 160MHz"));
         assert!(!is_phone_adapter("Realtek USB GbE Family Controller"));

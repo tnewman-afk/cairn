@@ -12,7 +12,7 @@ On Android, a leftward swipe within an undocked Vault list opens the full-screen
 
 A landscape phone uses a grid when space permits. Android docks the section list only with at least 840 dp of width and 600 dp of height. A taller tablet can collapse that pane independently. Desktop windows dock the pane from 1,100 logical points, with a full-window picker below 720 points and a floating side pane between those widths. The desktop toolbar uses the active section as its heading.
 
-## Folder browsing## Folder browsing
+## Folder browsing
 
 - Folder home shows a searchable list of names and item counts, plus Unfiled. There is one New folder action.
 - Opening a folder shows its actual items across types, a search field, Add existing items and New item. Item rows identify their type. Back from an item returns to the same folder.
@@ -46,3 +46,10 @@ Exercise folders with passwords, cards and notes; count, search, move, rename, d
 
 The Windows/Linux app keeps the same destinations in an 88 px rail with the same drawn icons, colours, serif headings and card shapes. Wide windows place the item list and the selected item side by side; narrow windows show one at a time with Back. The phone reaches sync from **Settings > Sync with computer**. The desktop reaches it from **Settings** or **Tools > Devices and sync**, and the page header shows whether a paired device is connected. Pairing shows the six-digit code large on both screens with **Codes match** and **Codes don't match**. Records open in an editor are not changed by sync until the editor closes.
 
+## 0.8.0: one look, two themes
+
+- Colours are roles, not constants (`Palette.java`, `theme::colour`). Text roles keep at least 4.5:1 contrast in light and dark; a test checks the pairs.
+- A row answers three questions before it is opened: what it is (initial and name), which one (account, card ending, expiry) and what it holds (symbols for a login code, files and favourites). The symbols are also in the spoken description.
+- Codes keep alphabetical order, so a code is always where it was. The whole row copies, as in other authenticators.
+- Actions that can be undone happen at once and offer Undo. Only permanent or outward actions ask first.
+- Sync status is a sentence with a next step, never a protocol error. Counts are per device.

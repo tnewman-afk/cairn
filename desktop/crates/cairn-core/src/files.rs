@@ -203,7 +203,9 @@ impl Files {
         if self.has(r) {
             return r.chunks();
         }
-        let len = fs::metadata(self.partial(&r.id)).map(|m| m.len()).unwrap_or(0);
+        let len = fs::metadata(self.partial(&r.id))
+            .map(|m| m.len())
+            .unwrap_or(0);
         let whole = len.saturating_sub(HEADER as u64) / (CHUNK + TAG) as u64;
         (whole as u32).min(r.chunks() - 1)
     }

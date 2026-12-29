@@ -8,7 +8,7 @@ use crate::vault::Unlocked;
 use cairn_core::note::{Note, now_ms};
 use cairn_core::otpauth::Account;
 use cairn_core::totp::Totp;
-use eframe::egui::{self, Align, Layout, RichText, Ui, Vec2};
+use eframe::egui::{self, Align, Layout, RichText, Ui};
 use std::collections::HashSet;
 
 /// The record a stand-alone code belongs to. Kept out of forms and lists of fields.
@@ -70,9 +70,7 @@ pub fn suggestion<'a>(notes: &'a [Note], code: &Note) -> Option<&'a Note> {
     let matches: Vec<&Note> = notes
         .iter()
         .filter(|n| n.kind == "login" && n.trashed_at == 0 && !taken.contains(&n.id))
-        .filter(|n| {
-            plain(&n.title).contains(&service) || plain(n.field("url")).contains(&service)
-        })
+        .filter(|n| plain(&n.title).contains(&service) || plain(n.field("url")).contains(&service))
         .collect();
     matches
         .iter()
@@ -237,10 +235,7 @@ impl App {
         theme::inset(ui, |ui| {
             theme::muted(ui, title);
             ui.horizontal(|ui| {
-                ui.allocate_ui(
-                    Vec2::new((ui.available_width() - 190.0).max(180.0), 0.0),
-                    |ui| live(ui, n.field("totp"), 29.0),
-                );
+                live(ui, n.field("totp"), 29.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if theme::small(ui, "Copy code").clicked() {
                         self.copy_code(n.field("totp"));
@@ -350,7 +345,10 @@ impl App {
         let repeated = accounts.len() - fresh.len();
         if fresh.is_empty() {
             let message = if accounts.len() == 1 {
-                format!("You already have the code for {}.", accounts[0].display_name())
+                format!(
+                    "You already have the code for {}.",
+                    accounts[0].display_name()
+                )
             } else {
                 format!("All {} codes are already here.", accounts.len())
             };
@@ -434,7 +432,10 @@ mod tests {
         let mut code = item(
             "authenticator",
             "Forge",
-            &[("username", "work@example.com"), ("totp", "JBSWY3DPEHPK3PXP")],
+            &[
+                ("username", "work@example.com"),
+                ("totp", "JBSWY3DPEHPK3PXP"),
+            ],
         );
         let mut all = vec![a.clone(), b.clone(), code.clone()];
         assert_eq!(suggestion(&all, &code).unwrap().id, b.id);

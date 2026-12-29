@@ -2,7 +2,7 @@
 
 The full manual. For an overview, start with the [README](README.md).
 
-**Android 0.7.0-rc.7 and desktop 0.7.0-rc.6 preview** · [Setup, transfer and release gates](PASSKEYS.md). Android 14+ and compatible packaged Windows 11 builds include native provider code. System phone QR is a separate option where supported. Use synthetic accounts until physical device and site validation is complete. Passkeys use your notebook master password and a separate .cairnkeys backup. Ordinary notebook backups and paired sync leave them out.
+**Android and desktop 0.8.0-rc.1 preview** · [Setup, transfer and release gates](PASSKEYS.md). Android 14+ and compatible packaged Windows 11 builds include native provider code. System phone QR is a separate option where supported. Use synthetic accounts until physical device and site validation is complete. Passkeys use your notebook master password and a separate .cairnkeys backup. Ordinary notebook backups and paired sync leave them out.
 
 Android and desktop include **Use an existing vault** on first launch on Windows and Android. Transfer directly from an unlocked phone or computer, compare the code on both screens, and keep the existing master password. No separate empty vault is needed. Optional Bluetooth Classic fallback on Windows and Android shares the same Cairn pairing as Wi-Fi. See [setup and Bluetooth instructions](SYNC.md).
 
@@ -42,8 +42,12 @@ The suite includes:
 - Password, passphrase and username generators using `SecureRandom`. Passphrases use the bundled 7,776-word EFF list, with 6–12 words.
 - Ten previous deliberately saved password versions, with reveal, copy and restore. Typing pauses and repeated saves of the same value do not add revisions. Restoring a stored value does not change a website's password.
 - Local review of reuse, short/common patterns and passwords over 90 days old. These are review flags, not breach detection or a strength guarantee.
-- The Codes page displays live TOTP values directly, with a countdown and Copy code. Secrets remain encrypted at rest. Supports a Base32 secret or `otpauth://totp` URI: SHA-1/256/512, 6/8 digits and 30/60-second periods. Setup is entered or pasted; authenticator-secret QR scanning is not included.
-- Encrypted attachments and document metadata, including expiry dates reviewed inside the app. No background date index or notifications.
+- **Login codes.** Codes works as an authenticator on its own: no login or password is needed. Choose **Add code**, then scan the QR code a site shows, choose a screenshot, or type the setup key. On a computer Cairn can read the QR code straight from the screen, from a copied picture or from a file. Google Authenticator exports (**Transfer accounts > Export**) bring over every account at once. Tap a code to copy it. The ring shows the time left, and the next code appears for the last seconds. SHA-1/256/512, 6 to 8 digits, unusual periods and Steam codes work; counter-based (HOTP) codes do not.
+- **Links.** A code can be linked to a login or any other record and then shows beside the password too. Cairn offers this when a new code matches a login. Unlinking or deleting the record keeps the code.
+- **Files.** Attach any kind of file to any item, up to 16 GB each and 100 per item. Each is encrypted separately, so a large video does not slow the vault down. Pictures, text and (on Android) PDFs open inside Cairn. On a computer you can drop files onto an open item.
+- **At a glance.** Lists mark items that have a login code, files or a favourite star. Press and hold a row, use its ⋮ button, or right-click on a computer, to copy a username, password or code without opening it.
+- **Undo.** Moving an item to Trash, removing a file and linking a code can be undone from the message that appears.
+- Document expiry dates, reviewed inside the app. There are no background notifications.
 - NordPass/browser CSV import with confirmation before merge, and explicit plaintext CSV export after master-password verification.
 - Encrypted backups, QR transfer and individual encrypted item copies using a separate transfer password.
 - Native app and supported HTTPS browser login autofill, with a fresh unlock and explicit selection for each request.
@@ -51,6 +55,10 @@ The suite includes:
 Android Back returns to the previous page and saves valid non-password edits. Pending password changes ask for a decision before leaving. At the first page it leaves the app, which locks the vault.
 
 Non-password edits save after a 600 ms typing pause, on Back and before locking. A saved password changes only on explicit Save or a confirmed history restore; the first password typed into an item saves like any other field. Save shows the finished item. A new item or note is stored with its first content, so backing out of an empty one leaves nothing behind. Locking discards unsaved password input and retains the last deliberately saved password. Forced termination can lose the final unsaved keystrokes. Check the save status. A failed save during locking retains the last committed ciphertext and may lose the latest edit.
+
+## Appearance and feedback
+
+**Settings > Theme** follows the phone or computer, or stays light or dark. On Android a short vibration confirms copying, saving and scanning; turn it off in **Settings > Vibration feedback**.
 
 ## Biometric unlock
 
@@ -87,10 +95,10 @@ Cairn's file pickers and QR scanner retain the session for up to one minute. Ret
 
 AES-256-GCM encrypts the whole vault, including titles and metadata. Argon2id v1.3 uses 65,536 KiB, 3 iterations, 1 lane and a 256-bit key. Each save has a fresh random 96-bit nonce. Creation and master-password changes use a fresh 16-byte salt. The header is authenticated.
 
-Cairn locks on ordinary backgrounding, screen-off, losing the top activity in multi-window mode and one idle minute. Only file pickers and the Cairn scanner launched by the unlocked vault receive the bounded one-minute handoff described above. It restricts screenshots/overlays where supported, excludes Android backups, stores ciphertext in private `noBackupFilesDir` and clears session-key arrays and interface text on lock. Android, the keyboard, `String` and the garbage collector may retain copies. A compromised phone or keyboard can read an unlocked vault.
+Cairn locks on ordinary backgrounding, screen-off, losing the top activity in multi-window mode and the idle time you choose in Settings (one minute by default). Only file pickers and the Cairn scanner launched by the unlocked vault receive the bounded one-minute handoff described above. It restricts screenshots/overlays where supported, excludes Android backups, stores ciphertext in private `noBackupFilesDir` and clears session-key arrays and interface text on lock. Android, the keyboard, `String` and the garbage collector may retain copies. A compromised phone or keyboard can read an unlocked vault.
 
 There are no accounts, analytics, ads or crash-reporting SDKs. Android uses Internet permission for local connections and for direct HTTPS site association checks when you verify a native-app passkey request. It offers optional Bluetooth Classic connections to system-paired devices. Android 12 and later request Nearby devices access when you choose Bluetooth. Cairn does not request Bluetooth scanning, location or broad file access. Camera access, biometric unlock and overlay protection serve the corresponding local features.
 
-Limits: 8 MiB per encrypted vault, 3,000 records including folders/Trash, 64 fields per item, 10 password-history entries, 8 attachments per item at 1 MiB each. Titles allow 240 UTF-16 units, notes 262,144, fields 16,384. CSV input is limited to 4 MiB and 3,000 data rows.
+Limits: 8 MiB per encrypted vault, 3,000 records including folders/Trash, 64 fields per item, 10 password-history entries, 100 files per item at up to 16 GB each, limited by free space. Files do not count towards the vault size. Titles allow 240 UTF-16 units, notes 262,144, fields 16,384. CSV input is limited to 4 MiB and 3,000 data rows.
 
 Read [SECURITY.md](SECURITY.md), [VALIDATION.md](VALIDATION.md) and the researched [NordPass feature comparison](NORDPASS_FEATURE_REVIEW.md).

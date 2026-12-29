@@ -53,7 +53,12 @@ fn shared_format_vectors() {
         std::fs::write(&record_path, &text).unwrap();
         let salt = [7u8; 16];
         let key = crypto::derive(b"correct horse battery staple", &salt);
-        let sealed = crypto::encrypt(&codec::encode(&[n.clone()]).unwrap(), &key, &salt).unwrap();
+        let sealed = crypto::encrypt(
+            &codec::encode(std::slice::from_ref(&n)).unwrap(),
+            &key,
+            &salt,
+        )
+        .unwrap();
         std::fs::write(&vault_path, sealed).unwrap();
     }
     assert_eq!(

@@ -67,7 +67,7 @@ final class SyncManager {
   private final Map<SyncClient, Transfer> transfers = new HashMap<>();
   private volatile boolean usbPairing;
 
-  private static final long RETRY_MS = 20_000, DIAL_MS = 5_000;
+  private static final long RETRY_MS = 20_000, DIAL_MS = 1_500;
 
   private final SyncClient.Host host;
   private final SyncLink.Connector connector;
@@ -77,6 +77,8 @@ final class SyncManager {
   private final Map<SyncClient, Boolean> clients = new HashMap<>();
   private final Set<SyncClient> syncing = new HashSet<>();
   private final Map<String, Long> retryAt = new HashMap<>();
+  /** Failed attempts in a row, so a brief drop reconnects fast and a long absence stays quiet. */
+  private final Map<String, Integer> misses = new HashMap<>();
   private final Map<String, String[]> found = new HashMap<>();
   private final Object kick = new Object();
   private volatile boolean stopped;
@@ -534,6 +536,7 @@ final class SyncManager {
         p.port = c.port;
       }
       routeIndex.remove(hex(p.key));
+      misses.remove(hex(p.key));
       p.error = "";
       log("Connected to " + name + " over " + transport(c.host), false);
       retryAt.remove(hex(p.key));
@@ -679,7 +682,9 @@ final class SyncManager {
         retryAt.put(
             hex(p.key),
             System.currentTimeMillis()
-                + (failure == null ? 2_000 : state.bluetoothEnabled ? 2_000 : RETRY_MS));
+                + (failure == null || state.bluetoothEnabled
+                    ? 2_000
+                    : Math.min(RETRY_MS, 1_500L << Math.min(5, misses.merge(hex(p.key), 1, Integer::sum) - 1))));
       }
     }
     if (c.pairing && failure != null && (c.remoteKey() == null || !knows(c.remoteKey())))

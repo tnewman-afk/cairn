@@ -147,7 +147,12 @@ final class SyncClient implements Runnable {
       failure =
           channel == null
               ? "Not reachable. Unlock Cairn on the computer and use the same network."
-              : "The connection dropped";
+              : "The connection dropped. It reconnects by itself.";
+    } catch (java.net.SocketException | EOFException e) {
+      failure =
+          channel == null
+              ? "The computer refused the connection. Unlock Cairn there and try again."
+              : "The connection dropped. It reconnects by itself.";
     } catch (Exception e) {
       failure = e.getMessage() == null ? "Connection closed" : e.getMessage();
     } finally {

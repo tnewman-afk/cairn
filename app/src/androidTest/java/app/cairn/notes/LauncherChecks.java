@@ -31,6 +31,9 @@ public final class LauncherChecks extends Instrumentation {
         if (!file.readLine().startsWith("Cairn emulator checks passed"))
           throw new AssertionError("Run EmulatorChecks first");
       }
+      // EmulatorChecks accepted the one-time copy explanation. Bring it back for this run.
+      getTargetContext().getSharedPreferences("cairn_ui", Context.MODE_PRIVATE)
+          .edit().remove("copy_explained").commit();
       UiAutomation service = getUiAutomation();
       AccessibilityServiceInfo info = service.getServiceInfo();
       info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
@@ -240,7 +243,13 @@ public final class LauncherChecks extends Instrumentation {
 
   private void click(String label) {
     View v = Objects.requireNonNull(find(label));
-    runOnMainSync(() -> (v.isClickable() ? v : (View)v.getParent()).performClick());
+    runOnMainSync(() -> {
+      // A tap on a label reaches the nearest clickable view around it, such as its row.
+      View target = v;
+      while (!target.isClickable() && target.getParent() instanceof View) target = (View)target.getParent();
+      if (!target.isClickable()) throw new AssertionError("Not clickable: " + label);
+      target.performClick();
+    });
     waitForIdleSync();
   }
 

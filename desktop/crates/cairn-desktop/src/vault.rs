@@ -1,8 +1,8 @@
 //! The unlocked vault and its files. Locking drops `Unlocked`, which zeroes keys and records.
 
 use cairn_core::codec;
-use cairn_core::files::{self, Files, Ref};
 use cairn_core::crypto::{self, Key};
+use cairn_core::files::{self, Files, Ref};
 use cairn_core::hub::VaultHost;
 use cairn_core::merge::{self, Manifest};
 use cairn_core::note::Note;
@@ -256,7 +256,9 @@ impl VaultHost for Host {
             return Ok(None);
         }
         v.transaction(|all| merge::apply(all, upserts, deletes))
-            .map_err(|_| "The other device's vault could not be saved here. Check free space.".to_string())?;
+            .map_err(|_| {
+                "The other device's vault could not be saved here. Check free space.".to_string()
+            })?;
         Ok(Some(v.version))
     }
 

@@ -1,6 +1,6 @@
 # Cairn for Windows and Linux
 
-The desktop edition of Cairn: the same encrypted notes and password vault as the Android app, with the same look, file format and security rules. It syncs over Wi-Fi with optional Bluetooth fallback on Windows. See [setup instructions](../SYNC.md).
+The desktop edition of Cairn: the same encrypted notes and password vault as the Android app, with the same look, file format and security rules. It syncs over Wi-Fi or a USB cable, with optional Bluetooth fallback on Windows. See [setup instructions](../SYNC.md).
 
 The app uses Rust and egui with OpenGL. Windows builds also compile the C++ packaged COM provider using MSVC and Windows SDK 10.0.26100.7175 or later. Run windows/package.ps1 after building the release executable to prepare an unsigned MSIX. The standalone executable includes phone QR instructions and encrypted backup transfer. Windows needs a trusted installed package for native passkey registration. See [passkey setup and limitations](../PASSKEYS.md).
 
@@ -12,7 +12,7 @@ The suggested shortcut is **Ctrl+Alt+Space**. Choose Space or a letter with one 
 
 The bar opens empty. Type for up to four suggestions or use the chevron (Ctrl+Down) to browse all logins, eight rows at a time. Clearing the query or hiding the panel resets results. The frosted border uses the Windows backdrop when supported and a solid fallback otherwise. The panel opens centred one fifth down the foreground display's work area. Drag the Cairn mark to move it until you hide it. Search titles, usernames, email, domains, folders and tags. Use Up/Down to select, Enter to edit, Tab to move between actions and Esc to go back or hide. Fill a replacement password only to change it. Ctrl+S saves. Use Open full from the results for other fields. If sync changes the vault during an edit, go back and reopen the login. Lock clears the panel and discards its unsaved changes. Only the preferences are written to quick-settings.txt. The standalone preview uses the same default data path as Cairn. Set CAIRN_DATA_DIR to a disposable directory when testing.
 
-### Record menus on Windows
+### Record menus
 
 Right-click a record in Vault, Folders, Codes or Notes. A focused card also supports Shift+F10. Login menus offer copy actions for available fields and valid linked authenticator codes. Note copy uses the current draft, falling back to its title if empty. Move to Trash requires confirmation. Right-click a trashed item to restore it.
 
@@ -45,7 +45,7 @@ Your vault is stored in:
 - Same vault format: `CAIRN001`, Argon2id v1.3 (64 MiB, t=3, p=1), AES-256-GCM with the header authenticated, and the expanded record format with the same limits. Files move between devices either way.
 - Secrets hidden until **Show**, re-masked after 15 seconds. **Copy** warns first, keeps the value out of Windows clipboard history and cloud clipboard (and KDE's history), and clears Cairn's own copy after 30 seconds.
 - Passwords change only on **Save changes** or **Save and close**; leaving with an unsaved password asks Save, Discard or Keep editing. Other fields save after a 600 ms pause. Ten-version password history.
-- Generators (EFF word list), TOTP codes (SHA-1/256/512, 6/8 digits, 30/60 s), password health, document due dates, folders, attachments, NordPass/browser CSV import, verified CSV export, encrypted backups and encrypted item copies.
+- Generators (EFF word list), login codes with or without a login, read from the screen, a picture or a key, password health, document due dates, folders, encrypted files up to 16 GB with drag and drop, NordPass/browser CSV import, verified CSV export, encrypted backups and encrypted item copies.
 
 ## Finding and copying notes
 

@@ -293,9 +293,32 @@ public final class EmulatorChecks extends Instrumentation {
         require(visible("Add login"), section + " returns to vault home");
       }
       click("Codes");
-      require(
-          visible("Copy code") && visible("New code in"), "Codes appear without opening details");
+      require(visible("In your login") && visible("tap to copy"), "Codes appear without opening details");
       capture("codes");
+      int before = activity.notes.size();
+      main(() -> {
+        activity.suite.codes.target = "";
+        activity.suite.codes.received(
+            Collections.singletonList(
+                OtpAuth.parse("otpauth://totp/Lantern:me@example.test?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Lantern")),
+            0);
+      });
+      waitForIdleSync();
+      require(
+          activity.notes.size() == before + 1 && visible("Lantern"),
+          "A scanned code is stored without a login around it");
+      capture("codes-standalone");
+      byte[] file = new byte[2 * FileVault.CHUNK + 321];
+      new Random(8).nextBytes(file);
+      FileVault.Ref stored = activity.files.add(new ByteArrayInputStream(file), n -> {});
+      require(
+          activity.files.has(stored) && Arrays.equals(file, activity.files.contents(stored, file.length)),
+          "Attached files encrypt and open with the device's own cipher");
+      activity.files.delete(stored.id);
+      byte[] key = new byte[32], sealed = NoiseXX.aead(true, key, 7, new byte[] {1}, file, 0, 60_000);
+      require(
+          Arrays.equals(Arrays.copyOf(file, 60_000), NoiseXX.aead(false, key, 7, new byte[] {1}, sealed, 0, sealed.length)),
+          "The device's sync cipher round-trips");
       click("Tools");
       click("Password health");
       capture("health");
@@ -431,10 +454,13 @@ public final class EmulatorChecks extends Instrumentation {
 
   private void clearFixture() throws Exception {
     Context context = getTargetContext();
+    File[] attached = new File(context.getNoBackupFilesDir(), "files").listFiles();
+    if (attached != null) for (File file : attached) file.delete();
     for (File file : Objects.requireNonNull(context.getNoBackupFilesDir().listFiles())) {
       if (!file.delete()) throw new IOException("Could not reset emulator fixture");
     }
     context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).edit().clear().commit();
+    Palette.preferences(context).edit().clear().commit();
     // These flows assert immediate locking. Do not inherit the production 45-second grace default.
     SessionGrace.setSeconds(context, 0);
   }

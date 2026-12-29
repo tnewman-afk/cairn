@@ -263,9 +263,17 @@ fn styled(label: &str, primary: bool, size: f32, height: f32) -> egui::Button<'s
     egui::Button::new(
         RichText::new(label.to_string())
             .font(bold(size))
-            .color(if primary { colour::on_fill() } else { colour::green() }),
+            .color(if primary {
+                colour::on_fill()
+            } else {
+                colour::green()
+            }),
     )
-    .fill(if primary { colour::fill() } else { colour::paper() })
+    .fill(if primary {
+        colour::fill()
+    } else {
+        colour::paper()
+    })
     .stroke(if primary {
         Stroke::NONE
     } else {
@@ -351,8 +359,19 @@ pub fn multiline(ui: &mut Ui, value: &mut String, hint: &str, rows: usize, max: 
 /// Clickable white card with the phone's 14 dp corners.
 pub fn card(ui: &mut Ui, selected: bool, add: impl FnOnce(&mut Ui)) -> Response {
     let frame = egui::Frame::new()
-        .fill(if selected { colour::selected() } else { colour::surface() })
-        .stroke(Stroke::new(1.0, if selected { colour::green() } else { colour::line() }))
+        .fill(if selected {
+            colour::selected()
+        } else {
+            colour::surface()
+        })
+        .stroke(Stroke::new(
+            1.0,
+            if selected {
+                colour::green()
+            } else {
+                colour::line()
+            },
+        ))
         .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::same(16));
     let inner = frame.show(ui, |ui| {
@@ -439,9 +458,7 @@ pub fn inset(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 /// A small status pill with a symbol. The label may be empty in tight spaces.
 pub fn chip(ui: &mut Ui, symbol: &str, label: &str, tint: Color32) -> Response {
     let font = bold(13.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), font, tint);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, tint);
     let width = if label.is_empty() {
         34.0
     } else {
@@ -460,7 +477,12 @@ pub fn chip(ui: &mut Ui, symbol: &str, label: &str, tint: Color32) -> Response {
         Stroke::new(1.0, edge),
         egui::StrokeKind::Inside,
     );
-    glyph(ui.painter(), r.left_center() + Vec2::new(17.0, 0.0), symbol, tint);
+    glyph(
+        ui.painter(),
+        r.left_center() + Vec2::new(17.0, 0.0),
+        symbol,
+        tint,
+    );
     ui.painter().galley(
         r.left_center() + Vec2::new(31.0, -galley.size().y / 2.0),
         galley,
@@ -575,7 +597,14 @@ pub fn glyph(painter: &egui::Painter, c: Pos2, name: &str, tint: Color32) {
             painter.circle_filled(p(-4.5, -2.), 1.6, tint);
             painter.circle_filled(p(4.5, -3.8), 1.6, tint);
         }
-        "bluetooth" => path(&[(-4., -4.), (4., 4.), (0., 8.), (0., -8.), (4., -4.), (-4., 4.)]),
+        "bluetooth" => path(&[
+            (-4., -4.),
+            (4., 4.),
+            (0., 8.),
+            (0., -8.),
+            (4., -4.),
+            (-4., 4.),
+        ]),
         "check" => path(&[(-6., 0.5), (-2., 4.5), (6., -4.5)]),
         "alert" => {
             painter.add(egui::Shape::closed_line(
@@ -603,9 +632,7 @@ pub fn glyph(painter: &egui::Painter, c: Pos2, name: &str, tint: Color32) {
         "sync" => {
             for turn in [0.0, std::f32::consts::PI] {
                 let points: Vec<Pos2> = (0..=10)
-                    .map(|i| {
-                        c + Vec2::angled(turn + 0.35 + 2.2 * i as f32 / 10.0) * 6.8
-                    })
+                    .map(|i| c + Vec2::angled(turn + 0.35 + 2.2 * i as f32 / 10.0) * 6.8)
                     .collect();
                 let end = points[10];
                 painter.add(egui::Shape::line(points, s));
@@ -661,7 +688,8 @@ pub fn avatar(ui: &mut Ui, kind: &str, name: &str, size: f32) {
             );
         }
         None => {
-            ui.painter().rect_filled(r, size * 0.32, colour::tile(kind).0);
+            ui.painter()
+                .rect_filled(r, size * 0.32, colour::tile(kind).0);
             section_icon(ui.painter(), r.center(), kind);
         }
     }
@@ -767,7 +795,11 @@ pub fn brand(ui: &mut Ui, caption: &str) {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
         mark(ui.painter(), r);
         ui.add_space(6.0);
-        ui.label(RichText::new("cairn").font(serif(25.0)).color(colour::ink()));
+        ui.label(
+            RichText::new("cairn")
+                .font(serif(25.0))
+                .color(colour::ink()),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             text(ui, caption, 12.0, colour::muted());
         });

@@ -169,7 +169,9 @@ impl Account {
             args.push((k, unescape(v, true)));
         }
         let get = |k: &str| args.iter().find(|(x, _)| x == k).map(|(_, v)| v);
-        let mut issuer = get("issuer").map(|s| s.trim().to_string()).unwrap_or_default();
+        let mut issuer = get("issuer")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
         let mut name = label.to_string();
         if let Some((before, after)) = label.split_once(':') {
             if issuer.is_empty() {
@@ -316,8 +318,7 @@ pub fn migration(value: &str) -> Result<Migration, String> {
     let raw = data.split(['&', '#']).next().unwrap_or("");
     let raw: Zeroizing<String> = Zeroizing::new(
         unescape(raw, false)
-            .replace(' ', "+")
-            .replace('-', "+")
+            .replace([' ', '-'], "+")
             .replace('_', "/")
             .trim_end_matches('=')
             .to_string(),
@@ -419,7 +420,10 @@ mod tests {
         );
         // Labels with raw spaces and stray percent signs appear in real QR codes.
         let raw = Account::parse("otpauth://totp/My Site 100%:me?secret=JBSWY3DPEHPK3PXP").unwrap();
-        assert_eq!((raw.issuer.as_str(), raw.name.as_str()), ("My Site 100%", "me"));
+        assert_eq!(
+            (raw.issuer.as_str(), raw.name.as_str()),
+            ("My Site 100%", "me")
+        );
         for bad in [
             "",
             "hello!",

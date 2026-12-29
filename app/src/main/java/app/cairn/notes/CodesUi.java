@@ -94,7 +94,8 @@ final class CodesUi {
     l.code.setTextColor(left <= 5 ? Palette.RED : Palette.GREEN);
     l.ring.set(left, l.totp.period);
     if (l.next != null) {
-      l.next.setText(left <= 7 ? "Next " + Totp.grouped(l.totp.code(seconds + left)) : "");
+      l.next.setText(
+          left <= 7 ? "Next " + Totp.grouped(l.totp.code(seconds + left)).replace(' ', '\u00a0') : "");
       l.next.setVisibility(left <= 7 ? View.VISIBLE : View.INVISIBLE);
     }
   }
@@ -154,8 +155,9 @@ final class CodesUi {
     TextView code = digits(29), next = h.text("", 13, Palette.MUTED);
     next.setPadding(h.dp(12), 0, 0, 0);
     next.setMaxLines(1);
+    next.setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
     line.addView(code, new LinearLayout.LayoutParams(0, -2, 1.4f));
-    line.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
+    line.addView(next, new LinearLayout.LayoutParams(0, h.dp(20), 1));
     words.addView(line);
     surface.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
     CodeRing ring = new CodeRing(h);

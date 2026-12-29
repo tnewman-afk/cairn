@@ -29,6 +29,7 @@ const PAIR_WINDOW: Duration = Duration::from_secs(120);
 const PING: Duration = Duration::from_secs(15);
 const REPLY: Duration = Duration::from_secs(60);
 const DEBOUNCE: Duration = Duration::from_millis(200);
+const SUPERSEDED: &str = "Superseded connection";
 
 /// What the sync engine needs from the unlocked vault. Every call may fail once the vault locks.
 pub trait VaultHost: Send + Sync + 'static {
@@ -145,6 +146,9 @@ struct Conn {
     transport: Transport,
 }
 
+/// The file moving to or from a device now, and how many it has yet to send.
+type Moving = (Option<Transfer>, usize);
+
 struct Inner {
     host: Arc<dyn VaultHost>,
     state: Mutex<SyncState>,
@@ -156,7 +160,7 @@ struct Inner {
     errors: Mutex<HashMap<[u8; 32], String>>,
     syncing: Mutex<HashSet<[u8; 32]>>,
     dialing: Mutex<HashMap<[u8; 32], Instant>>,
-    transfers: Mutex<HashMap<[u8; 32], (Option<Transfer>, usize)>>,
+    transfers: Mutex<HashMap<[u8; 32], Moving>>,
     activity: Mutex<VecDeque<Activity>>,
     /// Phones on a USB cable that are being dialled or connected.
     usb: Mutex<HashSet<IpAddr>>,
@@ -257,8 +261,10 @@ impl Hub {
             .find_map(|p| TcpListener::bind((address, p)).ok());
         let Some(listener) = listener else {
             self.0.listening.store(false, Ordering::Relaxed);
-            self.0
-                .log("Sync could not open a network port on this computer.".into(), true);
+            self.0.log(
+                "Sync could not open a network port on this computer.".into(),
+                true,
+            );
             return;
         };
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
@@ -776,10 +782,8 @@ fn dial_known(inner: &Arc<Inner>) {
                         Vec::new()
                     } else {
                         let mut v = Vec::new();
-                        if let Some(p) = s.peer(&key) {
-                            if !p.bluetooth.is_empty() {
-                                v.push(p.bluetooth.clone());
-                            }
+                        if let Some(p) = s.peer(&key).filter(|p| !p.bluetooth.is_empty()) {
+                            v.push(p.bluetooth.clone());
                         }
                         for d in crate::bluetooth::devices().unwrap_or_default() {
                             if !v.contains(&d.address) {
@@ -951,11 +955,18 @@ fn run(
     inner.conns.lock().unwrap().remove(&id);
     inner.syncing.lock().unwrap().remove(&sec.remote);
     inner.transfers.lock().unwrap().remove(&sec.remote);
-    let ended = result.err();
+    let ended = result.err().filter(|e| e != SUPERSEDED);
+    let replaced = inner
+        .conns
+        .lock()
+        .unwrap()
+        .values()
+        .any(|c| c.peer == Some(sec.remote));
     if !inner.stop.load(Ordering::Relaxed) {
         if let Some(e) = &ended
             && inner.state.lock().unwrap().peer(&sec.remote).is_some()
             && e != "locked"
+            && !replaced
         {
             inner.set_error(&sec.remote, e);
         }
@@ -1088,8 +1099,13 @@ impl Session {
             let mut conns = self.inner.conns.lock().unwrap();
             for (id, c) in conns.iter() {
                 if *id != self.id && c.peer == Some(self.remote) {
-                    if self.initiator == preferred && c.initiator != preferred {
-                        let _ = c.input.send(Input::Closed("Superseded connection".into()));
+                    // The same device dialling again means its old connection died without a
+                    // goodbye, as when Wi-Fi drops. When both dialled at once, one rule on both
+                    // sides picks the same survivor.
+                    if c.initiator == self.initiator
+                        || (self.initiator == preferred && c.initiator != preferred)
+                    {
+                        let _ = c.input.send(Input::Closed(SUPERSEDED.into()));
                         let _ = c.stream.shutdown(std::net::Shutdown::Both);
                     } else {
                         return Err("A connection to this device is already open".into());
@@ -1257,12 +1273,10 @@ impl Session {
         let host = self.inner.host.clone();
         match m {
             Msg::GetManifest => match host.manifest() {
-                Some((m, version)) => {
-                    self.send(Msg::Manifest {
-                        version,
-                        entries: m.into_iter().collect(),
-                    })
-                }
+                Some((m, version)) => self.send(Msg::Manifest {
+                    version,
+                    entries: m.into_iter().collect(),
+                }),
                 None => {
                     let _ = self.send(Msg::Locked);
                     Ok(())

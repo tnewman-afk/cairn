@@ -515,7 +515,9 @@ impl App {
                 Self::title(ui, "Link to your login?");
                 theme::text(
                     ui,
-                    &format!("This looks like the code for “{name}”. Linking shows it beside the password. The code also stays in Codes."),
+                    &format!(
+                        "This looks like the code for “{name}”. Linking shows it beside the password. The code also stays in Codes."
+                    ),
                     15.0,
                     colour::ink(),
                 );
@@ -524,7 +526,11 @@ impl App {
                     self.deferred
                         .push(Deferred::Link(code.clone(), Some(record.clone())));
                 }
-                if c || ok { Outcome::Close } else { Outcome::Keep }
+                if c || ok {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
             }
             Modal::LinkCode { code, query } => {
                 Self::title(ui, "Link to a record");
@@ -589,10 +595,21 @@ impl App {
                     return Outcome::Close;
                 }
                 ui.add_space(8.0);
-                if theme::small(ui, "Cancel").clicked() { Outcome::Close } else { Outcome::Keep }
+                if theme::small(ui, "Cancel").clicked() {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
             }
-            Modal::ImportCodes { items, repeated, unsupported } => {
-                Self::title(ui, &format!("Add {}?", crate::items::plural(items.len(), "code")));
+            Modal::ImportCodes {
+                items,
+                repeated,
+                unsupported,
+            } => {
+                Self::title(
+                    ui,
+                    &format!("Add {}?", crate::items::plural(items.len(), "code")),
+                );
                 egui::ScrollArea::vertical()
                     .max_height(300.0)
                     .show(ui, |ui| {
@@ -600,7 +617,11 @@ impl App {
                             let account = n.field("username");
                             theme::text(
                                 ui,
-                                &if account.is_empty() { n.title.clone() } else { format!("{} ({account})", n.title) },
+                                &if account.is_empty() {
+                                    n.title.clone()
+                                } else {
+                                    format!("{} ({account})", n.title)
+                                },
                                 15.0,
                                 colour::ink(),
                             );
@@ -610,7 +631,10 @@ impl App {
                     theme::muted(ui, &format!("{repeated} already in Cairn will be skipped."));
                 }
                 if *unsupported > 0 {
-                    theme::muted(ui, &format!("{unsupported} counter-based codes are not supported."));
+                    theme::muted(
+                        ui,
+                        &format!("{unsupported} counter-based codes are not supported."),
+                    );
                 }
                 let (c, ok) = Self::buttons(ui, "Cancel", "Add");
                 if ok {
@@ -625,7 +649,11 @@ impl App {
                         self.deferred.push(Deferred::Nav(Nav::Go(Page::Codes)));
                     }
                 }
-                if c || ok { Outcome::Close } else { Outcome::Keep }
+                if c || ok {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
             }
             Modal::SetupCode { title, address } => {
                 Self::title(ui, title);
@@ -635,9 +663,16 @@ impl App {
                     }
                 });
                 ui.add_space(8.0);
-                theme::muted(ui, "Scan this in another authenticator to make the same codes there. Anyone who sees it can do that too.");
+                theme::muted(
+                    ui,
+                    "Scan this in another authenticator to make the same codes there. Anyone who sees it can do that too.",
+                );
                 ui.add_space(8.0);
-                if theme::primary(ui, "Done").clicked() { Outcome::Close } else { Outcome::Keep }
+                if theme::primary(ui, "Done").clicked() {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
             }
             Modal::Preview { name, preview } => {
                 Self::title(ui, name);
@@ -647,7 +682,11 @@ impl App {
                 );
                 preview.show(ui, room);
                 ui.add_space(10.0);
-                if theme::primary(ui, "Close").clicked() { Outcome::Close } else { Outcome::Keep }
+                if theme::primary(ui, "Close").clicked() {
+                    Outcome::Close
+                } else {
+                    Outcome::Keep
+                }
             }
             Modal::Licences => {
                 Self::title(ui, "Open-source licences");
@@ -693,15 +732,33 @@ impl App {
         };
         ui.spacing_mut().item_spacing.y = 6.0;
         #[cfg(windows)]
-        if choice(ui, "screen", "device", "Read it from the screen", "Looks for a QR code on all of your monitors") {
+        if choice(
+            ui,
+            "screen",
+            "device",
+            "Read it from the screen",
+            "Looks for a QR code on all of your monitors",
+        ) {
             self.read_qr(record, crate::qr::from_screen);
             return Outcome::Close;
         }
-        if choice(ui, "clipboard", "attach", "Use a copied picture", "A screenshot of the QR code, or a copied setup address") {
+        if choice(
+            ui,
+            "clipboard",
+            "attach",
+            "Use a copied picture",
+            "A screenshot of the QR code, or a copied setup address",
+        ) {
             self.read_qr(record, crate::qr::from_clipboard);
             return Outcome::Close;
         }
-        if choice(ui, "file", "attach", "Choose a picture file", "A saved screenshot or photo of the QR code") {
+        if choice(
+            ui,
+            "file",
+            "attach",
+            "Choose a picture file",
+            "A saved screenshot or photo of the QR code",
+        ) {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp", "gif"])
                 .pick_file()
@@ -717,7 +774,13 @@ impl App {
         }
         // The editor is already open for typing when it asked for the QR code.
         if self.draft.is_none()
-            && choice(ui, "key", "code", "Enter the setup key", "Type or paste the key the site shows")
+            && choice(
+                ui,
+                "key",
+                "code",
+                "Enter the setup key",
+                "Type or paste the key the site shows",
+            )
         {
             match record {
                 Some(id) => self.deferred.push(Deferred::Nav(Nav::Pane(Pane::Edit(id)))),

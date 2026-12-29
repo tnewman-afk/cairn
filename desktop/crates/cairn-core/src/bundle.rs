@@ -126,11 +126,25 @@ mod tests {
             ..r.clone()
         };
         let mut out = Vec::new();
-        let missing = write(&mut out, &vault, &[r.clone(), gone.clone()], &from, &mut |_| true).unwrap();
+        let missing = write(
+            &mut out,
+            &vault,
+            &[r.clone(), gone.clone()],
+            &from,
+            &mut |_| true,
+        )
+        .unwrap();
         assert_eq!(missing, 1);
         assert_eq!(read(&mut &out[..], &to, &mut |_| true).unwrap(), vault);
         assert_eq!(&to.contents(&r, u64::MAX).unwrap()[..], &data[..]);
-        assert!(read(&mut &out[..out.len() - 40], &Files::new(d.path().join("c")), &mut |_| true).is_err());
+        assert!(
+            read(
+                &mut &out[..out.len() - 40],
+                &Files::new(d.path().join("c")),
+                &mut |_| true
+            )
+            .is_err()
+        );
         // Without files the backup is the ordinary vault format.
         let mut plain = Vec::new();
         write(&mut plain, &vault, &[gone], &from, &mut |_| true).unwrap();

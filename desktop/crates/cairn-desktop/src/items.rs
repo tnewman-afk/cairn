@@ -4,9 +4,9 @@ use crate::app::{
     Action, AfterVerify, App, Deferred, FolderTarget, Modal, Nav, Page, Pane, PasswordPrompt,
     Purpose,
 };
+use crate::codes::{self, internal};
 use crate::theme::{self, colour};
 use crate::vault::Unlocked;
-use crate::codes::{self, internal};
 use cairn_core::note::{self, Note, field_label, type_name};
 use cairn_core::tools;
 use cairn_core::totp::Totp;
@@ -14,10 +14,11 @@ use eframe::egui::{self, Align, Layout, RichText, Ui, Vec2};
 use std::time::Instant;
 use zeroize::Zeroizing;
 
-pub const SECTIONS: [&str; 9] = [
+pub const SECTIONS: [&str; 10] = [
     "all",
     "favourites",
     "login",
+    "authenticator",
     "card",
     "identity",
     "document",
@@ -141,7 +142,10 @@ fn website(url: &str) -> &str {
 /// A safe web address for a saved site, or `None`. Only ordinary web links are ever opened.
 pub fn web(url: &str) -> Option<String> {
     let s = url.trim();
-    if s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"') {
+    if s.is_empty()
+        || s.chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '"')
+    {
         return None;
     }
     let full = if s.contains("://") {
@@ -346,7 +350,11 @@ impl App {
                         } else {
                             theme::sans(15.0)
                         },
-                        if selected { colour::green() } else { colour::ink() },
+                        if selected {
+                            colour::green()
+                        } else {
+                            colour::ink()
+                        },
                     );
                     ui.painter().text(
                         rect.right_center() - Vec2::new(10.0, 0.0),
@@ -374,8 +382,13 @@ impl App {
                             self.toggle_sections(false);
                         }
                         if !selected {
-                            self.deferred
-                                .push(Deferred::Nav(Nav::Go(Page::Vault(id.to_string()))));
+                            // Codes have a page of their own, with live values.
+                            let page = if id == "authenticator" {
+                                Page::Codes
+                            } else {
+                                Page::Vault(id.to_string())
+                            };
+                            self.deferred.push(Deferred::Nav(Nav::Go(page)));
                         }
                     }
                 }
@@ -392,6 +405,7 @@ impl App {
             egui::Panel::left("vault-sections")
                 .exact_size(224.0)
                 .resizable(false)
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
                         .fill(colour::surface())
@@ -709,7 +723,8 @@ impl App {
             } else {
                 "Add item".into()
             };
-            let add = theme::full(ui, &label, true).clicked() | std::mem::take(&mut self.add_requested);
+            let add =
+                theme::full(ui, &label, true).clicked() | std::mem::take(&mut self.add_requested);
             if add {
                 if code_page {
                     self.modal = Some(Modal::AddCode { record: None });
@@ -743,7 +758,12 @@ impl App {
                 ui.add_space(60.0);
                 ui.vertical_centered(|ui| {
                     theme::heading(ui, "Nothing selected", 26.0);
-                    theme::text(ui, "Choose an item to see its details.", 15.0, colour::muted());
+                    theme::text(
+                        ui,
+                        "Choose an item to see its details.",
+                        15.0,
+                        colour::muted(),
+                    );
                 });
             }
             Pane::Detail(id) => self.details(ui, v, &id),
@@ -979,7 +999,8 @@ impl App {
                         theme::sans(16.0)
                     };
                     ui.add(
-                        egui::Label::new(RichText::new(text).font(font).color(colour::ink())).wrap(),
+                        egui::Label::new(RichText::new(text).font(font).color(colour::ink()))
+                            .wrap(),
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1183,7 +1204,15 @@ impl App {
                     ui.horizontal(|ui| {
                         let w = ui.available_width() - 130.0;
                         ui.allocate_ui(Vec2::new(w, 44.0), |ui| {
-                            if theme::input(ui, &mut value, "Paste the key the site shows", true, cairn_core::codec::MAX_FIELD).changed() {
+                            if theme::input(
+                                ui,
+                                &mut value,
+                                "Paste the key the site shows",
+                                true,
+                                cairn_core::codec::MAX_FIELD,
+                            )
+                            .changed()
+                            {
                                 d.note.set_field(&k, value.clone());
                                 changed = true;
                             }
@@ -1303,7 +1332,13 @@ pub fn plural(n: usize, word: &str) -> String {
 }
 
 /// One item in a list, with symbols for what it holds.
-fn item_row(ui: &mut Ui, n: &Note, section: &str, selected: bool, has_code: bool) -> egui::Response {
+fn item_row(
+    ui: &mut Ui,
+    n: &Note,
+    section: &str,
+    selected: bool,
+    has_code: bool,
+) -> egui::Response {
     let mut marks: Vec<(&str, egui::Color32, &str)> = Vec::new();
     if n.pinned {
         marks.push(("star", colour::amber(), "Favourite"));
@@ -1394,9 +1429,22 @@ fn vault_queries_are_metadata_only_and_exclude_trash_and_folders() {
 
 #[test]
 fn only_ordinary_web_links_open() {
-    assert_eq!(web("example.com/a").as_deref(), Some("https://example.com/a"));
-    assert_eq!(web(" http://a.example ").as_deref(), Some("http://a.example"));
-    for bad in ["", "file:///c:/x", "javascript:alert(1)", "localhost", "https://a b.com", "ms-settings://x.y"] {
+    assert_eq!(
+        web("example.com/a").as_deref(),
+        Some("https://example.com/a")
+    );
+    assert_eq!(
+        web(" http://a.example ").as_deref(),
+        Some("http://a.example")
+    );
+    for bad in [
+        "",
+        "file:///c:/x",
+        "javascript:alert(1)",
+        "localhost",
+        "https://a b.com",
+        "ms-settings://x.y",
+    ] {
         assert_eq!(web(bad), None, "{bad}");
     }
     assert_eq!(grouped("4000001234567899"), "4000 0012 3456 7899");

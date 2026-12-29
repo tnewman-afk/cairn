@@ -92,12 +92,41 @@ final class NoiseXX {
     n = 0;
   }
 
+  private static final boolean NATIVE = nativeCipher();
+
+  private static boolean nativeCipher() {
+    try {
+      javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("ChaCha20-Poly1305");
+      c.init(
+          javax.crypto.Cipher.ENCRYPT_MODE,
+          new javax.crypto.spec.SecretKeySpec(new byte[32], "ChaCha20"),
+          new javax.crypto.spec.IvParameterSpec(new byte[12]));
+      return c.doFinal(new byte[1]).length == 17;
+    } catch (java.security.GeneralSecurityException | RuntimeException e) {
+      return false;
+    }
+  }
+
   static byte[] aead(
       boolean encrypt, byte[] key, long nonce, byte[] ad, byte[] in, int off, int len)
       throws IOException {
-    ChaCha20Poly1305 c = new ChaCha20Poly1305();
     byte[] iv = new byte[12];
     for (int i = 0; i < 8; i++) iv[4 + i] = (byte) (nonce >>> (8 * i));
+    if (NATIVE) {
+      try {
+        // Android 9 and later have a native version that is many times faster for large files.
+        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("ChaCha20-Poly1305");
+        c.init(
+            encrypt ? javax.crypto.Cipher.ENCRYPT_MODE : javax.crypto.Cipher.DECRYPT_MODE,
+            new javax.crypto.spec.SecretKeySpec(key, "ChaCha20"),
+            new javax.crypto.spec.IvParameterSpec(iv));
+        if (ad.length > 0) c.updateAAD(ad);
+        return c.doFinal(in, off, len);
+      } catch (java.security.GeneralSecurityException e) {
+        throw new IOException("Authentication failed");
+      }
+    }
+    ChaCha20Poly1305 c = new ChaCha20Poly1305();
     c.init(encrypt, new AEADParameters(new KeyParameter(key), 128, iv, ad));
     byte[] out = new byte[c.getOutputSize(len)];
     int w = c.processBytes(in, off, len, out, 0);

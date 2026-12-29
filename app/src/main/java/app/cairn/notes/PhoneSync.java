@@ -24,7 +24,7 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
   private UsbLink usb;
   private long manifestVersion = -1;
   private TreeMap<String, byte[]> manifest;
-  private boolean refreshing;
+  private boolean refreshing, screenHeld;
   /** Parts of the open sync page that update in place, so scrolling is never interrupted. */
   private LinearLayout statusBox, devicesBox, routesBox, foundBox, activityBox;
   private FrameLayout indicator;
@@ -103,6 +103,7 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
 
   void leftPage() {
     onPage = false;
+    keepScreenOn(false);
     statusBox = devicesBox = routesBox = foundBox = activityBox = null;
     indicator = null;
   }
@@ -472,11 +473,23 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
     }
     List<SyncManager.Status> peers =
         manager == null ? Collections.emptyList() : manager.status(localManifest());
+    boolean moving = false;
+    for (SyncManager.Status s : peers) moving |= s.files > 0;
+    // Long transfers need no touches, so waiting for one on this page counts as using the app.
+    if (moving) h.stayAwake();
+    keepScreenOn(moving);
     showStatus(o, peers);
     showDevices(peers);
     showRoutes();
     showFound(peers);
     showActivity();
+  }
+
+  private void keepScreenOn(boolean on) {
+    if (on == screenHeld) return;
+    screenHeld = on;
+    if (on) h.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    else h.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   }
 
   private void showStatus(SyncManager.Overview o, List<SyncManager.Status> peers) {
@@ -492,7 +505,7 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
     top.addView(Symbols.badge(h, icon, new int[] {Palette.PAPER, colour(o.state)}));
     LinearLayout words = h.column();
     TextView title = h.text(configured() ? o.title : "Keep your devices in step", 19, Palette.INK);
-    title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
+    title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
     title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     words.addView(title);
     words.addView(
@@ -514,7 +527,13 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Palette.GREEN));
         card.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         card.addView(
-            h.text(FileVault.readable(s.bytesDone) + " of " + FileVault.readable(s.bytesTotal), 13, Palette.MUTED));
+            h.text(
+                FileVault.readable(s.bytesDone)
+                    + " of "
+                    + FileVault.readable(s.bytesTotal)
+                    + ". Cairn stays open on this page until it finishes.",
+                13,
+                Palette.MUTED));
       }
     if (configured()) {
       h.gap(card, 12);
