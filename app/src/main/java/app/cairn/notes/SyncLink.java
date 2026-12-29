@@ -33,15 +33,26 @@ interface SyncLink extends AutoCloseable {
         InetAddress address = InetAddress.getByName(host);
         if (!SyncClient.allowed(address))
           throw new IOException("Only local network addresses can be used");
-        Socket socket = new Socket();
-        try {
-          socket.connect(new InetSocketAddress(address, port), 4000);
-          socket.setTcpNoDelay(true);
-          return tcp(socket);
-        } catch (IOException e) {
-          socket.close();
-          throw e;
+        // The computer listens on the first of these ports its system allows. When nothing answers
+        // on the saved one, it may have had to move to another.
+        List<Integer> ports = new ArrayList<>(Collections.singletonList(port));
+        if (!setup) for (int p : SyncClient.PORTS) if (p != port) ports.add(p);
+        IOException failure = null;
+        for (int p : ports) {
+          Socket socket = new Socket();
+          try {
+            socket.connect(new InetSocketAddress(address, p), 4000);
+            socket.setTcpNoDelay(true);
+            return tcp(socket);
+          } catch (ConnectException refused) {
+            socket.close();
+            if (failure == null) failure = refused;
+          } catch (IOException e) {
+            socket.close();
+            throw failure == null ? e : failure;
+          }
         }
+        throw failure;
       };
 
   static SyncLink tcp(Socket socket) {

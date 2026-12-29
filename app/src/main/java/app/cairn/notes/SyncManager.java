@@ -387,6 +387,10 @@ final class SyncManager {
       o.state = State.ATTENTION;
       o.title = "Synced, with a warning";
       o.detail = connected.error;
+    } else if (connected != null && o.pending > 0) {
+      o.state = State.WAITING;
+      o.title = o.pending + (o.pending == 1 ? " change" : " changes") + " to send";
+      o.detail = "Connected to " + connected.name + ". An open item syncs when you close it.";
     } else if (connected != null) {
       o.state = State.SYNCED;
       o.title = "Up to date with " + connected.name;

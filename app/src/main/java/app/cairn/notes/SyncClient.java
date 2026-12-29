@@ -50,6 +50,7 @@ final class SyncClient implements Runnable {
   }
 
   static final int PORT = 47812;
+  static final int[] PORTS = {PORT, 38512, 28712, 21846};
   private static final long PING_MS = 15_000, REPLY_MS = 60_000, DEBOUNCE_MS = 200;
   private static final Object LOCAL = new Object();
 

@@ -22,6 +22,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_PORT: u16 = 47812;
+/// Tried in order. Windows can reserve whole blocks of ports for Hyper-V, WSL or Docker, so one
+/// fixed port is not enough; phones try the same list when a saved address stops answering.
+pub const PORTS: [u16; 4] = [DEFAULT_PORT, 38512, 28712, 21846];
 const PAIR_WINDOW: Duration = Duration::from_secs(120);
 const PING: Duration = Duration::from_secs(15);
 const REPLY: Duration = Duration::from_secs(60);
@@ -241,9 +244,16 @@ impl Hub {
         {
             return;
         }
-        let listener = TcpListener::bind(("0.0.0.0", DEFAULT_PORT))
-            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)));
-        let Ok(listener) = listener else { return };
+        let listener = PORTS
+            .into_iter()
+            .chain([0])
+            .find_map(|p| TcpListener::bind(("0.0.0.0", p)).ok());
+        let Some(listener) = listener else {
+            self.0.listening.store(false, Ordering::Relaxed);
+            self.0
+                .log("Sync could not open a network port on this computer.".into(), true);
+            return;
+        };
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
         self.0.port.store(port, Ordering::Relaxed);
         if self.0.state.lock().unwrap().bluetooth_enabled {
@@ -326,8 +336,8 @@ impl Hub {
                         s.enabled && !s.peers.is_empty()
                     } || inner.pairing_remaining().is_some();
                     if wanted {
-                        for ip in crate::usb::phones() {
-                            dial_usb(&inner, IpAddr::V4(ip));
+                        for phone in crate::usb::phones() {
+                            dial_usb(&inner, phone);
                         }
                     }
                     for _ in 0..12 {
@@ -820,13 +830,13 @@ fn dial_bluetooth(inner: &Arc<Inner>, address: &str, key: [u8; 32]) -> Result<()
 
 /// Opens a connection to a phone on a USB cable. The phone then drives the protocol as usual, so
 /// this side answers the handshake although it opened the socket.
-fn dial_usb(inner: &Arc<Inner>, ip: IpAddr) {
+fn dial_usb(inner: &Arc<Inner>, addr: SocketAddr) {
+    let ip = addr.ip();
     if !allowed(ip) || !inner.usb.lock().unwrap().insert(ip) {
         return;
     }
     let inner = inner.clone();
     std::thread::spawn(move || {
-        let addr = SocketAddr::new(ip, crate::usb::PORT);
         if let Ok(stream) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
             let secret = inner.state.lock().unwrap().secret.clone();
             if let Ok(sec) = channel::accept(stream, &secret) {

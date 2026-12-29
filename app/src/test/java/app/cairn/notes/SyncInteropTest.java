@@ -118,7 +118,11 @@ public class SyncInteropTest {
     Path binary = peerBinary();
     assumeTrue("desktop test peer not built", binary != null);
     ProcessBuilder launch = new ProcessBuilder(binary.toString(), "Desk 1,Shared login");
-    launch.environment().put("CAIRN_TEST_USB", "127.0.0.1");
+    int cable;
+    try (java.net.ServerSocket free = new java.net.ServerSocket(0)) {
+      cable = free.getLocalPort();
+    }
+    launch.environment().put("CAIRN_TEST_USB", "127.0.0.1:" + cable);
     Process peer = launch.start();
     BlockingQueue<String> lines = new LinkedBlockingQueue<>();
     Thread reader =
@@ -243,7 +247,7 @@ public class SyncInteropTest {
                   return false;
                 }
               },
-              UsbLink.PORT);
+              cable);
       usb.start();
       eventually(
           "cable takes over",
@@ -257,11 +261,13 @@ public class SyncInteropTest {
       assertEquals(wired, await(lines, "TITLES ", wired));
       eventually(
           "nothing left to sync",
-          () -> manager.overview(SyncMerge.manifest(phone.snapshot().notes)).pending == 0);
+          () ->
+              manager.overview(SyncMerge.manifest(phone.snapshot().notes)).state
+                  == SyncManager.State.SYNCED);
       phone.edit(n -> n.add(login("Not sent yet")));
       SyncManager.Overview o = manager.overview(SyncMerge.manifest(phone.snapshot().notes));
       assertEquals(1, o.pending);
-      assertEquals(SyncManager.State.SYNCED, o.state);
+      assertEquals(SyncManager.State.WAITING, o.state);
       assertTrue(manager.events().size() > 3);
       usb.stop();
       manager.stop();

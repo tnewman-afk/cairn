@@ -2,22 +2,25 @@
 //! of a small private network that exists only on the cable. This computer opens the connection to
 //! it, so an inbound firewall rule is not needed; the handshake decides whether it is trusted.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 
 /// The port the phone listens on, on the cable network only.
 pub const PORT: u16 = 47813;
 
 /// Addresses of phones sharing a network over USB.
-pub fn phones() -> Vec<Ipv4Addr> {
+pub fn phones() -> Vec<SocketAddr> {
     // Lets automated checks stand in for a cable. Release builds ignore it.
     #[cfg(debug_assertions)]
-    if let Some(ip) = std::env::var("CAIRN_TEST_USB")
+    if let Some(phone) = std::env::var("CAIRN_TEST_USB")
         .ok()
         .and_then(|v| v.parse().ok())
     {
-        return vec![ip];
+        return vec![phone];
     }
     platform::phones()
+        .into_iter()
+        .map(|ip| SocketAddr::from((ip, PORT)))
+        .collect()
 }
 
 /// How Windows describes the adapters Android phones create.
