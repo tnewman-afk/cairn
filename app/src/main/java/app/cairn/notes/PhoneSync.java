@@ -686,8 +686,10 @@ final class PhoneSync implements SyncClient.Host, SyncManager.Listener {
   }
 
   private void cableHelp(boolean connected) {
+    AlertDialog.Builder dialog = new AlertDialog.Builder(h);
+    if (connected) dialog.setNeutralButton("Pair a computer", (d, w) -> pairCable());
     h.secureDialog(
-        new AlertDialog.Builder(h)
+        dialog
             .setTitle("Sync over a USB cable")
             .setMessage(
                 (connected ? "The cable network is ready.\n\n" : "")

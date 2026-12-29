@@ -611,6 +611,32 @@ impl Inner {
         a.truncate(30);
     }
 
+    /// A batch of files reads as one line that counts up.
+    fn log_file(&self, key: &[u8; 32], received: bool) {
+        let name = self.peer_name(key);
+        let line = |n: usize| {
+            let files = if n == 1 {
+                "a file".to_string()
+            } else {
+                format!("{n} files")
+            };
+            if received {
+                format!("Received {files} from {name}")
+            } else {
+                format!("Sent {files} to {name}")
+            }
+        };
+        let mut a = self.activity.lock().unwrap();
+        let count = (1..1000)
+            .find(|n| a.front().is_some_and(|l| l.text == line(*n)))
+            .unwrap_or(0);
+        if count > 0 {
+            a.pop_front();
+        }
+        drop(a);
+        self.log(line(count + 1), false);
+    }
+
     fn peer_name(&self, key: &[u8; 32]) -> String {
         self.state
             .lock()
@@ -1381,10 +1407,7 @@ impl Session {
     fn progress(&self, r: &Ref, receiving: bool, index: u32) {
         let last = index + 1 >= r.chunks();
         if last && !receiving {
-            self.inner.log(
-                format!("Sent a file to {}", self.inner.peer_name(&self.remote)),
-                false,
-            );
+            self.inner.log_file(&self.remote, false);
         }
         self.inner.set_transfer(
             &self.remote,
@@ -1397,13 +1420,7 @@ impl Session {
     }
 
     fn file_arrived(&self) {
-        self.inner.log(
-            format!(
-                "Received a file from {}",
-                self.inner.peer_name(&self.remote)
-            ),
-            false,
-        );
+        self.inner.log_file(&self.remote, true);
         if let Some(t) = self.inner.transfers.lock().unwrap().get_mut(&self.remote) {
             t.1 = t.1.saturating_sub(1);
         }

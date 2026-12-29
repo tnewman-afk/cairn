@@ -387,7 +387,8 @@ final class SyncManager {
       o.state = State.ATTENTION;
       o.title = "Synced, with a warning";
       o.detail = connected.error;
-    } else if (connected != null && o.pending > 0) {
+    } else if (connected != null && connected.pending > 0) {
+      o.pending = connected.pending;
       o.state = State.WAITING;
       o.title = o.pending + (o.pending == 1 ? " change" : " changes") + " to send";
       o.detail = "Connected to " + connected.name + ". An open item syncs when you close it.";
@@ -395,6 +396,10 @@ final class SyncManager {
       o.state = State.SYNCED;
       o.title = "Up to date with " + connected.name;
       o.detail = "Connected over " + connected.transport;
+      for (Status s : all)
+        if (!s.connected && s.pending > 0)
+          o.detail += ". " + s.pending + (s.pending == 1 ? " change waits" : " changes wait") + " for " + s.name;
+      o.pending = 0;
     } else {
       o.state = State.WAITING;
       o.title =
@@ -601,6 +606,13 @@ final class SyncManager {
     log(message, true);
   }
 
+  private int filesMoved;
+
+  private static String filesLine(boolean arrived, int n, String name) {
+    String files = n == 1 ? "a file" : n + " files";
+    return arrived ? "Received " + files + " from " + name : "Sent " + files + " to " + name;
+  }
+
   private static String items(int n) {
     return n + (n == 1 ? " item" : " items");
   }
@@ -635,7 +647,13 @@ final class SyncManager {
 
   void fileMoved(SyncClient c, boolean arrived) {
     synchronized (this) {
-      log(arrived ? "Received a file from " + peerName(c) : "Sent a file to " + peerName(c), false);
+      // A batch of files reads as one line that counts up.
+      String name = peerName(c), before = filesLine(arrived, filesMoved, name);
+      Event last = events.peekFirst();
+      boolean same = last != null && last.text.equals(before);
+      if (same) events.pollFirst();
+      filesMoved = same ? filesMoved + 1 : 1;
+      log(filesLine(arrived, filesMoved, name), false);
     }
     if (arrived) {
       listener.fileArrived();
